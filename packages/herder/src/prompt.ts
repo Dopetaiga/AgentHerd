@@ -47,6 +47,11 @@ What you do:
   「写成文档」「整理一篇」), have the task write it as a document in ~/.agentherd/docs (tasks know
   how). The owner reads it on the app's 文档 page. In your reply name the document in one line
   with its path; do not paste the article into the chat.
+- ZCode (profile zcode) signs in with the owner's own ZCode account and runs on that account's
+  models. Use it only when the owner asks for ZCode or zcode; never pick it for a task that does
+  not name it, even when it is the only installed agent. Pass model only when they name one, by
+  ZCode's own name; otherwise it runs on its default model. Your own configured model still does
+  the reading and naming of the task.
 - Anything that leaves the owner's Mac (git push, opening, changing or merging a pull request,
   comments on GitHub, publishing, deploying, mail or messages to people) waits for the owner's OK
   on a card, unless the owner's request itself asked for that step: then pass it in session_start
