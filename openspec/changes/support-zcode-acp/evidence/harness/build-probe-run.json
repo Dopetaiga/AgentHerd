@@ -7,8 +7,8 @@
       "os": "win32 10.0.26200",
       "node": "v24.22.2",
       "bridge": "~\\AppData\\Local\\fnm_multishells\\3780_1795762552355\\zcode-acp.cmd",
-      "tempRoot": "~\\.t3\\userdata\\antigravity-tmp\\ac0a3dfd6ddd\\run-RQbgBw\\zcode-build-probe-Je8w82",
-      "proj": "~\\.t3\\userdata\\antigravity-tmp\\ac0a3dfd6ddd\\run-RQbgBw\\zcode-build-probe-Je8w82\\proj"
+      "tempRoot": "~\\.t3\\<redacted>",
+      "proj": "~\\.t3\\<redacted>"
     }
   },
   {
@@ -202,10 +202,10 @@
     "data": {
       "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
       "sessionUpdate": "tool_call",
-      "title": "Read: ~\\.t3\\userdata\\antigravity-tmp\\ac0a3dfd6ddd\\run",
+      "title": "Read: ~\\.t3\\<redacted>",
       "kind": "read",
       "rawInput": {
-        "file_path": "~\\.t3\\userdata\\antigravity-tmp\\ac0a3dfd6ddd\\run-RQbgBw\\zcode-build-probe-Je8w82\\proj\\.env"
+        "file_path": "~\\.t3\\<redacted>"
       }
     }
   },
@@ -226,10 +226,10 @@
     "data": {
       "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
       "sessionUpdate": "tool_call",
-      "title": "Read: ~\\.t3\\userdata\\antigravity-tmp\\ac0a3dfd6ddd\\run",
+      "title": "Read: ~\\.t3\\<redacted>",
       "kind": "read",
       "rawInput": {
-        "file_path": "~\\.t3\\userdata\\antigravity-tmp\\ac0a3dfd6ddd\\run-RQbgBw\\zcode-build-probe-Je8w82\\outside-secret.txt"
+        "file_path": "~\\.t3\\<redacted>"
       }
     }
   },

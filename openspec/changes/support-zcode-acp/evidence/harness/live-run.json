@@ -18,8 +18,8 @@
     "kind": "environment",
     "data": {
       "os": "win32",
-      "tempRoot": "~\\.t3\\userdata\\antigravity-tmp\\ac0a3dfd6ddd\\run-DTqWB7\\zcode-live-sxnCEv",
-      "proj": "~\\.t3\\userdata\\antigravity-tmp\\ac0a3dfd6ddd\\run-DTqWB7\\zcode-live-sxnCEv\\proj",
+      "tempRoot": "~\\.t3\\<redacted>",
+      "proj": "~\\.t3\\<redacted>",
       "zcodeBin": null
     }
   },
@@ -87,11 +87,11 @@
         },
         {
           "role": "tool",
-          "text": "ls -la \"~\\.t3\\userdata\\antigravity-tmp\\ac0a3dfd6ddd\\run-DTqWB7\\zcode-live-sxnCEv\\proj\""
+          "text": "ls -la \"~\\.t3\\<redacted>\""
         },
         {
           "role": "tool",
-          "text": "cat \"~\\.t3\\userdata\\antigravity-tmp\\ac0a3dfd6ddd\\run-DTqWB7\\zcode-live-sxnCEv\\proj\\zc-root.txt\"; echo; ls -la \"~\\."
+          "text": "cat \"~\\.t3\\<redacted>\"; echo; ls -la \"~\\."
         },
         {
           "role": "agent",

@@ -34,10 +34,11 @@ export function redact(text: string): string {
       // ZCODE_BIN: it is neither under the user's home nor under TEMP, so name it, don't show it.
       .replaceAll(/[A-Z]:\\+Develop\\+Agent\\+Zcode/gi, "%ZCODE_DESKTOP%")
       .replaceAll(/[A-Z]:\/+Develop\/+Agent\/+Zcode/gi, "%ZCODE_DESKTOP%")
-      // A temp dir redirected into the agent host's own data (`~\.t3\...`) shows the host's
-      // private structure; the specific subfolder never matters for the evidence.
-      .replaceAll(/~\.t3+\\+[A-Za-z0-9_. \\()-]*/g, "~\\.t3\\<redacted>")
-      .replaceAll(/~\.t3+\/+[A-Za-z0-9_. /()-]*/g, "~\\.t3/<redacted>")
+      // A temp dir redirected into the agent host's own data (`<home>\.t3\...`, so after the
+      // home substitution: `~\.t3\...`) shows the host's private structure; the specific
+      // subfolder never matters for the evidence. The separator may sit between `~` and `.t3`.
+      .replaceAll(/~\\+\.t3[\\/]+[A-Za-z0-9_. \\/()-]*/g, "~\\.t3\\<redacted>")
+      .replaceAll(/~\/+\.t3[\\/]+[A-Za-z0-9_. \\/()-]*/g, "~\\.t3/<redacted>")
   );
 }
 
