@@ -2,12 +2,11 @@
 // Starts the owner-installed zcode-acp bridge with AgentHerd's client capabilities in a
 // disposable project, exercises mode setting and approval, and writes redacted JSON evidence
 // next to this file. Run from the repo root: pnpm exec tsx <this file>.
-// It writes no secrets: paths under the user home and the temp root, e-mail addresses and
-// token-like strings are redacted before anything is saved.
+// Review the sanitized output before sharing it; use only disposable inputs.
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, release as osRelease, tmpdir } from "node:os";
+import { release as osRelease, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -22,37 +21,10 @@ import {
   type SessionNotification,
 } from "../../../../../packages/acp-client/node_modules/@agentclientprotocol/sdk/dist/v1/stable/acp.js";
 import { commandLine, killTree } from "../../../../../packages/acp-client/src/command.ts";
+import { collectStderr, evidenceError, evidenceJson, findOnPath } from "./lib.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RUN_STAMP = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-
-// ---------- redaction ----------
-
-const HOME = homedir();
-const TEMP = tmpdir();
-
-function redact(text: string): string {
-  return text
-    .split(HOME)
-    .join("~")
-    .split(TEMP)
-    .join("%TEMP%")
-    .replaceAll(/(?:sk|key|token|secret)[_-][A-Za-z0-9_-]{12,}/gi, "<token>")
-    .replaceAll(/[\w.+-]+@[\w.-]+\.\w+/g, "<email>");
-}
-
-function redactDeep(value: unknown): unknown {
-  if (typeof value === "string") return redact(value);
-  if (Array.isArray(value)) return value.map(redactDeep);
-  if (value !== null && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = redactDeep(v);
-    }
-    return out;
-  }
-  return value;
-}
 
 // ---------- evidence ----------
 
@@ -73,30 +45,7 @@ function record(kind: string, data: unknown): void {
 }
 
 function flush(): void {
-  writeFileSync(
-    join(HERE, `run-${RUN_STAMP}.json`),
-    `${JSON.stringify(
-      entries.map((e) => redactDeep(e)),
-      null,
-      2,
-    )}\n`,
-  );
-}
-
-// ---------- bridge discovery ----------
-
-/** Finds a command on PATH with Windows PATHEXT, like the host's commandCandidates: on Windows
- * only a name with an extension runs (npm's extensionless sh shim must not be picked). */
-function findOnPath(name: string): string | undefined {
-  const exts = (process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";");
-  for (const dir of (process.env.PATH ?? "").split(";")) {
-    if (dir === "") continue;
-    for (const ext of exts) {
-      const candidate = join(dir, `${name}${ext.toLowerCase()}`);
-      if (existsSync(candidate)) return candidate;
-    }
-  }
-  return undefined;
+  writeFileSync(join(HERE, `run-${RUN_STAMP}.json`), `${evidenceJson(entries)}\n`);
 }
 
 const BRIDGE = findOnPath("zcode-acp");
@@ -152,17 +101,10 @@ async function withConnection(
     windowsHide: true,
     ...(line.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
   });
-  const stderrLines: string[] = [];
+  const stderrLines = collectStderr(child.stderr, 400);
   child.stdin?.on("error", () => {});
   child.on("error", (error) => {
     stderrLines.push(`spawn error: ${error.message}`);
-  });
-  child.stderr?.setEncoding("utf8");
-  child.stderr?.on("data", (chunk: string) => {
-    for (const l of chunk.split("\n")) {
-      if (l.trim() !== "") stderrLines.push(l.replace(/\r$/, ""));
-    }
-    if (stderrLines.length > 400) stderrLines.splice(0, stderrLines.length - 400);
   });
 
   let unexpected = 0;
@@ -279,10 +221,6 @@ function summarizeUpdate(n: SessionNotification): unknown {
   const u = n.update as Record<string, unknown> | undefined;
   if (u === undefined) return { sessionId: n.sessionId };
   switch (u.sessionUpdate) {
-    case "agent_message_chunk": {
-      const c = u.content as { text?: string } | undefined;
-      return { sessionId: n.sessionId, sessionUpdate: u.sessionUpdate, text: c?.text ?? "" };
-    }
     case "tool_call":
     case "tool_call_update":
       return {
@@ -658,6 +596,6 @@ async function main(): Promise<void> {
 main().catch((error) => {
   record("fatal", { message: error instanceof Error ? error.message : String(error) });
   flush();
-  console.error(error);
+  console.error(evidenceError(error));
   process.exitCode = 1;
 });

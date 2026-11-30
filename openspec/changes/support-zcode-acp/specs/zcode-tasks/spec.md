@@ -8,7 +8,7 @@ Let an owner use their installed ZCode agent and its account for a task while re
 
 ### Requirement: Run the owner's installed bridge
 
-AgentHerd SHALL launch the owner's installed ZCode ACP bridge, use its backend discovery, and pass through an explicit `ZCODE_BIN` override. The Agent page SHALL identify a missing bridge and give actionable guidance for backend or sign-in failures reported by the bridge.
+AgentHerd SHALL launch the owner's installed ZCode ACP bridge (`zcode-acp-server` 0.95.1 or newer), use its backend discovery, and pass through an explicit `ZCODE_BIN` override. The Agent page SHALL identify a missing bridge and give actionable guidance for an unsupported version or backend or sign-in failures reported by the bridge.
 
 #### Scenario: Use the bridge's default backend
 
@@ -47,7 +47,7 @@ AgentHerd SHALL use the ZCode profile only when selected by the owner for the ta
 
 ### Requirement: Verify approval behavior before work
 
-AgentHerd MUST verify the effective ZCode session mode (`build`) before sending the first task prompt on a new or restored session. File writes, gated shell commands (including `rm -rf`, Windows wrapped deletes such as `cmd //c del` and `powershell Remove-Item`, `sudo`, and `git push`), and external-action tools (`WebFetch`) forwarded by ZCode's `build` mode MUST reach AgentHerd's existing approval pipeline before execution. By upstream ZCode 4.0.0 design (accepted for `zcode`), ZCode runs its built-in `Read` tool (both inside and outside `cwd`) and harmless read-only commands (`ls`, `echo`) without issuing `session/request_permission`; those unforwarded reads do not enter AgentHerd's `guard` pipeline, while outbound tools and writes stay gated. If the mode or a forwarded permission decision is unavailable, ambiguous or times out, the action MUST NOT proceed.
+AgentHerd MUST verify the effective ZCode session mode (`build`) before sending the first task prompt on a new or restored session. File writes, shell commands and external actions forwarded as permission requests MUST reach AgentHerd's existing approval pipeline before execution. If the mode or a forwarded permission decision is unavailable, ambiguous or times out, the action MUST NOT proceed. On the tested bridge/backend pair, requests included outside-workspace writes, gated shell commands and `WebFetch`. ZCode's built-in `Read` (inside or outside the workspace) and harmless commands such as `ls` and `echo` were observed to run without `session/request_permission`; AgentHerd's approval pipeline does not see unforwarded operations. See the [qualification record](../../evidence/qualification.md) for the observed cases.
 
 #### Scenario: A session starts or resumes in an unrestricted mode
 
@@ -70,7 +70,6 @@ AgentHerd MUST verify the effective ZCode session mode (`build`) before sending 
 
 - **WHEN** a running session reports a mode other than the established `build`
 - **THEN** AgentHerd cancels the connection and ends the task instead of continuing under an unverified mode
-- **AND** a live probe (2026-11-27) showed the model declining to mutate in `plan`, but with no proven backend gate every drifted mode stops the task the same way
 
 ### Requirement: Preserve the account choice across recovery
 

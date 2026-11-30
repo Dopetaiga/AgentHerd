@@ -1,13 +1,9 @@
 // Live Herder dispatch through AgentHerd's own pipeline (OpenSpec change support-zcode-acp,
 // task 5.2): the owner asks in natural language, an explicitly configured Herder starts the
-// task on the ZCode profile through the REAL task runner, bridge and backend; the permission
-// card is answered through the pipeline; then the Herder continues the ended task
-// (session_prompt reopens it, ADR 0039). The channel is the fake one (recorded) and the
-// Herder's model is a scripted faux provider — this machine has no Herder model service, so
-// the natural-language choice itself stays covered by the Herder tool tests (recorded there).
-// What is real here: the Herder loop and its tools, the profile selection, the bridge, the
-// backend, the approval pipeline, the report and the reopen. Evidence next to this file,
-// redacted like qualify.ts.
+// task on ZCode through the real task runner, bridge and backend, then continues it with
+// session_prompt (ADR 0039). FakeChannel plays the owner, and the Herder model is a
+// scripted faux provider. This run exercises dispatch and continuation, not live model
+// interpretation or an approval round trip (the task is a harmless echo).
 
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,7 +20,7 @@ import {
 import { Herder } from "../../../../../packages/herder/src/herder.ts";
 import { agentDef, agentProfile } from "../../../../../packages/host/src/catalog.ts";
 import { agentEnv, findAgent } from "../../../../../packages/host/src/profiles.ts";
-import { redactDeep } from "./lib.ts";
+import { evidenceError, evidenceJson, evidencePreview } from "./lib.ts";
 
 const HERE = import.meta.dirname ?? ".";
 
@@ -35,14 +31,7 @@ function record(kind: string, data: unknown): void {
   flush();
 }
 function flush(): void {
-  writeFileSync(
-    join(HERE, "herder-run.json"),
-    `${JSON.stringify(
-      entries.map((e) => redactDeep(e)),
-      null,
-      2,
-    )}\n`,
-  );
+  writeFileSync(join(HERE, "herder-run.json"), `${evidenceJson(entries)}\n`);
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms).unref());
@@ -77,7 +66,7 @@ async function answerCards(
       }
       for (const id of targets) {
         seen.add(id);
-        console.log(`[answer ${what}] tapping ${id} with ${action}`);
+        console.log(evidencePreview(`[answer ${what}] tapping ${id} with ${action}`));
         record(what, { title: view.title, body: view.body, target: id });
         await channel.tap(id, action);
       }
@@ -199,7 +188,7 @@ async function main(): Promise<void> {
     await reportWait(before);
     await idleWait();
     record("after_task", {
-      reports: channel.ofKind("report").map((m) => JSON.stringify(m.view).slice(0, 400)),
+      reports: channel.ofKind("report").map((m) => m.view),
     });
 
     // The continued task: the Herder messages the ended task; session_prompt reopens it on the
@@ -227,9 +216,9 @@ async function main(): Promise<void> {
     await sleep(2_000);
     const transcript = herd
       .transcript(current.id)
-      .entries.map((e) => ({ role: e.role, text: e.text.slice(0, 140) }));
+      .entries.map((e) => ({ role: e.role, text: evidencePreview(e.text, 140) }));
     record("continued", {
-      reports: channel.ofKind("report").map((m) => JSON.stringify(m.history.at(-1)).slice(0, 400)),
+      reports: channel.ofKind("report").map((m) => m.history.at(-1)),
       transcript,
     });
   } finally {
@@ -246,7 +235,8 @@ async function main(): Promise<void> {
     record("store_decisions", { decisions });
     const herderAudits = db
       .prepare("SELECT kind, data_json FROM audit WHERE kind LIKE 'herder%' ORDER BY rowid")
-      .all();
+      .all()
+      .map((row) => ({ kind: row.kind, data: JSON.parse(String(row.data_json)) }));
     record("herder_audits", { herderAudits });
     db.close();
   } catch (error) {
@@ -260,11 +250,11 @@ async function main(): Promise<void> {
 // A silent death must still leave evidence: log every crash path and flush.
 for (const event of ["unhandledRejection", "uncaughtException"] as const) {
   process.on(event, (error: unknown) => {
-    console.error(event, error);
+    console.error(event, evidenceError(error));
     record("fatal", {
       event,
       message: error instanceof Error ? error.message : String(error),
-      stack: error instanceof Error ? (error.stack ?? "").slice(0, 2000) : undefined,
+      stack: error instanceof Error ? error.stack : undefined,
     });
     flush();
     process.exit(1);
@@ -281,6 +271,6 @@ setTimeout(() => {
 main().catch((error) => {
   record("fatal", { message: error instanceof Error ? error.message : String(error) });
   flush();
-  console.error(error);
+  console.error(evidenceError(error));
   process.exitCode = 1;
 });

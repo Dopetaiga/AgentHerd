@@ -63,9 +63,11 @@ AgentHerd 是一个桌面 App，让 Pi、Codex、Claude Code、Antigravity 和 Z
 | Claude Code | 用你电脑上的 `claude`；没有的话在「Agent」页下载 | 你自己的 Anthropic 接口服务 |
 | Antigravity | 用你自己装的 `agy`，你点名时才用 | 你 Google 账号里的模型 |
 | DeepSeek Harness | 用你自己装的 DSH 桌面版，你点名时才用 | 你在 DSH 里配好的模型 |
-| ZCode | 用你自己装的 `zcode-acp` 桥，你点名时才用 | 你 ZCode 账号里的模型 |
+| ZCode | 用你自己装的 `zcode-acp` 桥（`zcode-acp-server` 0.95.1 或更新），你点名时才用 | 你 ZCode 账号里的模型 |
 
-它们都通过 [Agent Client Protocol](https://agentclientprotocol.com) 运行。任务第一轮就出错时，主管会自动换下一个模型。
+它们都通过 [Agent Client Protocol](https://agentclientprotocol.com) 运行。任务第一轮出错时，如果可以自动换模型，主管会试下一个。ZCode 不会被自动选来接手其他任务；用 ZCode 跑的任务也不会擅自换 Agent 或账号。
+
+先登录 ZCode，再用 `npm install -g zcode-acp-server` 安装桥。用 `/run zcode <dir> <task>` 可以直接跑，不用给 AgentHerd 配模型服务；也可以给主管配好模型，再请它用 ZCode 跑。AgentHerd 会确认会话处于 `build` 模式，并处理 ZCode 转来的审批请求。实测 ZCode 的内置读取工具（包括读取工作区外的文件）和 `ls`、`echo` 这类无害命令不会向 AgentHerd 请求审批。测试环境和覆盖范围见 [ZCode 验证记录](openspec/changes/support-zcode-acp/evidence/qualification.md)。
 
 ## 开始使用
 

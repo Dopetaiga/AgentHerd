@@ -1,6 +1,5 @@
 // Task reports: the completion report, watchdog alarms, and the stage on the board.
 
-import type { AgentConnection } from "@agentherd/acp-client";
 import type { MessageRef, TextTone } from "@agentherd/protocol";
 import type { Timer } from "./clock.ts";
 import { headTail } from "./cut-text.ts";
@@ -143,8 +142,7 @@ export function restage(ctx: HerdContext, f: Following): void {
 /** Asks the session for its own short summary (docs/spec/04-herder.md "Completion report"). */
 export async function askSummary(
   ctx: HerdContext,
-  connection: AgentConnection,
-  agentSessionId: string,
+  sendPrompt: (prompt: string) => Promise<unknown>,
   f: Following,
 ): Promise<SummaryAnswer> {
   f.turn = { text: "", toolCalls: 0 };
@@ -152,7 +150,7 @@ export async function askSummary(
   const prompt = summaryPrompt(ctx.opts.reportMaxWords ?? REPORT_MAX_WORDS, ctx.texts);
   ctx.store.addTranscript(f.task.id, "prompt", prompt);
   try {
-    await connection.prompt(agentSessionId, prompt);
+    await sendPrompt(prompt);
   } finally {
     flushReply(ctx, f);
   }

@@ -1,10 +1,10 @@
 // Live task run through AgentHerd's own pipeline (OpenSpec change support-zcode-acp, task 5.2):
 // a disposable task started with the fixed command `/run zcode` against the REAL bridge and
 // backend, one action denied and a separate one approved through the pipeline, the final report,
-// and a continued task. The channel is the fake one (recorded); the agent and approvals are real.
+// and a continued task. FakeChannel plays the owner; the bridge, backend and pipeline are real.
 // The action is `rm -rf ./*` — a wide delete inside the project, which AgentHerd's guard list
 // (ADR 0029) always refers to the owner, so a denial and an approval are both observable.
-// Evidence is written next to this file, redacted like qualify.ts.
+// Evidence is written next to this file with the shared sanitizer.
 
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,7 +14,7 @@ import { Herd } from "../../../../../packages/core/src/herd.ts";
 import { Store } from "../../../../../packages/core/src/store.ts";
 import { agentDef, agentProfile } from "../../../../../packages/host/src/catalog.ts";
 import { agentEnv, findAgent } from "../../../../../packages/host/src/profiles.ts";
-import { redactDeep } from "./lib.ts";
+import { evidenceError, evidenceJson, evidencePreview } from "./lib.ts";
 
 const HERE = import.meta.dirname ?? ".";
 
@@ -25,14 +25,7 @@ function record(kind: string, data: unknown): void {
   flush();
 }
 function flush(): void {
-  writeFileSync(
-    join(HERE, "live-run.json"),
-    `${JSON.stringify(
-      entries.map((e) => redactDeep(e)),
-      null,
-      2,
-    )}\n`,
-  );
+  writeFileSync(join(HERE, "live-run.json"), `${evidenceJson(entries)}\n`);
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms).unref());
@@ -72,7 +65,7 @@ async function answerCards(
       }
       for (const id of targets) {
         seen.add(id);
-        console.log(`[answer ${what}] tapping ${id} with ${action}`);
+        console.log(evidencePreview(`[answer ${what}] tapping ${id} with ${action}`));
         record(what, { title: view.title, body: view.body, target: id });
         await channel.tap(id, action);
         console.log(`[answer ${what}] tapped`);
@@ -135,7 +128,7 @@ async function main(): Promise<void> {
     await sleep(2_000);
     record("after_deny", {
       filesIntact: existsSync(join(proj, "zc-sub")) && readdirSync(proj).length >= 2,
-      reports: channel.ofKind("report").map((m) => JSON.stringify(m.view).slice(0, 400)),
+      reports: channel.ofKind("report").map((m) => m.view),
     });
 
     // A separate action, approved through the pipeline, on the same task. promptTask settles
@@ -161,7 +154,7 @@ async function main(): Promise<void> {
     await sleep(2_000);
     record("after_allow", {
       dirEmptied: !existsSync(join(proj, "zc-sub")),
-      reports: channel.ofKind("report").map((m) => JSON.stringify(m.history.at(-1)).slice(0, 400)),
+      reports: channel.ofKind("report").map((m) => m.history.at(-1)),
     });
 
     // The continued task: one more turn on the same session (promptTask reopens the ended task).
@@ -176,7 +169,7 @@ async function main(): Promise<void> {
     }
     const transcript = herd
       .transcript(taskId)
-      .entries.map((e) => ({ role: e.role, text: e.text.slice(0, 140) }));
+      .entries.map((e) => ({ role: e.role, text: evidencePreview(e.text, 140) }));
     record("continued", { openTasks: herd.openTasks().length, transcript });
   } finally {
     await herd.stop();
@@ -201,11 +194,11 @@ async function main(): Promise<void> {
 // A silent death must still leave evidence: log every crash path and flush.
 for (const event of ["unhandledRejection", "uncaughtException"] as const) {
   process.on(event, (error: unknown) => {
-    console.error(event, error);
+    console.error(event, evidenceError(error));
     record("fatal", {
       event,
       message: error instanceof Error ? error.message : String(error),
-      stack: error instanceof Error ? (error.stack ?? "").slice(0, 2000) : undefined,
+      stack: error instanceof Error ? error.stack : undefined,
     });
     flush();
     process.exit(1);
@@ -222,6 +215,6 @@ setTimeout(() => {
 main().catch((error) => {
   record("fatal", { message: error instanceof Error ? error.message : String(error) });
   flush();
-  console.error(error);
+  console.error(evidenceError(error));
   process.exitCode = 1;
 });

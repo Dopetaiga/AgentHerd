@@ -49,9 +49,8 @@ export interface AgentProfile {
    */
   mode?: string;
   /**
-   * Lowest bridge version this profile's `mode` confirmation works on. Default:
-   * `ZCODE_BRIDGE_MIN_VERSION` (the task start and the verify button both refuse an older
-   * bridge, with an update hint).
+   * Require a stable bridge version at least this high. ZCode defaults to
+   * `ZCODE_BRIDGE_MIN_VERSION`; other profiles have no default minimum.
    */
   minBridgeVersion?: string;
 }
@@ -65,22 +64,41 @@ export const ZCODE_PROFILE = "zcode";
  * verify button (host) refuse them. */
 export const ZCODE_BRIDGE_MIN_VERSION = "0.95.1";
 
-/** True when `version`, as the agent reported it, is older than `minimum`. */
-export function bridgeTooOld(version: string | undefined, minimum: string): boolean {
-  if (version === undefined) return false; // an unknown version is not evidence of an old one
-  const parse = (v: string) =>
-    v
-      .split(".")
-      .map((part) => Number.parseInt(part, 10))
-      .map((n) => (Number.isNaN(n) ? 0 : n));
-  const a = parse(version);
-  const b = parse(minimum);
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    const x = a[i] ?? 0;
-    const y = b[i] ?? 0;
-    if (x !== y) return x < y;
+function stableBridgeVersion(version: string | undefined): number[] | undefined {
+  if (typeof version !== "string") return undefined;
+  const match =
+    /^v?((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?$/.exec(
+      version.trim(),
+    );
+  const parts = match?.[1]?.split(".").map(Number);
+  return parts?.every(Number.isSafeInteger) ? parts : undefined;
+}
+
+/** A configured minimum requires positive evidence of a supported stable bridge. */
+export function bridgeVersionError(
+  profile: AgentProfile,
+  reportedVersion: string | undefined,
+): string | undefined {
+  const zcode = profile.id === ZCODE_PROFILE;
+  const minimum = profile.minBridgeVersion ?? (zcode ? ZCODE_BRIDGE_MIN_VERSION : undefined);
+  if (minimum === undefined) return undefined;
+  const bridge = zcode ? "zcode-acp-server" : `${profile.name} bridge`;
+  const floor = stableBridgeVersion(minimum);
+  if (floor === undefined) {
+    return `${bridge} has an invalid minimum bridge version. Set minBridgeVersion to a stable version in the profile.`;
   }
-  return false;
+  const actual = stableBridgeVersion(reportedVersion);
+  const mode = profile.mode === undefined ? "" : ` for mode "${profile.mode}"`;
+  const update = zcode
+    ? "Update it with: npm install -g zcode-acp-server"
+    : `Update ${bridge} to a supported stable release.`;
+  if (actual === undefined) {
+    const problem = reportedVersion === undefined ? "a version" : "a valid stable version";
+    return `${bridge} did not report ${problem}: a stable bridge version ${floor.join(".")} or newer is needed${mode}. ${update}`;
+  }
+  const difference = actual.findIndex((part, i) => part !== floor[i]);
+  if (difference === -1 || (actual[difference] ?? 0) > (floor[difference] ?? 0)) return undefined;
+  return `${bridge} ${actual.join(".")} is too old${mode}: ${floor.join(".")} or newer is needed. ${update}`;
 }
 
 /** Channel-neutral description of what an agent wants to do. */

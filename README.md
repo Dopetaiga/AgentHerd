@@ -63,9 +63,11 @@ Click the pet in the corner of your screen to tell the Herder what you want. The
 | Claude Code | Your own `claude`, or a download on the **Agent** page | Your own Anthropic-style model service |
 | Antigravity | Your own `agy`, only when you ask for it | The models of your Google account |
 | DeepSeek Harness | Your own DSH desktop app, only when you ask for it | The models you set up in DSH |
-| ZCode | Your own `zcode-acp` bridge, only when you ask for it | The models of your ZCode account |
+| ZCode | Your own `zcode-acp` bridge (`zcode-acp-server` 0.95.1+), only when you ask for it | The models of your ZCode account |
 
-They all run through the [Agent Client Protocol](https://agentclientprotocol.com). If a task's first turn breaks, the Herder switches to the next model.
+They all speak [Agent Client Protocol](https://agentclientprotocol.com). When a task is eligible for automatic fallback after a first-turn failure, the Herder tries the next model. ZCode is never an automatic fallback, and a ZCode task doesn't switch agents or accounts without your choice.
+
+To use ZCode, sign in to ZCode and install the bridge with `npm install -g zcode-acp-server`. Start with `/run zcode <dir> <task>`, which needs no AgentHerd model service, or name ZCode in a request to a Herder with a configured model. AgentHerd verifies `build` mode and handles the approval requests ZCode forwards. ZCode's built-in reads, including reads outside the workspace, and harmless commands such as `ls` and `echo` were observed to run without asking AgentHerd. See the [ZCode evidence record](openspec/changes/support-zcode-acp/evidence/qualification.md) for the tested setup and limits.
 
 ## Get started
 

@@ -6,7 +6,7 @@ import type { AgentProfile, Item } from "@agentherd/protocol";
 import { matchRules, mentionsGitPush, pushPlans, redact, taskPushPlan } from "@agentherd/rules";
 import { turnPermits } from "./github-watch.ts";
 import { type HerdContext, saveTask } from "./herd-context.ts";
-import { decide } from "./pipeline.ts";
+import { decide, zcodeWebFetchUrl } from "./pipeline.ts";
 import { insideTaskCopy, type PublishResult, type PublishTarget } from "./workspace.ts";
 
 /** Show a destination without URL credentials, query parameters or local absolute paths. */
@@ -54,7 +54,10 @@ export async function onPermission(
     createdAt: clock.now().toISOString(),
     toolCall: request.toolCall,
     title: request.toolCall.title,
-    body: request.toolCall.command ?? request.toolCall.paths.join("\n"),
+    body:
+      zcodeWebFetchUrl(profile.id, request.toolCall) ??
+      request.toolCall.command ??
+      request.toolCall.paths.join("\n"),
     risk: "medium",
   };
   const result = decide(item, {

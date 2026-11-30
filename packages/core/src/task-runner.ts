@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { type AgentConnection, type StdioMcpServer, startAgent } from "@agentherd/acp-client";
 import type { AgentProfile, MessageRef } from "@agentherd/protocol";
-import { bridgeTooOld, ZCODE_BRIDGE_MIN_VERSION, ZCODE_PROFILE } from "@agentherd/protocol";
+import { bridgeVersionError, ZCODE_PROFILE } from "@agentherd/protocol";
 import type { OutboundStep } from "@agentherd/rules";
 import {
   type Following,
@@ -132,6 +132,7 @@ export class TaskRunner {
       offs: [],
       queue: [],
       busy: false,
+      starting: true,
     };
     ctx.following.set(sessionId, f);
     // Pull requests the owner names in the request are followed for this task (ADR 0051).
@@ -141,18 +142,13 @@ export class TaskRunner {
 
     try {
       const connection = await startAgent(profile, { cwd: f.cwd });
-      f.connection = connection;
-      // A bridge older than its profile's minimum cannot confirm a mode from the running
-      // session (the verify button refuses it too): the task fails with an update hint instead
-      // of a start that would stop on the first prompt.
-      if (
-        profile.mode !== undefined &&
-        bridgeTooOld(connection.agentVersion, profile.minBridgeVersion ?? ZCODE_BRIDGE_MIN_VERSION)
-      ) {
-        throw new Error(
-          `${profile.name} bridge ${connection.agentVersion} is too old for mode "${profile.mode}": ${connection.agentVersion === undefined ? "it did not report a version" : `it reports ${connection.agentVersion}`}, ${ZCODE_BRIDGE_MIN_VERSION} or newer is needed`,
-        );
+      if (f.ended) {
+        await connection.close();
+        throw new Error(f.endedWhy ?? "task ended during startup");
       }
+      f.connection = connection;
+      const versionError = bridgeVersionError(profile, connection.agentVersion);
+      if (versionError !== undefined) throw new Error(versionError);
       f.agentSessionId = await connection.newSession(f.cwd, mcpServers(ctx, f));
       if (own && model !== undefined) await connection.setModel(f.agentSessionId, model);
       // A profile with a required permission mode (ZCode, ADR 0108) runs nothing before the
@@ -164,6 +160,7 @@ export class TaskRunner {
           ctx.opts.modeConfirmTimeoutMs,
         );
       }
+      if (f.ended) throw new Error(f.endedWhy ?? "task ended during startup");
       f.modeConfirmed = true;
     } catch (error) {
       const message = (error as Error).message;
@@ -171,7 +168,7 @@ export class TaskRunner {
       delete f.connection;
       if (await this.switchModel(f, message)) {
         this.started(f, model);
-        return { taskId: sessionId, turn: this.ops.promptTask(sessionId, prompt, images, from) };
+        return { taskId: sessionId, turn: this.firstPrompt(f, prompt, images, from) };
       }
       setReport(ctx, f, ctx.texts.couldNotStart(message));
       ctx.registry.set(sessionId, "error");
@@ -181,7 +178,20 @@ export class TaskRunner {
     }
     this.listen(f, f.connection, f.agentSessionId);
     this.started(f, model);
-    return { taskId: sessionId, turn: this.ops.promptTask(sessionId, prompt, images, from) };
+    return { taskId: sessionId, turn: this.firstPrompt(f, prompt, images, from) };
+  }
+
+  private firstPrompt(
+    f: Following,
+    prompt: string,
+    images: OwnerImage[],
+    from: PromptFrom,
+  ): Promise<RunResult> {
+    // Enqueue the initial request ahead of follow-ups without letting either run yet.
+    const turn = this.promptTask(f.task.id, prompt, images, from, true);
+    delete f.starting;
+    void this.pump(f);
+    return turn;
   }
 
   /** Hosts with a model list never launch an agent with its native defaults. */
@@ -353,9 +363,12 @@ export class TaskRunner {
     text: string,
     images: OwnerImage[] = [],
     from: PromptFrom = "owner",
+    first = false,
   ): Promise<RunResult> {
     const f = this.ctx.following.get(taskId);
     if (f === undefined) return Promise.reject(new Error(`unknown task ${taskId}`));
+    if (first && f.ended)
+      return Promise.reject(new Error(f.endedWhy ?? "task ended during startup"));
     const forOwner = from !== "pull-request";
     const trigger = forOwner ? this.takeOwnerMessage() : undefined;
     if (forOwner) this.ctx.github()?.handed(taskId, text);
@@ -380,7 +393,8 @@ export class TaskRunner {
           ...(trigger === undefined ? {} : { trigger }),
         };
         // While a turn runs, an agent that takes it reads the message at its next step (ADR 0063).
-        if (steerable(f, from)) this.steer(f, entry);
+        if (first) f.queue.unshift(entry);
+        else if (steerable(f, from)) this.steer(f, entry);
         else this.enqueue(f, entry);
       });
     };
@@ -402,6 +416,11 @@ export class TaskRunner {
     const { connection, agentSessionId } = f;
     if (connection === undefined || agentSessionId === undefined) {
       this.enqueue(f, entry);
+      return;
+    }
+    const blocked = this.sendError(f, connection, agentSessionId);
+    if (blocked !== undefined) {
+      entry.reject(blocked);
       return;
     }
     const taskId = f.task.id;
@@ -560,6 +579,7 @@ export class TaskRunner {
       }
     }
     for (const base of this.reopenCandidates(f)) {
+      let connection: AgentConnection | undefined;
       try {
         if (base.command.length === 0) throw new Error(`${base.name} is not installed`);
         const own = base.ownModels === true;
@@ -569,21 +589,9 @@ export class TaskRunner {
           if (ctx.opts.agentModels === undefined) throw new Error("no model list to choose from");
           profile = withModel(base, ctx.opts.agentModels.launchFor(base.id, model));
         }
-        const connection = await startAgent(profile, { cwd: f.cwd });
-        // The same bridge version gate the start and the verify button apply (ADR 0108): a
-        // reopen on an old bridge would fail at the first prompt anyway, so fail with the
-        // reason now, before a session is built.
-        if (
-          profile.mode !== undefined &&
-          bridgeTooOld(
-            connection.agentVersion,
-            profile.minBridgeVersion ?? ZCODE_BRIDGE_MIN_VERSION,
-          )
-        ) {
-          throw new Error(
-            `${profile.name} bridge ${connection.agentVersion} is too old for mode "${profile.mode}": ${ZCODE_BRIDGE_MIN_VERSION} or newer is needed`,
-          );
-        }
+        connection = await startAgent(profile, { cwd: f.cwd });
+        const versionError = bridgeVersionError(profile, connection.agentVersion);
+        if (versionError !== undefined) throw new Error(versionError);
         let sessionId: string | undefined;
         if (
           connection.loadsSessions &&
@@ -595,9 +603,8 @@ export class TaskRunner {
           try {
             await connection.loadSession(f.agentSessionId, f.cwd, mcpServers(ctx, f));
             loadedOk = true;
-            // A loaded session runs only after its mode is verified (ADR 0108). When that
-            // fails, this connection is closed and the attempt fails: no work goes out on it,
-            // and a fresh session on the same account is not a substitute for the saved one.
+            // Neither a model nor a mode rejection can replace a successfully loaded session.
+            if (own && model !== undefined) await connection.setModel(f.agentSessionId, model);
             if (profile.mode !== undefined) {
               await connection.prepareSession(
                 f.agentSessionId,
@@ -605,32 +612,18 @@ export class TaskRunner {
                 ctx.opts.modeConfirmTimeoutMs,
               );
             }
-            f.modeConfirmed = true;
             sessionId = f.agentSessionId;
           } catch (error) {
             ctx.store.audit("task.load-failed", { taskId, message: (error as Error).message });
-            if (loadedOk) {
-              await connection.close().catch(() => {});
-              throw error;
-            }
+            if (loadedOk) throw error;
           }
         }
         const loaded = sessionId !== undefined;
         if (sessionId === undefined) {
-          try {
-            sessionId = await connection.newSession(f.cwd, mcpServers(ctx, f));
-            if (own && model !== undefined) await connection.setModel(sessionId, model);
-            if (profile.mode !== undefined) {
-              await connection.prepareSession(
-                sessionId,
-                profile.mode,
-                ctx.opts.modeConfirmTimeoutMs,
-              );
-            }
-            f.modeConfirmed = true;
-          } catch (error) {
-            await connection.close().catch(() => {});
-            throw error;
+          sessionId = await connection.newSession(f.cwd, mcpServers(ctx, f));
+          if (own && model !== undefined) await connection.setModel(sessionId, model);
+          if (profile.mode !== undefined) {
+            await connection.prepareSession(sessionId, profile.mode, ctx.opts.modeConfirmTimeoutMs);
           }
         }
         // Cut off in the middle of its work by AgentHerd going away, not ended by it (ADR 0062).
@@ -638,6 +631,8 @@ export class TaskRunner {
         f.connection = connection;
         f.agentSessionId = sessionId;
         f.profile = profile;
+        f.modeConfirmed = true;
+        delete f.starting;
         f.ended = false;
         if (cutOff) f.cutOff = true;
         delete f.endedWhy;
@@ -663,6 +658,7 @@ export class TaskRunner {
         ctx.board.changed();
         return;
       } catch (error) {
+        if (connection !== f.connection) await connection?.close().catch(() => {});
         errors.push(`${base.name}: ${(error as Error).message}`);
       }
     }
@@ -725,9 +721,10 @@ export class TaskRunner {
     f.offs = [];
     const unread = f.queue.splice(0);
     for (const queued of unread) queued.reject(new Error(`the task ended: ${why}`));
-    await ctx.inbox.expireSession(taskId, why);
-    await connection?.close();
-    if (f.connection === connection) delete f.connection;
+    delete f.connection;
+    // Start shutting down before a channel update can block cleanup.
+    const closed = connection?.close();
+    await Promise.all([closed, ctx.inbox.expireSession(taskId, why)]);
     ctx.mcp.revoke(taskId);
     await this.closeWorkspace(f);
     ctx.registry.set(taskId, "ended");
@@ -861,22 +858,13 @@ export class TaskRunner {
           ctx.watchdog.toolCall(sessionId, key, u.toolCall.command ?? u.toolCall.title);
         } else {
           ctx.watchdog.event(sessionId);
-          if (
-            u.type === "mode" &&
-            f.profile.mode !== undefined &&
-            u.modeId !== undefined &&
-            u.modeId !== "" &&
-            u.modeId !== f.profile.mode
-          ) {
+          if (u.type === "mode" && f.profile.mode !== undefined && u.modeId !== f.profile.mode) {
             ctx.store.audit("session.mode-drift", {
               sessionId,
               expected: f.profile.mode,
               actual: u.modeId,
             });
-            // The agent may run the next action before the end lands; stop the connection first
-            // so a drifted session cannot keep asking or running anything.
-            void f.connection?.cancel(f.agentSessionId ?? "").catch(() => {});
-            this.endLater(sessionId, `session mode changed to ${u.modeId}`);
+            this.endLater(sessionId, `session mode changed to ${u.modeId || "an unknown mode"}`);
             return;
           }
         }
@@ -913,7 +901,7 @@ export class TaskRunner {
 
   /** Runs queued prompts one turn at a time. */
   private async pump(f: Following): Promise<void> {
-    if (f.busy) return;
+    if (f.busy || f.ended || f.starting === true) return;
     const next = f.queue.shift();
     if (next === undefined) return;
     f.busy = true;
@@ -979,7 +967,7 @@ export class TaskRunner {
       const next = await models.next(f.profile.id, failed, tried);
       if (next === undefined) return false;
       const base = ctx.opts.profiles.find((p) => p.id === next.profileId);
-      if (base === undefined) return false;
+      if (base === undefined || base.ownModels === true || base.id === ZCODE_PROFILE) return false;
       ref = (await this.configuredModel(base.id, next.model)) as string;
       profile = withModel(base, models.launchFor(base.id, ref));
     } catch {
@@ -989,20 +977,17 @@ export class TaskRunner {
     f.offs = [];
     const old = f.connection;
     delete f.connection;
+    delete f.modeConfirmed;
     await old?.close();
     try {
       const connection = await startAgent(profile, { cwd: f.cwd });
-      f.connection = connection;
-      // The same bridge version gate the start applies (the send gate below would stop
-      // otherwise). `ownModels` profiles are skipped above, so this is defensive.
-      if (
-        profile.mode !== undefined &&
-        bridgeTooOld(connection.agentVersion, profile.minBridgeVersion ?? ZCODE_BRIDGE_MIN_VERSION)
-      ) {
-        throw new Error(
-          `${profile.name} bridge ${connection.agentVersion} is too old for mode "${profile.mode}": ${ZCODE_BRIDGE_MIN_VERSION} or newer is needed`,
-        );
+      if (f.ended) {
+        await connection.close();
+        return false;
       }
+      f.connection = connection;
+      const versionError = bridgeVersionError(profile, connection.agentVersion);
+      if (versionError !== undefined) throw new Error(versionError);
       f.agentSessionId = await connection.newSession(f.cwd, mcpServers(ctx, f));
       // A fallback-built session for a profile with a required mode confirms it too; the send
       // gate would stop otherwise (ADR 0007). `ownModels` profiles are skipped above anyway.
@@ -1013,8 +998,11 @@ export class TaskRunner {
           ctx.opts.modeConfirmTimeoutMs,
         );
       }
-      f.modeConfirmed = profile.mode === undefined;
+      if (f.ended) return false;
+      f.modeConfirmed = true;
     } catch (error) {
+      await f.connection?.close().catch(() => {});
+      delete f.connection;
       ctx.store.audit("task.model-switch-failed", {
         taskId: f.task.id,
         to: ref,
@@ -1129,6 +1117,28 @@ export class TaskRunner {
     delete f.background;
   }
 
+  /** A mode notification alone never makes a session ready. */
+  private sendError(
+    f: Following,
+    connection: AgentConnection,
+    sessionId: string,
+  ): Error | undefined {
+    if (f.ended || f.connection !== connection || f.agentSessionId !== sessionId) {
+      return new Error(f.endedWhy ?? "task session is not open");
+    }
+    const expected = f.profile.mode;
+    if (expected === undefined) return;
+    const actual = connection.sessionMode(sessionId);
+    if (f.modeConfirmed === true && actual === expected) return;
+    const why =
+      actual && actual !== expected
+        ? `session mode changed to ${actual}`
+        : `the session did not confirm mode ${expected}`;
+    this.ctx.store.audit("session.mode-drift", { sessionId: f.task.id, expected, actual });
+    this.endLater(f.task.id, why);
+    return new Error(why);
+  }
+
   private async runTurn(
     f: Following,
     text: string,
@@ -1179,44 +1189,11 @@ export class TaskRunner {
         ? replyHint(ctx.opts.replyHintChars ?? REPLY_HINT_CHARS, ctx.texts)
         : ctx.texts.voicedReplyHint;
     prompt = `${hint}\n\n${prompt}`;
-    // The one send gate every prompt passes (ADR 0007): a profile with a required mode sends
-    // nothing before the session confirmed the mode — the first prompt, a queued follow-up, or
-    // a prompt after a model fallback rebuilt the session — and a drifted or unconfirmable
-    // session ends the task instead of taking work.
-    if (f.profile.mode !== undefined) {
-      const live = connection.sessionMode(agentSessionId);
-      if (live !== undefined && live !== f.profile.mode) {
-        ctx.store.audit("session.mode-drift", {
-          sessionId,
-          expected: f.profile.mode,
-          actual: live,
-        });
-        await f.connection?.cancel(agentSessionId).catch(() => {});
-        await this.ops.endTask(sessionId, `session mode changed to ${live}`);
-        throw new Error(`session mode changed to ${live}`);
-      }
-      if (live === undefined && f.modeConfirmed !== true) {
-        // prepareSession never ran to completion on this session (e.g. a model fallback rebuilt
-        // it): confirm now, before anything goes out, or end the task.
-        try {
-          await connection.prepareSession(
-            agentSessionId,
-            f.profile.mode,
-            ctx.opts.modeConfirmTimeoutMs,
-          );
-          f.modeConfirmed = true;
-        } catch (error) {
-          await f.connection?.cancel(agentSessionId).catch(() => {});
-          await this.ops.endTask(sessionId, `the session did not confirm mode ${f.profile.mode}`);
-          throw new Error(
-            `the session did not confirm mode ${f.profile.mode}: ${(error as Error).message}`,
-          );
-        }
-      }
-    }
     ctx.registry.set(sessionId, "working");
     ctx.watchdog.turnStarted(sessionId);
     try {
+      const blocked = this.sendError(f, connection, agentSessionId);
+      if (blocked !== undefined) throw blocked;
       const { stopReason } = await connection.prompt(
         agentSessionId,
         prompt,
@@ -1243,7 +1220,16 @@ export class TaskRunner {
           ctx,
           f,
           reply,
-          () => askSummary(ctx, connection, agentSessionId, f),
+          () =>
+            askSummary(
+              ctx,
+              async (summary) => {
+                const blocked = this.sendError(f, connection, agentSessionId);
+                if (blocked !== undefined) throw blocked;
+                await connection.prompt(agentSessionId, summary);
+              },
+              f,
+            ),
           !told,
         );
       }

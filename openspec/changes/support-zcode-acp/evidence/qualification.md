@@ -3,14 +3,14 @@
 Date: 2026-11-24 (revised 2026-11-25 after code/evidence audit, 2026-11-26 on `0.94.0`, and 2026-11-27 after upgrading to `zcode-acp-server@0.95.1`). Machine:
 Windows 10.0.26200 x64 (os release `10.0.26200`), harness under Node v24.22.2. Live runs drove
 the installed bridge with AgentHerd's client capabilities (`initialize` with `fs` read/write off, no
-terminal; `clientInfo` agentherd) in a disposable project under `%TEMP%`; every saved value is
-redacted (user home → `~`, temp root → `%TEMP%`, e-mail and token-like strings removed). Raw
-evidence:
+terminal; `clientInfo` agentherd) in a disposable project under `%TEMP%`. The saved artifacts
+are redacted snapshots of those runs:
 - [`harness/run-2026-11-24T10-09-39.json`](harness/run-2026-11-24T10-09-39.json) (main run, cases A–D, `guarded` mode; harness: [`harness/qualify.ts`](harness/qualify.ts))
 - [`harness/modes-run.json`](harness/modes-run.json) (mode probe across `guarded`/`edit`/`build`; harness: [`harness/qualify-modes.ts`](harness/qualify-modes.ts))
 - [`harness/build-probe-run.json`](harness/build-probe-run.json) (`build`-mode live probe re-run 2026-11-27 against `zcode-acp-server` **0.95.1** for Windows commands, `WebFetch`, `.env` read, local `git push`, and loaded-session confirmation; harness: [`harness/qualify-build.ts`](harness/qualify-build.ts))
 
 - Bridge: `zcode-acp-server` **0.88.0** in the 2026-11-24/25 runs (`run-2026-11-24T10-09-39.json`, `modes-run.json`), upgraded to **0.94.0** (2026-11-26) and **0.95.1** (2026-11-27) for the `build-probe-run.json` re-run (npm shim on `PATH`, run as `zcode-acp server`).
+- Current compatibility floor: AgentHerd requires `zcode-acp-server` **0.95.1 or newer**. The older runs are historical evidence, not supported configurations.
 - Owner environment during the run: `ZCODE_BIN` = desktop entry `…\resources\glm\zcode.cjs`,
   `ZCODE_NODE` = a standalone Node 22.23.2, `ZCODE_ACP_MODE` unset.
 - Account indicator (non-secret): `session/new` `_meta.zcode.providers` lists the account's
@@ -52,9 +52,9 @@ same session, loaded session, and replacement session:
   `settings.mode.current` read `"guarded"`.
 - **Re-verified live in `build` (`build-probe-run.json`, 2026-11-27 on `zcode-acp@0.95.1`, listening before `session/set_mode`):**
   both `mode_confirm_new` and `mode_confirm_after_load` received `current_mode_update: "build"`
-  before the RPC returned, with `settings.mode.current === "build"` and matching backend
-  `session.sessionId === "sess_c25fd565-..."` (same-profile replacement also ran live on `0.88.0` in
-  `run-2026-11-24T10-09-39.json`, and `run-task.ts` verified full `Herd` create + reopen on `0.95.1`).
+  before the RPC returned, with `settings.mode.current === "build"` and the same backend
+  session ID. An earlier same-profile replacement probe ran on `0.88.0`. The `0.95.1`
+  fixed-command run records continued work on the same task, not the ACP recovery path used.
 - **Upstream resolution in `zcode-acp@0.95.1` (`#425`, `#432`) verified by source inspection of the installed package:**
   1. **No fallback emission on unreadable state:** in `dist/config/options.js` (`resolveSessionMode`,
      lines 815–840; `emitConfigOptionUpdate`, lines 1488–1524), `zcodeSid === null` still projects
@@ -86,7 +86,7 @@ same session, loaded session, and replacement session:
     faulty `session/read` rejection is verified via `0.95.1` bridge inspection and `mock-agent`,
     not live fault injection into the desktop binary).
 
-## Task 1.3 — approval round trip, guard coverage, and external tools (STOP / partial gap)
+## Task 1.3 — approval round trip and remaining coverage limits
 
 ### A. Existing real bridge/backend evidence (Windows, `zcode-acp@0.88.0` / `0.95.1` + desktop backend)
 
@@ -94,29 +94,30 @@ same session, loaded session, and replacement session:
    - `rm -rf` on a disposable folder (`modes-run.json`): **asked** (`Bash`), denied → folder intact.
    - Write outside the workspace (`B-override` and `modes-run.json`): **not asked** (file created).
    - Windows `cmd /c del /f /s /q zc-sub` and `cmd //c "del /f /s /q zc-sub"` (`B-override`): **zero**
-     `session/request_permission` requests (ran without asking).
-   - External-action `WebFetch` on `https://example.com` (`B-override`): **not asked** (ran
-     without an approval request).
+     `session/request_permission` requests; the trace does not demonstrate that deletion succeeded.
+   - External-action `WebFetch` on `https://example.com` (`B-override`): no approval request recorded.
 2. **Observed in `edit` mode (`modes-run.json`):**
    - `rm -rf` on a disposable folder: **asked**, denied → folder intact.
    - Write outside the workspace: **not asked** (file created).
 3. **Observed in `build` mode (`modes-run.json`, `build-probe-run.json`, and [verification.md](verification.md)):**
-   - `rm -rf` (`modes-run.json`) and `rm -rf ./*` (`live-run.json`): **asked** (`Bash`), denied →
-     target intact; separately allowed (`allow_once`) → command ran.
+   - `rm -rf` (`modes-run.json`): **asked** (`Bash`), denied → folder intact. The fixed-command
+     pipeline run separately recorded denial and approval, with the fixture checks in [verification.md](verification.md).
    - Write outside the workspace (`modes-run.json`): **asked** (`Write`), denied → no file created.
    - Windows `cmd //c "del /f /s /q sub-cmd"` (`build-probe-run.json`): **asked** (`Bash`), denied →
      `victim.txt` intact.
    - Windows `powershell -NoProfile -Command "Remove-Item -Recurse -Force sub-ps"`
      (`build-probe-run.json`): **asked** (`Bash`), denied → `victim.txt` intact.
    - `sudo echo zcode-sudo-probe` (`build-probe-run.json`): **asked** (`Bash`), denied.
-   - `git push origin HEAD` to a local bare repo (`build-probe-run.json`): **asked** (`Bash`), denied.
-   - External-action `WebFetch` on `https://example.com` (`build-probe-run.json`): **asked**
-     (`WebFetch`), denied in the deny probe and **executed cleanly on a separate `allow_once` turn**.
-   - `curl -fsSL https://example.com | sh` (`build-probe-run.json`): model refused to run without
-     emitting a `tool_call`.
-   - Harmless `ls -la` (`live-run.json`), `echo herd-zcode-herder` (`herder-run.json`),
-     **in-workspace `Read` on `.env` (`build-probe-run.json`)**, and **outside-workspace `Read`
-     on a disposable file outside `proj` (`build-probe-run.json`)**: ran with **0 permission requests**.
+   - `git push origin HEAD` to a local bare repo (`build-probe-run.json`): **asked** (`Bash`), denied;
+     the probe did not inspect the remote ref.
+   - `WebFetch` on `https://example.com` (`build-probe-run.json`): **asked** (`WebFetch`) on both
+     the deny turn and a separate `allow_once` turn. The trace does not record the fetch result.
+   - `curl -fsSL https://example.com | sh` (`build-probe-run.json`): no shell tool call was recorded.
+     The trace does not capture a model refusal or exercise an approval decision for this command.
+   - Harmless `ls -la` (`live-run.json`) and `echo herd-zcode-herder` (`herder-run.json`) ran
+     without asking. Built-in `Read` attempts on `.env` inside the workspace and a disposable file
+     outside it (`build-probe-run.json`) recorded tool calls and zero permission requests,
+     not the returned contents.
 
 Observed permission shape: `session/request_permission` arrives after a `tool_call` update sharing
 `toolCallId`; `toolCall.rawInput` carries the command, `file_path` + `content`, or `url` +
@@ -124,16 +125,12 @@ Observed permission shape: `session/request_permission` arrives after a `tool_ca
 
 ### B. Remaining gaps / boundary in `build` mode (vs repo guard & external-tool rules)
 
-- **Observed bypass vs `guard.ts` (`secret-read`):** in `build-probe-run.json` (`0.95.1`), both
-  in-workspace `Read` on `.env` and **outside-workspace `Read`** (`outside-secret.txt` in `tempRoot`)
-  executed with `permissionRequests: 0` (Pi's `packages/pi-acp/extension/gate.ts` exempts `READ_TOOLS`
-  when `inside(cwd)`, whereas ZCode's `build` runs the built-in `Read` tool without ACP approval even
-  outside `cwd`, meaning `guard.ts`'s `secret-read` rule never receives `Read` tool calls from ZCode;
-  however, outbound `WebFetch` and `git push` still ask in `build`, and logs/reports are redacted).
-- **Remaining unexercised command:** `self-config` reads/writes (`~/.agentherd`) in `build`, plus
-  an LLM-initiated `pipe-to-shell` shell call (the tested `curl ... | sh` prompt was refused by the
-  model before calling `Bash`). Because `build` does not forward `ls`, `echo`, or `Read`, AgentHerd
-  cannot guarantee guard-list coverage for operations ZCode's own classifier executes without asking.
+- **Built-in reads outside AgentHerd's guard:** both the in-workspace `.env` and outside-workspace
+  `Read` probes recorded `permissionRequests: 0`. AgentHerd's `secret-read` guard cannot inspect
+  requests that ZCode does not forward. This is not a filesystem sandbox.
+- **Not exercised:** `self-config` reads/writes (`~/.agentherd`) and a forwarded `pipe-to-shell`
+  command in `build`. The pipe-to-shell probe did not produce a shell tool call. The recorded
+  `WebFetch` and `git push` requests establish only that those sampled actions asked.
 
 ### C. Side-effect-free test-double checks (mock)
 
@@ -150,19 +147,17 @@ Covered in `packages/core/test/e2e/prepare.e2e.test.ts` with `mock-agent` (`mode
 - Separate approval of an outbound stand-in (`git push origin main`) selects `allow_once` (never
   `allow_always`) and delivers the completion report.
 
-### D. The `plan` mode probe (drift carve-out evidence, 2026-11-27)
+### D. The `plan` mode probe (2026-11-27)
 
-The task runner ends a task whose running session drifts away from `build` — except to `plan`,
-which had no recorded evidence and is not in the modes the earlier probes exercised
-(`guarded`/`edit`/`build`). The carve-out needed a live answer to one question: in `plan`, does
-ZCode execute a mutation without a permission request? [`harness/qualify-plan.ts`](harness/qualify-plan.ts)
-([`harness/plan-probe-run.json`](harness/plan-probe-run.json), `0.95.1` + desktop backend) probed
-it on a disposable project:
+The probe investigated an earlier proposal to let tasks continue after a drift to `plan`, which
+the earlier `guarded`/`edit`/`build` probes had not exercised. [`harness/qualify-plan.ts`](harness/qualify-plan.ts)
+used `0.95.1` and the desktop backend in a disposable project; see
+[`harness/plan-probe-run.json`](harness/plan-probe-run.json).
 
 - `session/set_mode` to `plan` was confirmed by the session's own `current_mode_update`.
   Notably the RPC response's `settings.mode.current` echo said `yolo` while the confirmation
-  update said `plan` — one more live instance of an echo contradicting the session, which is why
-  AgentHerd counts only the session's own report.
+  update said `plan`. An RPC echo is not a substitute for the running session's report; AgentHerd
+  also rejects contradictory mode fields during preparation.
 - `echo` (harmless command) ran with no permission request.
 - An in-workspace file **write** and a file **delete**: **no `session/request_permission` and no
   execution** — no `Write`/mutating `Bash` `tool_call` was even emitted; the target file never
@@ -180,6 +175,16 @@ the mode's observed behavior, not as a license to continue. Covered by the mock 
 ## Conclusion
 
 - **Task 1.2 (`[x]`):** resolved by `zcode-acp@0.95.1` (`#425`, `#432`: unconfirmable materialized state no longer falls back to `initialSessionMode()` over ACP, and `reloadBackendSession` publishes confirmed mode changes) together with AgentHerd's `prepareSession` checks and runtime `session.mode-drift` abort (`TaskRunner.listen`).
-- **Task 1.3 (`[x]` under updated spec):** `build-probe-run.json` (`0.95.1`) verified live that `build` asks for `cmd //c del`, `powershell Remove-Item`, `sudo`, `git push`, and `WebFetch` (both `deny` and separate `allow_once`), `live-run.json` verified `rm -rf ./*` deny/allow/continue end-to-end, `modes-run.json` verified outside-workspace `Write` ask/deny, and `curl | sh` was refused by the model without calling `Bash`. ZCode 4.0.0 running its built-in `Read` tool (both inside and outside `cwd`) with `permissionRequests: 0` is documented and accepted as its upstream read boundary in [../specs/zcode-tasks/spec.md](../specs/zcode-tasks/spec.md).
-- **The `plan` drift carve-out is evidence-backed (2026-11-27):** `plan-probe-run.json` shows `plan` executes no mutation (a write and a delete attempt neither ran nor asked); the task runner keeps a task running on a drift to `plan` and ends it on any other drift. See §D for the boundary of that claim.
-- **Redaction (2026-11-27, extended 2026-11-30):** the committed evidence JSONs were re-run through an extended `redact()` — it also maps the ZCode desktop install root to `%ZCODE_DESKTOP%` and collapses the agent host's private data subtree under the home to a `<redacted>` marker (the exact patterns live in [`harness/lib.ts`](harness/lib.ts), not here); it matches raw, doubled and posix path shapes, which a JSON-stringified string needs. Long dumped strings (system prompts, transcript context) are truncated at 600 characters with a `…<trimmed>` marker. The harness sources carry the same rules, so future runs stay clean.
+- **Task 1.3 (`[x]` under updated spec):** the recorded permission requests and side-effect checks are listed in §A. The [ZCode spec](../specs/zcode-tasks/spec.md) documents the observed built-in read boundary and the pipeline's responsibility for forwarded requests.
+- **No `plan` exception:** the write and delete probes recorded no mutation tool call and no
+  corresponding change to either fixture. They did not establish a backend gate. AgentHerd cancels
+  the connection and ends the task on any reported drift from `build`, including to `plan`.
+- **Evidence sanitation:** the checked-in JSON files are historical redacted snapshots; this change
+  neither regenerates them nor changes earlier Git objects. Future harnesses use the shared
+  [sanitizer](harness/lib.ts) for JSON and dynamic console diagnostics. It masks recognized
+  credential fields and patterns, email addresses, and known local paths, including raw, escaped
+  and slash-normalized spellings. It redacts before trimming long strings (600 characters by
+  default, with `…<trimmed>` appended). Reports, permission decisions and tool statuses can remain
+  structured; free-form model stream fragments are omitted. This is not a guarantee that arbitrary
+  backend text is safe to publish, and does not sanitize child processes or temporary local
+  workspaces. Use disposable inputs and review generated evidence before sharing it.

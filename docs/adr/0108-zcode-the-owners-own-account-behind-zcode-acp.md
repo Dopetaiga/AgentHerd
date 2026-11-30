@@ -56,17 +56,18 @@
    requested mode, and any returned `settings` mode fields agree) within one shared timeout
    covering both the `session/set_mode` RPC and the confirmation notification. On refusal,
    silence, timeout, a report naming another mode, or an exit, the connection closes and the task
-   fails with the reason; nothing is dispatched or replayed. `build` is the mode whose tested
-   behavior matches the scoped approval boundary: writes, gated commands (`rm -rf ./*`, `cmd //c del`,
-   `powershell Remove-Item`, `sudo`, `git push`), and `WebFetch` ask over ACP, denial leaves the
-   target untouched, separate approval lets the action run, and ZCode 4.0.0's unforwarded built-in
-   `Read` tool (`permissionRequests: 0`) is accepted as its upstream read boundary.
-4. **Only when the owner names it.** It spends the owner's ZCode quota, so AgentHerd never picks
-   it: the Herder passes `profile zcode` when the owner asks for ZCode or zcode, an unnamed task
-   fails rather than starting ZCode (even when it is the only installed agent), and recovery
-   neither substitutes ZCode for other tasks nor leaves a ZCode task for another agent — a ZCode
-   task retries ZCode and waits for the owner's choice when that fails, recognized by the saved
-   profile id even when its executable is gone.
+   fails with the reason; nothing is dispatched or replayed. Follow-ups wait for preparation.
+   Every prompt, including the completion summary, checks the live mode. AgentHerd starts
+   closing a drifted connection before updating approval cards. The sampled writes, shell
+   commands and `WebFetch` asked over ACP in `build`. AgentHerd asks the owner before allowing
+   a forwarded `WebFetch`, even in `assist`. ZCode 4.0.0's unforwarded built-in `Read` tool
+   remains outside the approval pipeline.
+4. **Only when the owner names it.** Use `/run zcode <dir> <task>` or start an owner message
+   with an explicit instruction such as `Use ZCode for this task: …`. For a native model, use
+   `Use ZCode (model: NAME) for this task: …`. A Herder tool argument or intake item cannot
+   authorize the account or model. Recovery stays on the saved ZCode profile, reapplies any
+   named model, and stops if the bridge or model is unavailable. Ordinary tasks never fall
+   back to ZCode.
 5. **On the Agent page** as a row with what it is, where the bridge was found, and, when the
    bridge is missing or it reports a missing backend or unusable sign-in, what to check — with
    credentials redacted as on every other error path. The 验证 button uses the same session

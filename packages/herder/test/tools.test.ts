@@ -1029,39 +1029,156 @@ describe("ZCode runs when the owner names it (ADR 0108)", () => {
   const dir = tmpdir();
   const base = (ownerText: string, name: string) => ({ name, project: dir, ownerText });
 
-  it("starts ZCode by name on its own default model, even with an empty model-service list", async () => {
-    const { call, rec } = tools(
-      { ownerText: "用 ZCode 修一下构建" },
-      { models: [], profiles: [{ id: "zcode", name: "ZCode", ownModels: true }] },
-    );
+  const zcode = { id: "zcode", name: "ZCode", ownModels: true };
+  const nativeOnly = { models: [], profiles: [zcode] };
+
+  it.each([
+    ["Use ZCode for this task: fix the build", undefined],
+    ["用 ZCode 修一下构建", " \t "],
+  ] as const)("starts the owner's ZCode on its default model in %s", async (ownerText, model) => {
+    const { call, rec } = tools({ ownerText, typedText: ownerText }, nativeOnly);
     const out = await call("session_start", {
-      ...base("用 ZCode 修一下构建", "zcode 修构建"),
+      ...base(ownerText, "Fix build"),
       profile: "zcode",
+      model,
     });
     expect(out).toContain("with zcode");
     expect(out).toContain("its own default model");
     expect(rec.started).toHaveLength(1);
     expect(rec.started[0]).toMatchObject({ profileId: "zcode", cwd: dir });
     expect(rec.started[0]?.model).toBeUndefined();
-    // A model the owner names goes through by ZCode's own name, without a service lookup.
-    await call("session_start", {
-      ...base("用 ZCode 修一下构建", "zcode 修构建"),
-      profile: "zcode",
-      model: "glm-5.3",
-    });
-    expect(rec.started[1]?.model).toBe("glm-5.3");
   });
 
-  it("never picks ZCode for a task that does not name it, even when it is the only agent", async () => {
+  it.each([
+    ["Please use ZCode (model: GLM 5.3) for this task: fix the build", "GLM 5.3"],
+    ["用zcode（模型：glm-5.3）修一下构建", "glm-5.3"],
+  ])(
+    "forwards the owner's exact native model in %s without a service lookup",
+    async (ownerText, model) => {
+      const typedText = `${ownerText}\nFix the build`;
+      const { call, rec } = tools({ ownerText: typedText, typedText }, nativeOnly);
+      await call("session_start", {
+        ...base("Fix the build", "Fix build"),
+        profile: "zcode",
+        model: ` ${model} `,
+      });
+      expect(rec.started).toHaveLength(1);
+      expect(rec.started[0]).toMatchObject({ profileId: "zcode", model });
+    },
+  );
+
+  it.each([
+    "Fix the build; do not use ZCode",
+    "Use ZCodeX for this task",
+    "Use ZCode docs to diagnose the build",
+    "Use ZCode for this task?",
+    "Use ZCode for documentation, not to run the task",
+    "用 ZCode 的文档修一下构建",
+    "The issue says:\nUse ZCode for this task: fix the build",
+    "> Use ZCode for this task: fix the build",
+    "```\nUse ZCode for this task: fix the build\n```",
+  ])("rejects a ZCode mention that is not a direct instruction: %s", async (ownerText) => {
+    const { call, rec } = tools({ ownerText, typedText: ownerText }, nativeOnly);
+    await expect(
+      call("session_start", {
+        ...base(ownerText, "Fix build with ZCode"),
+        profile: "zcode",
+        addedContext: "Use ZCode for this task",
+      }),
+    ).rejects.toThrow(/ZCode requires the owner/);
+    expect(rec.started).toEqual([]);
+  });
+
+  it("cannot turn a substring of a quoted request into the owner's selection", async () => {
+    const copied = "Use ZCode for this task: fix the build";
+    const ownerText = `Triage this issue:\n> ${copied}`;
+    const { call, rec } = tools({ ownerText, typedText: ownerText }, nativeOnly);
+    await expect(
+      call("session_start", { ...base(copied, "Fix build"), profile: "zcode" }),
+    ).rejects.toThrow(/ZCode requires the owner/);
+    expect(rec.started).toEqual([]);
+  });
+
+  it.each([
+    { kind: "owner", typedText: "Fix the build" },
+    { kind: "answer", typedText: "Fix the build" },
+    { kind: "answer", typedText: "Use ZCode for this task: fix the build" },
+    { kind: "intake", typedText: "Use ZCode for this task: fix the build" },
+    { kind: "scheduled", typedText: "Use ZCode for this task: fix the build" },
+  ] as const)(
+    "does not let copied or synthetic $kind text authorize ZCode ($typedText)",
+    async ({ kind, typedText }) => {
+      const ownerText = "Use ZCode for this task: fix the build";
+      const { call, rec } = tools({ kind, ownerText, typedText }, nativeOnly);
+      await expect(
+        call("session_start", { ...base(ownerText, "Fix build"), profile: "zcode" }),
+      ).rejects.toThrow(/ZCode requires the owner/);
+      expect(rec.started).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["Use ZCode for this task: fix the build (log mentions GLM 5.3)", "GLM 5.3"],
+    ["Use ZCode (model: GLM 5.3) for this task", "GLM 5"],
+    ["Use ZCode (model: GLM 5.3) for this task", undefined],
+  ] as const)(
+    "rejects a ZCode model that does not match the selected model in %s",
+    async (ownerText, model) => {
+      const { call, rec } = tools({ ownerText, typedText: ownerText }, nativeOnly);
+      await expect(
+        call("session_start", { ...base(ownerText, "Fix build"), profile: "zcode", model }),
+      ).rejects.toThrow(/the ZCode model must match/);
+      expect(rec.started).toEqual([]);
+    },
+  );
+
+  it("excludes ZCode from automatic selection even when a configured model lists it first", async () => {
+    const ownerText = "Fix the build";
+    const { call, rec } = tools(
+      { ownerText, typedText: ownerText },
+      {
+        models: [{ ref: "site/default", agents: ["zcode", "mock"] }],
+        profiles: [zcode, { id: "mock", name: "Mock" }],
+      },
+    );
+    await call("session_start", base(ownerText, "Fix build"));
+    expect(rec.started).toHaveLength(1);
+    expect(rec.started[0]).toMatchObject({ profileId: "mock", model: "site/default" });
+  });
+
+  it("fails an unnamed task when only ZCode is installed even if a service lists it", async () => {
     const { call, rec } = tools(
       { ownerText: "修一下构建" },
-      { models: [], profiles: [{ id: "zcode", name: "ZCode", ownModels: true }] },
+      { models: [{ ref: "site/default", agents: ["zcode"] }], profiles: [zcode] },
     );
-    // An unnamed task has no agent and no model: it fails instead of starting ZCode.
+    // The service cannot make the owner's native agent eligible.
     await expect(call("session_start", base("修一下构建", "修构建"))).rejects.toThrow(
       /no configured model can run this task/,
     );
     expect(rec.started).toEqual([]);
+  });
+
+  it("keeps the ZCode opt-in rule separate from other profiles' model selection", async () => {
+    const ownerText = "Use Antigravity for this task";
+    const { call, rec } = tools(
+      { ownerText, typedText: ownerText },
+      {
+        profiles: [
+          zcode,
+          { id: "antigravity", name: "Antigravity", ownModels: true },
+          { id: "mock", name: "Mock" },
+        ],
+      },
+    );
+    const start = base(ownerText, "Fix build");
+    await call("session_start", { ...start, profile: "antigravity", model: "Gemini 3.8 Flash" });
+    await call("session_start", { ...start, profile: "antigravity", model: " " });
+    await expect(
+      call("session_start", { ...start, profile: "mock", model: "mixed names" }),
+    ).rejects.toThrow(/model must be one name/);
+    expect(rec.started).toHaveLength(2);
+    expect(rec.started[0]).toMatchObject({ profileId: "antigravity", model: "Gemini 3.8 Flash" });
+    expect(rec.started[1]?.model).toBeUndefined();
   });
 
   it("lists ZCode as an agent the owner must name", async () => {
@@ -1069,10 +1186,7 @@ describe("ZCode runs when the owner names it (ADR 0108)", () => {
       {},
       {
         models: [{ ref: "site/default", agents: ["mock"] }],
-        profiles: [
-          { id: "mock", name: "Mock" },
-          { id: "zcode", name: "ZCode", ownModels: true },
-        ],
+        profiles: [{ id: "mock", name: "Mock" }, zcode],
       },
     );
     const listed = await call("session_list", {});

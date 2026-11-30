@@ -1,7 +1,7 @@
 // Mode probe for OpenSpec change support-zcode-acp (task 1.3 follow-up): after the main
 // qualification showed that `guarded` asked for nothing (no session/request_permission for a
 // workspace-outside write or a cmd del), this checks whether bash-style `rm -rf` or the other
-// modes (`edit`, `build`) produce approval requests. Same redaction as qualify.ts.
+// modes (`edit`, `build`) produce approval requests.
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -18,7 +18,7 @@ import {
   type SessionNotification,
 } from "../../../../../packages/acp-client/node_modules/@agentclientprotocol/sdk/dist/v1/stable/acp.js";
 import { commandLine, killTree } from "../../../../../packages/acp-client/src/command.ts";
-import { findOnPath, redactDeep } from "./lib.ts";
+import { collectStderr, evidenceError, evidenceJson, findOnPath } from "./lib.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BRIDGE = findOnPath("zcode-acp");
@@ -38,10 +38,7 @@ function record(kind: string, data: unknown): void {
   flush();
 }
 function flush(): void {
-  writeFileSync(
-    join(HERE, "modes-run.json"),
-    `${JSON.stringify(entries.map(redactDeep), null, 1)}\n`,
-  );
+  writeFileSync(join(HERE, "modes-run.json"), `${evidenceJson(entries)}\n`);
 }
 
 const updates: SessionNotification[] = [];
@@ -61,10 +58,6 @@ function summarizeUpdate(n: SessionNotification): unknown {
       };
     case "current_mode_update":
       return { sessionUpdate: u.sessionUpdate, currentModeId: u.currentModeId };
-    case "agent_message_chunk": {
-      const c = u.content as { text?: string } | undefined;
-      return { sessionUpdate: u.sessionUpdate, text: (c?.text ?? "").slice(0, 120) };
-    }
     default:
       return { sessionUpdate: u.sessionUpdate };
   }
@@ -92,12 +85,7 @@ async function main(): Promise<void> {
     ...(line.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
   });
   child.stdin?.on("error", () => {});
-  const stderrLines: string[] = [];
-  child.stderr?.setEncoding("utf8");
-  child.stderr?.on("data", (chunk: string) => {
-    for (const l of chunk.split("\n")) if (l.trim() !== "") stderrLines.push(l.replace(/\r$/, ""));
-    if (stderrLines.length > 600) stderrLines.splice(0, stderrLines.length - 600);
-  });
+  const stderrLines = collectStderr(child.stderr, 600);
 
   const app = client({ name: "agentherd" })
     .onNotification(methods.client.session.update, ({ params }) => {
@@ -238,6 +226,6 @@ async function main(): Promise<void> {
 main().catch((error) => {
   record("fatal", { message: error instanceof Error ? error.message : String(error) });
   flush();
-  console.error(error);
+  console.error(evidenceError(error));
   process.exitCode = 1;
 });

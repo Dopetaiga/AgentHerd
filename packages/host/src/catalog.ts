@@ -5,7 +5,7 @@
 // package when the owner asks. Every fetch checks the publisher's digest (GitHub asset digest, npm
 // integrity). Moving to a newer version is a code change, tested before release.
 
-import type { AgentProfile } from "@agentherd/protocol";
+import { type AgentProfile, ZCODE_BRIDGE_MIN_VERSION, ZCODE_PROFILE } from "@agentherd/protocol";
 import type { ArchiveRelease, Digest, NpmRelease, Release } from "./runtimes.ts";
 import { nodeEnv } from "./runtimes.ts";
 
@@ -53,6 +53,7 @@ export interface AgentDef {
    * restored session (ZCode, ADR 0108). The task does not start without that confirmation.
    */
   mode?: string;
+  minBridgeVersion?: string;
 }
 
 /**
@@ -290,7 +291,7 @@ export const AGENTS: AgentDef[] = [
     ownModels: true,
   },
   {
-    id: "zcode",
+    id: ZCODE_PROFILE,
     name: "ZCode",
     envVar: "AGENTHERD_ZCODE",
     // The owner's own zcode-acp bridge (npm zcode-acp-server, ADR 0108): it speaks ACP over
@@ -300,13 +301,13 @@ export const AGENTS: AgentDef[] = [
     // first prompt AgentHerd verifies the session's `build` mode (AgentProfile.mode): live
     // qualification (openspec/changes/support-zcode-acp) showed `build` is the mode where
     // writes and commands ask through ACP, while `guarded`/`edit` run them without asking.
-    // Needs zcode-acp-server 0.95.1+ (verify.ts ZCODE_BRIDGE_MIN_VERSION): older bridges
-    // answer a mode from a fallback default instead of the running session.
+    // Older bridges can answer a mode from a fallback default instead of the running session.
     systemNames: ["zcode-acp"],
     acpArgs: ["server"],
     env: {},
     ownModels: true,
     mode: "build",
+    minBridgeVersion: ZCODE_BRIDGE_MIN_VERSION,
   },
 ];
 
@@ -337,6 +338,7 @@ export function agentProfile(
     exporter: null,
     ...(def.ownModels === true ? { ownModels: true } : {}),
     ...(def.mode !== undefined ? { mode: def.mode } : {}),
+    ...(def.minBridgeVersion === undefined ? {} : { minBridgeVersion: def.minBridgeVersion }),
   };
 }
 

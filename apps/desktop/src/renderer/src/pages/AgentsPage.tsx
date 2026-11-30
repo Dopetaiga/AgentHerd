@@ -50,12 +50,10 @@ const GET: Record<string, string> = {
     "你电脑上没找到 zcode-acp 桥。自己安装（npm install -g zcode-acp-server）并登录后，重开 AgentHerd 就能用。它会自己找 ZCode 后端：PATH 上的 zcode，或 ZCode 桌面版自带的那个；也可以用环境变量 ZCODE_BIN 指定。",
 };
 
-/** One-line guidance when a bridge's own backend or sign-in fails (ADR 0108). */
-const BACKEND: Record<string, { test: RegExp; hint: string }> = {
-  zcode: {
-    test: /backend|ZCODE_|zcode\.cjs|ENOENT|spawn/i,
-    hint: "ZCode 后端没能启动。检查 ZCode 桌面版是否装好并登录过；必要时把环境变量 ZCODE_BIN 指到它的 zcode.cjs（ZCODE_NODE 指到一个独立的 node.exe），重开 AgentHerd 再试。",
-  },
+/** What to check when a bridge cannot start its backend (ADR 0108). */
+const BACKEND: Record<string, string> = {
+  zcode:
+    "ZCode 后端没能启动。检查是否装了 ZCode 桌面版；必要时把 ZCODE_BIN 指到 zcode.cjs，把 ZCODE_NODE 指到独立的 node.exe，再重开 AgentHerd。",
 };
 
 const SOURCES: Record<NonNullable<AgentView["source"]>, string> = {
@@ -196,20 +194,21 @@ function CheckResult({ check, agent }: { check: AgentCheck; agent: AgentView }) 
   }
   const killed = check.error?.includes("SIGKILL") ?? false;
   const blocked = !killed && isAgentSecurityBlock(check.error);
-  const backend = !killed && !blocked && (BACKEND[agent.id]?.test.test(check.error ?? "") ?? false);
   return (
     <div className="mt-1 flex flex-col gap-0.5 text-danger-text text-sm">
       <div className="flex items-center gap-1.5">
         <CircleAlert size={13} />
         {check.needsLogin
           ? `需要先登录。${LOGIN[agent.id] ?? ""}`
-          : killed
-            ? "进程被系统杀掉了（SIGKILL），可能是安全软件拦截了这个程序"
-            : blocked
-              ? "系统拒绝运行这个程序，可能是权限不足或被安全软件拦截"
-              : backend
-                ? BACKEND[agent.id]?.hint
-                : "没能启动"}
+          : check.failure === "version"
+            ? "桥接版本不符合要求"
+            : check.failure === "backend"
+              ? (BACKEND[agent.id] ?? "后端没能启动")
+              : killed
+                ? "进程被系统杀掉了（SIGKILL），可能是安全软件拦截了这个程序"
+                : blocked
+                  ? "系统拒绝运行这个程序，可能是权限不足或被安全软件拦截"
+                  : "没能启动"}
       </div>
       {check.error !== undefined && check.error !== "" && (
         <div className="selectable ml-5 line-clamp-3 whitespace-pre-wrap font-mono text-ink-muted text-xs">

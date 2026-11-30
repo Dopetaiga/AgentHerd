@@ -208,25 +208,23 @@ neither the bridge nor the backend; both update on the owner's machine.
 - **Sign-in and models.** The bridge reuses the ZCode Desktop credential store (`~/.zcode`) or a
   saved `zcode-acp` account; no editor-side credentials. The profile has `ownModels`: the task
   runs on the account's model, and a model the owner names is set in the session with
-  `session/set_config_option` — a name the backend refuses fails the task's start with the
-  backend's own reason.
+  `session/set_config_option` on both creation and recovery. A name the backend refuses stops
+  the task with the backend's reason.
 - **Permission mode.** A `session/new` is lazy and the bridge's default mode is `yolo`
   (unrestricted), taken from the user's `session.mode` setting before `ZCODE_ACP_MODE`. The
   profile carries `mode: "build"`, and before the first prompt of a new, loaded or replaced
   session — replayed history included — AgentHerd sends `session/set_mode` and starts work only
   when the running session confirms it (`current_mode_update` naming `build`, plus matching `settings` mode fields when returned on the RPC response). Otherwise the
   connection closes and the owner gets the reason; a session that refuses, stays silent, times out during the RPC or notification wait, reports
-  another mode, or exits dispatches nothing. The same gate guards **every** prompt: a queued
-  follow-up or a prompt on a session a model fallback rebuilt is sent only when the session's
-  latest reported mode still matches, and a session with no confirmed mode is prepared again
-  first — otherwise the task ends. An active task ends immediately if `current_mode_update`
-  drifts away from `build` — a live probe (2026-11-27) showed the *model* declining to mutate in
-  `plan`, but no backend gate was proven, so any drifted mode stops the task and the connection
-  is cancelled first so a drifted session cannot run or ask anything more. Bridge `0.95.1`
+  another mode, or exits dispatches nothing. Follow-ups queue until the RPC and notification
+  both pass. Every prompt, including the completion summary, checks that preparation finished
+  and the latest reported mode still matches. When an active session reports a mode other than
+  `build`, AgentHerd starts closing the connection before refreshing the approval cards. The
+  live `plan` probe did not prove that the backend blocks mutations. Bridge `0.95.1`
   (`#425`, `#432`) withholds `current_mode_update` instead of falling back to
   `initialSessionMode()` when materialized `session/read` fails, and broadcasts confirmed
-  transitions on backend reload; **0.95.1 is the minimum bridge** (the verify button and the task
-  start refuse older ones with an update hint: `npm install -g zcode-acp-server`). In `build`
+  transitions on backend reload. Start, recovery and verification require a reported stable
+  bridge version of at least **0.95.1** (`npm install -g zcode-acp-server`). In `build`
   (ZCode 4.0.0), outside-workspace writes, `WebFetch` (both deny and `allow_once` tested), and
   gated commands (`rm -rf ./*`, `cmd //c del`, `powershell Remove-Item`, `sudo`, `git push`) ask over ACP with
   `rawInput` carrying the full command (`allow` picks `allow_once` only, and `cancelled` is a
@@ -234,6 +232,8 @@ neither the bridge nor the backend; both update on the owner's machine.
 - **Asking.** Permission requests follow the bridge's `tool_call` update for the same
   `toolCallId`, so the card shows the command and paths; unclear requests follow the ordinary
   escalation policy. Only the owner answers a card.
+  Forwarded ZCode `WebFetch` requests show the URL and require the owner's one-time decision,
+  unless an enforced deny rule already blocks the request.
 - **Account choice.** ZCode is never an automatic pick — see
   [04-herder.md](04-herder.md#what-the-herder-does-with-a-direct-message) and ADR 0108 for the
   recovery rule.

@@ -92,11 +92,28 @@ function logLines(log: string): string[] {
   }
 }
 
+function expectPreparedPrompts(order: string[], count: number): void {
+  const prompts = order.filter((line) => line.startsWith("prompt "));
+  expect(prompts).toHaveLength(count);
+  let previous = -1;
+  for (const prompt of prompts) {
+    const sessionId = prompt.slice("prompt ".length);
+    const next = order.indexOf(prompt, previous + 1);
+    expect(order.slice(previous + 1, next)).toContain(`mode update ${sessionId} build`);
+    previous = next;
+  }
+}
+
 /** A Herd on `<home>/herd.db`, as after an AgentHerd start; a second boot sees the first's tasks. */
 async function boot(
   home: string,
   profiles: AgentProfile[],
-  opts: { mode?: Mode; clock?: FakeClock; modeConfirmTimeoutMs?: number } = {},
+  opts: {
+    mode?: Mode;
+    clock?: FakeClock;
+    modeConfirmTimeoutMs?: number;
+    reportMaxWords?: number;
+  } = {},
 ): Promise<{ herd: Herd; store: Store; channel: FakeChannel }> {
   const store = Store.open(join(home, "herd.db"));
   const channel = new FakeChannel("owner");
@@ -110,6 +127,7 @@ async function boot(
     profiles,
     store,
     boardDebounceMs: 10,
+    ...(opts.reportMaxWords === undefined ? {} : { reportMaxWords: opts.reportMaxWords }),
     ...(opts.clock === undefined ? {} : { clock: opts.clock }),
     ...(opts.modeConfirmTimeoutMs === undefined
       ? {}
@@ -143,13 +161,30 @@ describe("session preparation before work (ADR 0108)", () => {
     const { taskId, turn } = await herd.startTask("zcode", home, "Fix it");
     expect((await turn).stopReason).toBe("end_turn");
     const order = logLines(log);
-    expect(order).toContain("mode build");
-    expect(order.findIndex((l) => l.startsWith("mode "))).toBeLessThan(
-      order.findIndex((l) => l.startsWith("prompt ")),
-    );
+    expectPreparedPrompts(order, 1);
     const report = channel.ofKind("report").map((m) => m.view as ReportView)[0];
     expect(report?.subtitle).toContain("ZCode");
     expect(herd.tasks().find((t) => t.id === taskId)?.stage).toBe("done");
+  });
+
+  it("does not dispatch queued work when a matching notification precedes a hung RPC", async () => {
+    const home = mkdtempSync(join(tmpdir(), "agentherd-prepare-"));
+    const log = join(home, "early-confirm.log");
+    const { herd } = await boot(
+      home,
+      [zcodeProfile(home, `set_mode: confirm_then_hang\n${ONE_TURN}`, log)],
+      { modeConfirmTimeoutMs: 1000 },
+    );
+    const starting = expect(herd.startTask("zcode", home, "Fix it")).rejects.toThrow(
+      /did not confirm mode "build"/,
+    );
+    await expect
+      .poll(() => logLines(log).some((line) => line.startsWith("mode update ")))
+      .toBe(true);
+    const taskId = herd.tasks()[0]?.id ?? "";
+    const queued = expect(herd.promptTask(taskId, "Follow-up")).rejects.toThrow(/task ended/);
+    await Promise.all([starting, queued]);
+    expect(logLines(log).some((line) => line.startsWith("prompt "))).toBe(false);
   });
 
   it("does not dispatch work when the session refuses the mode", async () => {
@@ -181,20 +216,21 @@ describe("session preparation before work (ADR 0108)", () => {
     const { herd } = await boot(home, [
       zcodeProfile(home, `load_session: true\nset_mode: confirm\n${ONE_TURN}`, log),
     ]);
-    const { taskId, turn } = await herd.startTask("zcode", home, "Fix it");
+    const { taskId, turn } = await herd.startTask(
+      "zcode",
+      home,
+      "Fix it",
+      undefined,
+      "native-model",
+    );
     await turn;
     await herd.endTask(taskId, "done");
     await herd.promptTask(taskId, "go on");
     const order = logLines(log);
-    const modes = order.flatMap((l, i) => (l.startsWith("mode ") ? [i] : []));
-    const loads = order.flatMap((l, i) => (l.startsWith("load ") ? [i] : []));
-    const prompts = order.flatMap((l, i) => (l.startsWith("prompt ") ? [i] : []));
-    expect(modes).toHaveLength(2);
-    expect(loads).toHaveLength(1);
-    expect(prompts.length).toBeGreaterThanOrEqual(2);
-    // The saved session is loaded, then the mode is confirmed again, then the prompt goes.
-    expect(loads[0] ?? -1).toBeLessThan(modes[1] ?? Number.MAX_SAFE_INTEGER);
-    expect(modes[1] ?? -1).toBeLessThan(prompts[1] ?? Number.MAX_SAFE_INTEGER);
+    expectPreparedPrompts(order, 2);
+    const load = order.findIndex((line) => line.startsWith("load "));
+    expect(load).toBeGreaterThan(0);
+    expect(order[load + 1]).toBe("config model=native-model");
     expect(herd.store.auditRows("task.reopened").at(-1)?.data).toMatchObject({
       loaded: true,
       profileId: "zcode",
@@ -204,24 +240,33 @@ describe("session preparation before work (ADR 0108)", () => {
   it("prepares the replacement session when the saved one is gone", async () => {
     const home = mkdtempSync(join(tmpdir(), "agentherd-prepare-"));
     const log = join(home, "replace.log");
-    const { herd } = await boot(home, [
-      zcodeProfile(
-        home,
-        `load_session: true\nfail_load: true\nset_mode: confirm\n${ONE_TURN}`,
-        log,
-      ),
-    ]);
+    const { herd } = await boot(
+      home,
+      [
+        zcodeProfile(
+          home,
+          "load_session: true\nfail_load: true\nset_mode: confirm\nturns:\n  - - echo_prompt: true\n",
+          log,
+        ),
+      ],
+      { reportMaxWords: 1000 },
+    );
     const { taskId, turn } = await herd.startTask("zcode", home, "Fix it");
     await turn;
     await herd.endTask(taskId, "done");
     await herd.promptTask(taskId, "go on");
     const order = logLines(log);
-    expect(order.filter((l) => l.startsWith("mode "))).toHaveLength(2);
+    expectPreparedPrompts(order, 2);
     expect(order.some((l) => l.startsWith("load refused:"))).toBe(true);
-    const firstMode = order.findIndex((l) => l.startsWith("mode "));
-    const lastPrompt = order.reduce((at, l, i) => (l.startsWith("prompt ") ? i : at), -1);
-    expect(lastPrompt).toBeGreaterThan(firstMode);
     expect(herd.store.auditRows("task.reopened").at(-1)?.data).toMatchObject({ loaded: false });
+    expect(
+      herd
+        .transcript(taskId)
+        .entries.some(
+          (entry) =>
+            entry.role === "agent" && entry.text.includes("Fix it") && entry.text.includes("go on"),
+        ),
+    ).toBe(true);
   });
 
   it("fails the start with the agent's own reason when a named model is rejected", async () => {
@@ -325,7 +370,7 @@ describe("session preparation before work (ADR 0108)", () => {
     await expect(herd.promptTask(taskId, "go on")).rejects.toThrow(/did not confirm mode "build"/);
     const order = logLines(log);
     expect(order.some((l) => l.startsWith("load refused:"))).toBe(true);
-    expect(order.filter((l) => l.startsWith("mode "))).toHaveLength(2);
+    expect(order.filter((l) => l === "mode build")).toHaveLength(2);
     expect(order.filter((l) => l.startsWith("prompt "))).toHaveLength(1);
   });
 });
@@ -373,42 +418,54 @@ turns:
     expect(report?.subtitle).toContain("ZCode");
   });
 
-  it("denies an external-action stand-in in observe mode without side effects and delivers the report", async () => {
-    const home = mkdtempSync(join(tmpdir(), "agentherd-zcode-ext-"));
-    const log = join(home, "ext.log");
-    const script = `
+  it.each(["deny", "allow"] as const)(
+    "asks the owner about forwarded WebFetch in assist: %s",
+    async (answer) => {
+      const home = mkdtempSync(join(tmpdir(), "agentherd-zcode-ext-"));
+      const log = join(home, "ext.log");
+      const script = `
 set_mode: confirm
 turns:
   - - tool_call:
         id: f1
-        title: "WebFetch: https://example.com"
-        kind: fetch
+        title: "工具权限 (WebFetch)"
+        kind: other
+        raw_input: { url: "https://example.com" }
         status: pending
     - request_permission:
         toolCall:
           id: f1
           title: "WebFetch: https://example.com"
-          kind: fetch
-        expect: deny
+          kind: other
+          raw_input: { url: "https://example.com" }
+        expect: ${answer}
         on_reject: end_turn
     - message: "FETCHED"
     - end_turn: end_turn
 `;
-    const { herd, channel } = await boot(home, [zcodeProfile(home, script, log)], {
-      mode: "observe",
-    });
-    const { taskId, turn } = await herd.startTask("zcode", home, "Fetch example");
-    const card = await channel.waitFor(isOpenItem);
-    const view = card.view as ItemView;
-    expect(view.title).toContain("WebFetch");
-    await channel.tap(view.itemId, "deny");
-    await turn;
-    expect((card.view as ItemView).final).toBe("Denied by you");
-    expect(herd.transcript(taskId).entries.some((e) => e.text.includes("FETCHED"))).toBe(false);
-    expect(channel.ofKind("report").at(-1)?.view).toMatchObject({
-      subtitle: expect.stringContaining("ZCode"),
-    });
-  });
+      const { herd, channel } = await boot(home, [zcodeProfile(home, script, log)]);
+      const { taskId, turn } = await herd.startTask("zcode", home, "Fetch example");
+      const card = await channel.waitFor(isOpenItem);
+      const view = card.view as ItemView;
+      expect(view.title).toContain("WebFetch");
+      expect(view.body).toBe("https://example.com");
+      await channel.tap(view.itemId, answer);
+      await turn;
+      expect((card.view as ItemView).final).toBe(
+        answer === "deny" ? "Denied by you" : "Allowed by you",
+      );
+      expect(herd.transcript(taskId).entries.some((e) => e.text.includes("FETCHED"))).toBe(
+        answer === "allow",
+      );
+      if (answer === "allow") {
+        expect(logLines(log).some((line) => line.includes('"optionId":"allow"'))).toBe(true);
+        expect(logLines(log).some((line) => line.includes('"optionId":"always"'))).toBe(false);
+      }
+      expect(channel.ofKind("report").at(-1)?.view).toMatchObject({
+        subtitle: expect.stringContaining("ZCode"),
+      });
+    },
+  );
 
   it("approval timeout denies a guarded action, leaves no side effect, and sends the report", async () => {
     const home = mkdtempSync(join(tmpdir(), "agentherd-zcode-timeout-"));
@@ -573,16 +630,15 @@ describe("the owner's account choice survives recovery (ADR 0108)", () => {
     const home = mkdtempSync(join(tmpdir(), "agentherd-prepare-"));
     const zlog = join(home, "ordinary-zcode.log");
     const mlog = join(home, "ordinary-mock.log");
-    const { herd } = await boot(home, [
-      zcodeProfile(home, `set_mode: confirm\n${ONE_TURN}`, zlog),
+    const first = await boot(home, [
       zcodeProfile(home, ONE_TURN, mlog, { id: "mock", plain: true }),
     ]);
-    const { taskId, turn } = await herd.startTask("mock", home, "Fix it");
+    const { taskId, turn } = await first.herd.startTask("mock", home, "Fix it");
     await turn;
-    await herd.endTask(taskId, "done");
-    await herd.promptTask(taskId, "go on");
-    expect(logLines(mlog).filter((l) => l.startsWith("prompt "))).toHaveLength(2);
-    // ZCode was never started: no mode was set, no prompt was sent.
+    await first.herd.endTask(taskId, "done");
+    await shutDown(first);
+    const { herd } = await boot(home, [zcodeProfile(home, `set_mode: confirm\n${ONE_TURN}`, zlog)]);
+    await expect(herd.promptTask(taskId, "go on")).rejects.toThrow(/no agent is installed/);
     expect(logLines(zlog)).toEqual([]);
   });
 

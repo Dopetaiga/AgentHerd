@@ -3,32 +3,40 @@
 import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
+import type { Readable } from "node:stream";
+import { redact as redactSecrets } from "../../../../../packages/rules/src/redact.ts";
 
 export const HOME = homedir();
 export const TEMP = tmpdir();
 
-export function redact(text: string): string {
-  // JSON-stringified text carries doubled backslashes (`C:\\Users\\...`), so the home and temp
-  // roots are matched in their raw, doubled and posix shapes alike.
-  const homeRaw = HOME.replaceAll("\\", "\\\\");
-  const homePosix = HOME.replaceAll("\\", "/");
-  const tempRaw = TEMP.replaceAll("\\", "\\\\");
-  const tempPosix = TEMP.replaceAll("\\", "/");
+function pathForms(path: string): string[] {
+  return [path, JSON.stringify(path).slice(1, -1), path.replaceAll("\\", "/")];
+}
+
+const desktopRoot = process.env.ZCODE_BIN?.match(
+  /^(.+)[\\/]resources[\\/]glm[\\/]zcode\.cjs$/i,
+)?.[1];
+const pathAliases: [string, string][] = [
+  ...(desktopRoot
+    ? pathForms(desktopRoot).map((path): [string, string] => [path, "%ZCODE_DESKTOP%"])
+    : []),
+  ...pathForms(TEMP).map((path): [string, string] => [path, "%TEMP%"]),
+  ...pathForms(HOME).map((path): [string, string] => [path, "~"]),
+];
+pathAliases.sort(([a], [b]) => b.length - a.length);
+const env = Object.fromEntries(
+  Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+);
+
+function redact(text: string): string {
+  text = redactSecrets(text, env);
+  // Match raw, JSON-escaped and POSIX spellings; the temp root may be inside the home.
+  for (const [path, alias] of pathAliases) text = text.replaceAll(path, alias);
   return (
     text
-      .split(HOME)
-      .join("~")
-      .split(homeRaw)
-      .join("~")
-      .split(homePosix)
-      .join("~")
-      .split(TEMP)
-      .join("%TEMP%")
-      .split(tempRaw)
-      .join("%TEMP%")
-      .split(tempPosix)
-      .join("%TEMP%")
       .replaceAll(/(?:sk|key|token|secret)[_-][A-Za-z0-9_-]{12,}/gi, "<token>")
+      .replaceAll(/(\b(?:Authorization|Proxy-Authorization)\s*:\s*)[^\r\n]+/gi, "$1<redacted>")
       .replaceAll(/[\w.+-]+@[\w.-]+\.\w+/g, "<email>")
       // The ZCode desktop install root leaks through session-context dumps and the recorded
       // ZCODE_BIN: it is neither under the user's home nor under TEMP, so name it, don't show it.
@@ -42,17 +50,46 @@ export function redact(text: string): string {
   );
 }
 
-export function redactDeep(value: unknown): unknown {
-  if (typeof value === "string") return redact(value);
+export function evidencePreview(text: string, limit = 600): string {
+  const safe = redact(text);
+  return safe.length <= limit ? safe : `${safe.slice(0, limit)}…<trimmed>`;
+}
+
+const CREDENTIAL_FIELD =
+  /^(?:authorization|proxy[-_]?authorization|cookie|set[-_]?cookie|(?:.*[-_])?(?:api[-_]?key|(?:access|refresh|auth|id)[-_]?token|token|(?:client[-_]?)?secret|password|private[-_]?key|credentials?))$/i;
+
+function redactDeep(value: unknown): unknown {
+  if (typeof value === "string") return evidencePreview(value);
   if (Array.isArray(value)) return value.map(redactDeep);
   if (value !== null && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = redactDeep(v);
-    }
-    return out;
+    return Object.fromEntries(
+      Object.entries(value).map(([key, data]) => [
+        redact(key),
+        CREDENTIAL_FIELD.test(key) ? "<redacted>" : redactDeep(data),
+      ]),
+    );
   }
   return value;
+}
+
+export function evidenceJson(value: unknown): string {
+  return JSON.stringify(redactDeep(value), null, 2);
+}
+
+export function evidenceError(error: unknown): string {
+  return evidencePreview(error instanceof Error ? (error.stack ?? error.message) : String(error));
+}
+
+/** Keep a bounded stderr tail without exposing partial credentials split across stream chunks. */
+export function collectStderr(input: Readable | null, limit: number): string[] {
+  const lines: string[] = [];
+  if (input !== null) {
+    createInterface({ input, crlfDelay: Infinity }).on("line", (line: string) => {
+      if (line.trim() !== "") lines.push(line);
+      if (lines.length > limit) lines.shift();
+    });
+  }
+  return lines;
 }
 
 /** Finds a command on PATH with Windows PATHEXT, like the host's commandCandidates: on Windows

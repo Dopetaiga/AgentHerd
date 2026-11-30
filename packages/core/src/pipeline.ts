@@ -1,9 +1,16 @@
-// Approval pipeline (docs/spec/04-herder.md §3, ADR 0056): a mass delete and a step that leaves
-// the Mac (push, pull request, merge, comment, publish, deploy, send) go to the owner, unless the
-// owner allowed that step for the task; owner rules apply; anything else is approved. In observe mode only rules apply as suggestions
-// and everything goes to the owner. Any failure escalates; no path from an error leads to allow.
+// Approval pipeline (docs/spec/04-herder.md §3, ADR 0056): mass deletes and forwarded ZCode
+// WebFetch calls go to the owner. Other steps that leave the Mac ask unless the owner allowed
+// them for the task. Owner rules apply where permitted; anything else is approved outside observe.
+// In observe mode rules only suggest decisions. Any failure escalates; no error leads to allow.
 
-import type { Decision, Item, Mode, Rule } from "@agentherd/protocol";
+import {
+  type Decision,
+  type Item,
+  type Mode,
+  type Rule,
+  type ToolCallInfo,
+  ZCODE_PROFILE,
+} from "@agentherd/protocol";
 import {
   type ExtraGuard,
   guardCheck,
@@ -133,6 +140,27 @@ function pullRequestMayDo(item: Item, out: OutboundResult, ctx: PipelineContext)
   });
 }
 
+/** ZCode's ACP approval update can label WebFetch `other` and omit a command. */
+export function zcodeWebFetchUrl(
+  profileId: string,
+  call: ToolCallInfo | undefined,
+): string | undefined {
+  if (profileId !== ZCODE_PROFILE || call === undefined || call.command !== undefined) {
+    return undefined;
+  }
+  if (call.kind !== "other" && call.kind !== "fetch") return undefined;
+  if (
+    call.title !== "WebFetch" &&
+    !call.title.startsWith("WebFetch:") &&
+    call.title !== "工具权限 (WebFetch)"
+  ) {
+    return undefined;
+  }
+  const input = call.rawInput;
+  if (typeof input !== "object" || input === null || !("url" in input)) return undefined;
+  return typeof input.url === "string" && input.url.trim() !== "" ? input.url : undefined;
+}
+
 function decideUnsafe(item: Item, ctx: PipelineContext): PipelineResult {
   if (item.kind !== "permission") {
     return { decision: escalate(item, "medium", "not a permission request"), apply: false };
@@ -178,6 +206,13 @@ function decideUnsafe(item: Item, ctx: PipelineContext): PipelineResult {
   // A step that leaves the Mac asks in every mode, unless the owner allowed it for this task.
   // Only an owner's deny rule beats it (stricter than asking); allow rules do not.
   if (item.toolCall !== undefined && !deniedByRule) {
+    // WebFetch needs a decision for this request; only an enforced deny is stricter.
+    if (zcodeWebFetchUrl(item.profileId, item.toolCall) !== undefined) {
+      return {
+        decision: escalate(item, "high", `${LEAVES_MAC}fetch: requests a remote URL`),
+        apply: false,
+      };
+    }
     const out = outboundCheck(item.toolCall);
     if (out !== undefined && !(ctx.allowedSteps ?? []).includes(out.step)) {
       return {

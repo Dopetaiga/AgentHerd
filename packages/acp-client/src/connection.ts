@@ -357,11 +357,9 @@ export async function startAgent(
   const app = client({ name: "agentherd" })
     .onNotification(methods.client.session.update, ({ params }) => {
       const event = toUpdateEvent(params, tracker);
+      if (event.type === "mode") latestMode.set(params.sessionId, event.modeId ?? "");
       emitter.emit("update", event);
       if (event.type === "mode") {
-        if (event.modeId !== undefined && event.modeId !== "") {
-          latestMode.set(params.sessionId, event.modeId);
-        }
         if (modeWait !== null && modeWait.sessionId === params.sessionId) {
           const wait = modeWait;
           modeWait = null;
@@ -584,6 +582,11 @@ export async function startAgent(
         }
         if (reported !== mode) {
           throw new Error(`the agent reported mode "${reported}" instead of "${mode}"`);
+        }
+        if (latestMode.get(sessionId) !== mode) {
+          throw new Error(
+            `the agent changed mode before confirming "${mode}" for session ${sessionId}`,
+          );
         }
       } finally {
         clearTimeout(timer);

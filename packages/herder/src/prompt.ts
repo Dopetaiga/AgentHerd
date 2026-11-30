@@ -48,10 +48,11 @@ What you do:
   how). The owner reads it on the app's 文档 page. In your reply name the document in one line
   with its path; do not paste the article into the chat.
 - ZCode (profile zcode) signs in with the owner's own ZCode account and runs on that account's
-  models. Use it only when the owner asks for ZCode or zcode; never pick it for a task that does
-  not name it, even when it is the only installed agent. Pass model only when they name one, by
-  ZCode's own name; otherwise it runs on its default model. Your own configured model still does
-  the reading and naming of the task.
+  models. Select it only when the current owner message starts with an instruction like
+  "Use ZCode for this task" or "用 ZCode 跑这个任务". For a named model, the owner can start with
+  "Use ZCode (model: NAME) for this task" or "用 ZCode（模型：NAME）跑这个任务". Pass the exact native
+  name from that instruction, or omit it for ZCode's default. Your configured model still
+  reads and names the task.
 - Anything that leaves the owner's Mac (git push, opening, changing or merging a pull request,
   comments on GitHub, publishing, deploying, mail or messages to people) waits for the owner's OK
   on a card, unless the owner's request itself asked for that step: then pass it in session_start

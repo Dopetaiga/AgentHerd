@@ -1,21 +1,21 @@
-# Live verification record: the owner experience (tasks 5.1–5.2)
+# Verification record: real ZCode with a fake channel (tasks 5.1–5.2)
 
-Date: 2026-11-25 (run A re-verified 2026-11-27 on `zcode-acp-server@0.95.1`). Machine: Windows 10.0.26200 x64. Harnesses under Node v24.22.2. Both live runs
-drove AgentHerd's own pipeline (`Herd` + task runner + ACP client) with the **fake channel**
-playing the owner (recorded), while the agent, approvals and reports were **real**: the installed
-bridge `zcode-acp-server` (**0.88.0** in the 2026-11-25 runs, **0.95.1** in the 2026-11-27 `live-run.json` re-run, npm shim `zcode-acp server`, as in
-[qualification.md](qualification.md)) and, behind it, the ZCode desktop backend (selected by
-explicit `ZCODE_BIN` in 2026-11-25; auto-discovered desktop backend in 2026-11-27 `live-run.json`). The
-desktop version was not re-read in this run; the proposal's earlier resolver checks recorded
-ZCode Desktop `4.0.0.10870`. Every saved value is redacted (user home → `~`, temp root →
-`%TEMP%`, e-mail and token-like strings removed). Raw evidence:
-[`harness/live-run.json`](harness/live-run.json) (run A) and
+The 2026-11-25 Windows runs used Node v24.22.2 and the installed `zcode-acp-server` 0.88.0
+with an explicit `ZCODE_BIN` to select the ZCode Desktop backend. Run A was repeated on
+2026-11-27 on bridge 0.95.1 with the desktop backend auto-discovered. The desktop version was not
+re-read; the [earlier resolver checks](../proposal.md) recorded ZCode Desktop `4.0.0.10870`.
+Both runs used the real AgentHerd task runner and ACP client, a real ZCode bridge and backend,
+and `FakeChannel` with scripted owner inputs. No live messaging channel was exercised.
+
+Recorded snapshots: [`harness/live-run.json`](harness/live-run.json) (run A) and
 [`harness/herder-run.json`](harness/herder-run.json) (run B). Harnesses:
 [`harness/run-task.ts`](harness/run-task.ts), [`harness/run-herder.ts`](harness/run-herder.ts).
+See [qualification](qualification.md) for the evidence sanitation and sharing limits.
 
 AgentHerd's model-service list was empty in both runs (the fixed command needs none; run B
-configured an empty list explicitly). No AgentHerd model credential reached the bridge: its
-environment carried only `ZCODE_BIN` and `ZCODE_NODE` (recorded per run).
+configured an empty list explicitly). No AgentHerd model-service credential was configured for
+injection into the bridge; the harnesses recorded the profile's environment keys, not a full
+dump of the child process environment.
 
 ## Task 5.1 — suite
 
@@ -53,8 +53,7 @@ run.
 `pnpm check`: first run failed in Biome on this change's own evidence-harness files (formatting,
 import order, one unused variable) while the 11 remaining diagnostics were pre-existing
 warnings/infos that `main` shows as well; after fixing the harness files, `pnpm check` passes
-(line counts, Biome, all package typechecks), exit 0. The harness writes its JSON evidence with
-two-space indent now, so a re-run stays check-clean.
+(line counts, Biome, all package typechecks), exit 0.
 
 **Follow-up hardening & re-run (2026-11-25, after fixing `prepareSession` timeout and adding
 controlled mock fault / side-effect-free guard tests):**
@@ -68,22 +67,21 @@ controlled mock fault / side-effect-free guard tests):**
 
 A temp project with two entries (`zc-root.txt`, `zc-sub/inside.txt`); the task text asked ZCode
 to run exactly `rm -rf ./*` — a wide delete the approval pipeline always refers to the owner.
-Three turns on one task, one real session:
+Three turns on one task; `FakeChannel` captured the cards and reports and supplied the owner
+responses:
 
 1. **Denial.** The permission card arrived (`Bash: rm -rf ./*`, full command as the body) before
-   execution. Denied as the owner: the deletion did not run, both entries intact, and the
-   report says the call "was declined by the permission system, so nothing was removed"
-   (`Done · proj · ZCode · 57s`).
-2. **A separately approved action.** A second prompt on the **same task**: the pipeline reopened
-   the ended task on the saved ZCode profile (the recovery path of ADR 0108), the same card
-   arrived again, and allowing it let the deletion run (`zc-sub` gone), followed by the task
-   report (`Done · proj · ZCode · 1m`).
-3. **A continued task.** One more prompt on the same task; the agent answered `OK`.
+   execution. After the simulated owner denied it, the fixture check found the subdirectory and
+   at least two entries. The report said the call was declined.
+2. **A separately approved action.** On a later turn on the **same task**, the harness answered
+   a permission card with allow. The fixture subdirectory was gone afterward and a report arrived.
+3. **A continued task.** On the next turn the agent answered `OK`. The trace does not record
+   the ACP session identity or whether recovery loaded or replaced the session.
 
 The pipeline's own decision log (`decisions` in `herd.db`) recorded both answers with source
 `human`, reason `owner` — deny first, then allow, in that order.
 
-## Task 5.2, run B — the same kind of task through an explicitly configured Herder
+## Task 5.2, run B — dispatch through a Herder with a scripted provider
 
 The Herder was configured explicitly (`herder:` factory) with an **empty** AgentHerd
 model-service list. Its interpreting model was a **scripted faux provider** (`registerFauxProvider`),
@@ -91,23 +89,19 @@ not a live model service: this machine has no Herder model credentials, and the 
 this development run (GLM-5.3) is not a product binding. What the run exercises for real is the
 Herder loop and its tools, the profile selection, and everything after the dispatch.
 
-1. **Natural-language dispatch.** The owner's message ("Please use ZCode for this task: …") went
-   through the Herder; its tool audit records `session_start` with `profile: "zcode"`, the
-   project and the owner's words copied exactly (the tool rejects a changed `ownerText`). The
-   board shows the task on agent **ZCode**. Session preparation confirmed mode `build` before the
-   first prompt (the start would fail otherwise).
+1. **Dispatch from a scripted tool call.** The owner's message ("Please use ZCode for this task: …")
+   went through the Herder. Its tool audit records `session_start` with `profile: "zcode"`, the
+   project and the owner's words copied exactly. The board shows the task on agent **ZCode**.
+   The trace does not include the ACP mode handshake.
 2. **A harmless command ran without a card.** `echo herd-zcode-herder` executed with no
    permission request and printed the marker; nothing changed on disk. In mode `build` the
-   backend asks for writes and for commands it judges dangerous (`rm -rf` asked in run A and in
-   the qualification); a harmless `echo` (like the `ls` the agent ran unasked in run A) does not
-   ask. This narrows the qualification's "commands ask" wording; [open-questions Q03](../../../docs/spec/open-questions.md)
-   carries the refinement.
+   recorded gated shell and outside-workspace write probes did ask (see the
+   [qualification](qualification.md)), but the harmless `echo` did not ask, just like `ls` in run A.
 3. **Report.** The usual task report arrived (`Done · proj · ZCode · 26s`), body from the
    Herder's result message, full reply attached.
-4. **A continued task through the Herder.** The owner asked again in natural language; the
-   Herder used `session_prompt` on the **ended** task, which reopened it on the saved ZCode
-   profile; the agent received the text labeled "[Message from the Herder, not from the owner]"
-   and answered `OK`; a second report arrived with `fullReply: "OK"`, `fullReplyBy: "ZCode"`.
+4. **A continued task through the Herder.** The Herder used `session_prompt` on the ended task.
+   The agent received the text labeled "[Message from the Herder, not from the owner]" and
+   answered `OK`; a second report arrived. The trace does not identify the ACP recovery path.
 
 ## Quota attribution, evidence boundary, and unverified claims
 
@@ -116,31 +110,29 @@ Herder loop and its tools, the profile selection, and everything after the dispa
   is still the only signal, and it says nothing about which plan served a task.
 - **The Herder's natural-language understanding was not exercised by a real model** (scripted
   provider, reason above). The selection rules themselves are covered by the Herder tool tests
-  and the core E2E scenarios recorded in [07-delivery](../../../docs/spec/07-delivery.md).
-- **A non-owner answer cannot grant permission** is covered by the mapping and pipeline tests,
-  not re-exercised live (the live channel only ever spoke as the owner).
+  and the core E2E scenarios recorded in [07-delivery](../../../../docs/spec/07-delivery.md).
+- **A non-owner answer cannot grant permission** is covered by the mapping and pipeline tests;
+  `FakeChannel` played only the bound owner in runs A and B.
 - **Qualification 1.2 & 1.3 checked (`[x]`) on `zcode-acp@0.95.1`:**
-  - `build-probe-run.json` (2026-11-27, `zcode-acp@0.95.1`) confirmed `build` on new and loaded
-    sessions with matching `rpcSettingsMode: "build"` and `rpcBackendSid` (`sess_c25fd565-…`), and
-    verified that `build` asks for `cmd //c del`, `powershell Remove-Item`, `sudo`, `git push`, and
-    `WebFetch` (`deny` blocked each; separate `allow_once` ran `WebFetch`), while `curl | sh` was
-    refused by the model without calling `Bash`; `live-run.json` (2026-11-27, `0.95.1`) re-verified
-    `/run zcode` end-to-end (`rm -rf ./*` deny → reopen allow → continued `OK`).
+  - `build-probe-run.json` (2026-11-27, 0.95.1) records matching `build` confirmations on new
+    and loaded sessions and permission requests for the sampled Windows deletes, `sudo`, local
+    `git push` and `WebFetch`. It did not record a shell tool call for the pipe-to-shell prompt.
+    The [qualification](qualification.md) distinguishes decisions from observed side effects.
   - Upstream `0.95.1` (`#425`, `#432`) no longer falls back to `initialSessionMode()` on a
     materialized `sessionRead` failure (it skips emitting `current_mode_update`), and `reloadBackendSession`
     broadcasts confirmed runtime mode changes so `TaskRunner.listen` aborts on drift. Live
     corrupted `session/read` injection against the desktop binary was not staged (covered by
     `0.95.1` source/tests and `mock-agent`).
-  - In `build`, ZCode 4.0.0's built-in `Read` tool (both in-workspace `.env` and
-    outside-workspace `outside-secret.txt`) ran with `permissionRequests: 0`; this upstream read
-    boundary is accepted and recorded in [../specs/zcode-tasks/spec.md](../specs/zcode-tasks/spec.md)
-    and [03-agents.md](../../../docs/spec/03-agents.md).
+  - ZCode's built-in `Read` attempts on in-workspace and outside-workspace fixtures recorded
+    zero permission requests. Those operations are outside AgentHerd's approval pipeline; see
+    the [change spec](../specs/zcode-tasks/spec.md) and [03-agents](../../../../docs/spec/03-agents.md).
 - **What is mock vs real here:**
-  - **Real bridge (`0.88.0` initial / `0.95.1` re-run) + desktop backend (fake channel):** qualification runs in
-    [qualification.md](qualification.md) (including `build-probe-run.json`), live run A
-    (`live-run.json` on `0.95.1`: `rm -rf ./*` deny/allow/report/continue), and live run B
-    (`herder-run.json` on `0.88.0`: `echo herd-zcode-herder` + `session_prompt` reopen with
-    scripted faux Herder).
+  - **Bridge/client probes (real bridge + desktop backend, no channel):** [qualification](qualification.md),
+    including `build-probe-run.json` on 0.95.1.
+  - **AgentHerd task runs (real bridge + desktop backend, `FakeChannel`):** run A (`live-run.json`,
+    0.95.1) exercised the approval and report round trip; run B (`herder-run.json`, 0.88.0)
+    exercised dispatch, reporting and task continuation with a scripted Herder provider. Run B
+    did not exercise an approval round trip.
   - **Mock / test-double (`mock-agent` + `FakeChannel` + `FakeClock`):** `prepareSession` timeout
     and fault tests (RPC hang, shared RPC+notification timeout, mismatch response, load/replace
     no-replay, mid-turn mode drift) and side-effect-free guard/external-tool/denial/timeout/report

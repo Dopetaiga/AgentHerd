@@ -84,7 +84,8 @@ function toAcpToolCall(call: ScriptToolCall, status: ToolCallUpdate["status"]): 
     status: status ?? null,
     locations: (call.paths ?? []).map((path) => ({ path })),
   };
-  if (call.command !== undefined) update.rawInput = { command: call.command };
+  if (call.rawInput !== undefined) update.rawInput = call.rawInput;
+  if (call.command !== undefined) update.rawInput = { ...call.rawInput, command: call.command };
   return update;
 }
 
@@ -331,25 +332,32 @@ export function createMockAgent(script: Script, options: MockAgentOptions = {}):
       if (script.setModeDelayMs !== undefined && script.setModeDelayMs > 0) {
         await new Promise((r) => setTimeout(r, script.setModeDelayMs));
       }
-      if (behavior === "confirm" || behavior === "wrong" || behavior === "mismatch_response") {
-        const reported = behavior === "wrong" ? "yolo" : String(modeId);
-        const notify = () =>
-          client.notify(methods.client.session.update, {
+      if (behavior !== "silent") {
+        const requested = String(modeId);
+        const other = requested === "yolo" ? "plan" : "yolo";
+        const reported = behavior === "wrong" ? other : requested;
+        const notify = async () => {
+          await client.notify(methods.client.session.update, {
             sessionId: params.sessionId,
             update: {
               sessionUpdate: "current_mode_update",
               currentModeId: reported,
             },
           });
+          log(`mode update ${params.sessionId} ${reported}`);
+        };
         if (script.setModeNotifyDelayMs !== undefined && script.setModeNotifyDelayMs > 0) {
           setTimeout(() => void notify(), script.setModeNotifyDelayMs).unref();
         } else {
           await notify();
         }
       }
+      if (behavior === "confirm_then_hang") await new Promise<never>(() => {});
       if (behavior === "mismatch_response") {
         // zcode-acp forwards backend session/setMode fields outside the strict ACP schema.
-        return { settings: { mode: { current: "yolo" } } } as unknown as SetSessionModeResponse;
+        return {
+          settings: { mode: { current: modeId === "yolo" ? "plan" : "yolo" } },
+        } as unknown as SetSessionModeResponse;
       }
       return {};
     })
@@ -358,7 +366,7 @@ export function createMockAgent(script: Script, options: MockAgentOptions = {}):
       if (state === undefined) throw new Error(`unknown session ${params.sessionId}`);
       if (state.abort !== null) throw new Error("a turn is already running");
       const text = params.prompt.map((b) => (b.type === "text" ? b.text : "")).join("\n");
-      log(`prompt ${text.slice(0, 60)}`);
+      log(`prompt ${params.sessionId}`);
       const steps = script.turns[state.turn];
       state.turn += 1;
       const abort = new AbortController();

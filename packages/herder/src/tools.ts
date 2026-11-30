@@ -16,6 +16,7 @@ import {
   type TranscriptEntry,
 } from "@agentherd/core";
 import type { AgentTool, AgentToolResult } from "@agentherd/herder-loop";
+import { ZCODE_PROFILE } from "@agentherd/protocol";
 import { OUTBOUND_STEPS, type OutboundStep, stepsSaidIn } from "@agentherd/rules";
 import { arr, bool, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { agentForModel } from "./agent-models.ts";
@@ -134,6 +135,28 @@ function normalize(text: string): string {
 export function isVerbatim(part: string, whole: string): boolean {
   const p = normalize(part);
   return p !== "" && normalize(whole).includes(p);
+}
+
+/** Read the selection only from the message's opening line, before any task text. */
+function zcodeSelection(text: string): { model?: string } | undefined {
+  const firstLine = text.split(/[\r\n\u2028\u2029]/, 1)[0] ?? "";
+  const prefix = /^(?:(?:please[ \t]+)?use[ \t]+zcode|(?:请[ \t]*)?用[ \t]*zcode)/i.exec(firstLine);
+  if (prefix === null) return undefined;
+  const rest = firstLine.slice(prefix[0].length);
+  const clause = /^[ \t]*(?:\(model:[ \t]*([^()]+)\)|（模型：[ \t]*([^（）]+)）)/i.exec(rest);
+  const task = (clause === null ? rest : rest.slice(clause[0].length)).split(/[:：]/, 1)[0] ?? "";
+  if (
+    /[?？]/.test(task) ||
+    (!/^[ \t]*$/.test(task) &&
+      !/^[ \t]+for[ \t]+(?:this|the)[ \t]+task[. \t]*$/i.test(task) &&
+      !/^[ \t]+to[ \t]+(?:run|fix|check|build|implement|test|review|debug|analyze)\b/i.test(task) &&
+      !/^[ \t]*(?:来[ \t]*)?(?:跑|运行|修|做|处理|执行|完成|改|写|分析|测试|解决)/.test(task))
+  ) {
+    return undefined;
+  }
+  const model = (clause?.[1] ?? clause?.[2])?.trim();
+  if (model === "") return undefined;
+  return model === undefined ? {} : { model };
 }
 
 /** Open tasks whose id starts with the query, or whose title has every word of it. */
@@ -399,7 +422,7 @@ const sessionStartSchema = obj({
   profile: opt(
     str({
       description:
-        "Only when the owner names an agent (pi, codex, claude for Claude Code, antigravity for Antigravity, also when they ask for Gemini or agy; dsh for DSH or DeepSeek Harness; zcode for ZCode). Omit otherwise: AgentHerd picks the agent from the model and `hard`.",
+        'Only when the owner names an agent (pi, codex, claude for Claude Code, antigravity for Antigravity, also when they ask for Gemini or agy; dsh for DSH or DeepSeek Harness). For zcode, the owner must start their own message with a direct instruction like "Use ZCode for this task" or "用 ZCode 跑这个任务". Omit otherwise: AgentHerd picks the agent from the model and `hard`.',
     }),
   ),
   name: str({
@@ -417,7 +440,7 @@ const sessionStartSchema = obj({
   model: opt(
     str({
       description:
-        "Model name from session_list (e.g. deepseek-v4-pro); AgentHerd uses the first service offering it that answers. service/model picks one service. Omit to select from AgentHerd's configured models in tier order. With an agent that has its own models (antigravity, dsh, zcode): only when the owner names one, its own name (e.g. gemini-3.8-flash, claude-opus-5-5); omit for the agent's default.",
+        'Model name from session_list (e.g. deepseek-v4-pro); AgentHerd uses the first service offering it that answers. service/model picks one service. Omit to select from AgentHerd\'s configured models in tier order. For antigravity or dsh, use the native model name only when the owner names one. For zcode, pass the exact native name from the owner\'s opening instruction, e.g. "Use ZCode (model: GLM 5.3) for this task" or "用 ZCode（模型：GLM 5.3）跑这个任务". Otherwise omit for the agent\'s default.',
     }),
   ),
   allowed: opt(
@@ -564,14 +587,26 @@ export function herderTools(
         if (named !== undefined && !ids.includes(named)) {
           throw new Error(`unknown profile "${named}"`);
         }
-        // An agent with its own sign-in and models (Antigravity, ADR 0104; ZCode, ADR 0108):
-        // AgentHerd's model list is not used; the model the owner named goes to the agent by
-        // its own name. It starts only because the owner named it here — a model service that
-        // merely listed the agent never counts as that choice.
+        // Own-model profiles use native names, not AgentHerd's configured model list.
         const own =
           named !== undefined && host.profiles().find((p) => p.id === named)?.ownModels === true;
-        const askedModel = args.model?.trim();
-        if (askedModel !== undefined && /[,\s]/.test(askedModel)) {
+        const askedModel = args.model?.trim() || undefined;
+        if (named === ZCODE_PROFILE) {
+          // Answers can contain model-written button labels or refer to an older request;
+          // schedules and intake are not a fresh instruction from the owner either.
+          const selection = t.kind === "owner" ? zcodeSelection(t.typedText) : undefined;
+          if (selection === undefined) {
+            throw new Error(
+              'ZCode requires the owner to start their message with "Use ZCode for this task" or "用 ZCode 跑这个任务"; they can also use /run zcode <dir> <task>',
+            );
+          }
+          if (askedModel !== selection.model) {
+            throw new Error(
+              'the ZCode model must match the owner\'s explicit choice in "Use ZCode (model: NAME) for this task"; omit the model for the default when they did not select one',
+            );
+          }
+        }
+        if (askedModel !== undefined && (own ? /[,\r\n\u2028\u2029]/ : /[,\s]/).test(askedModel)) {
           throw new Error(`model must be one name, not "${askedModel}"`);
         }
         const chosen = own ? { profile: named as string, model: askedModel } : await chooseModel();
@@ -583,8 +618,11 @@ export function herderTools(
           // with only such agents installed, an unnamed task has no agent.
           const pickable = host
             .profiles()
-            .filter((p) => p.ownModels !== true)
+            .filter((p) => p.id !== ZCODE_PROFILE && p.ownModels !== true)
             .map((p) => p.id);
+          if (named === undefined && pickable.length === 0) {
+            throw new Error("no configured model can run this task; configure models in AgentHerd");
+          }
           const models = host
             .models()
             .filter((m) =>
@@ -605,7 +643,7 @@ export function herderTools(
             (named === undefined && hard && ids.includes("claude")
               ? order.find((entry) => runs(entry, "claude"))
               : undefined) ?? order.find((entry) => runs(entry, named));
-          const asked = args.model?.trim() || preferred?.model;
+          const asked = askedModel ?? preferred?.model;
           if (asked === undefined) {
             throw new Error("no configured model can run this task; configure models in AgentHerd");
           }

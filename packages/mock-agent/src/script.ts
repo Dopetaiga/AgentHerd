@@ -21,6 +21,7 @@ export interface ScriptToolCall {
   title: string;
   kind: ToolKind;
   command?: string;
+  rawInput?: Record<string, unknown>;
   paths?: string[];
 }
 
@@ -74,10 +75,17 @@ export interface Script {
    * not take `session/set_mode` and answers it with an error. `confirm`: answers, then the
    * session reports the requested mode (`current_mode_update`). `silent`: answers without a
    * report. `wrong`: answers, then the session reports another mode. `error`: refuses. `hang`:
-   * never answers the RPC. `mismatch_response`: emits `current_mode_update` matching the request
-   * while returning a conflicting mode in `settings.mode.current`.
+   * never answers the RPC. `confirm_then_hang`: reports the requested mode without answering.
+   * `mismatch_response`: reports the requested mode but returns conflicting settings.
    */
-  setMode?: "confirm" | "silent" | "wrong" | "error" | "hang" | "mismatch_response";
+  setMode?:
+    | "confirm"
+    | "silent"
+    | "wrong"
+    | "error"
+    | "hang"
+    | "confirm_then_hang"
+    | "mismatch_response";
   /** Optional delay (ms) inside `session/set_mode` before answering the RPC. */
   setModeDelayMs?: number;
   /** Optional delay (ms) after answering `session/set_mode` before emitting `current_mode_update`. */
@@ -160,6 +168,10 @@ function toolCall(v: unknown, where: string): ScriptToolCall {
     kind: v.kind === undefined ? "other" : oneOf<ToolKind>(v.kind, TOOL_KINDS, `${where}.kind`),
   };
   if (v.command !== undefined) call.command = str(v.command, `${where}.command`);
+  if (v.raw_input !== undefined) {
+    if (!isObj(v.raw_input)) throw new ScriptError(`${where}.raw_input: expected a mapping`);
+    call.rawInput = v.raw_input;
+  }
   if (v.paths !== undefined) call.paths = strList(v.paths, `${where}.paths`);
   return call;
 }
@@ -277,10 +289,18 @@ export function parseScript(text: string): Script {
   if (
     setMode !== undefined &&
     (typeof setMode !== "string" ||
-      !["confirm", "silent", "wrong", "error", "hang", "mismatch_response"].includes(setMode))
+      ![
+        "confirm",
+        "silent",
+        "wrong",
+        "error",
+        "hang",
+        "confirm_then_hang",
+        "mismatch_response",
+      ].includes(setMode))
   ) {
     throw new ScriptError(
-      "set_mode: expected confirm, silent, wrong, error, hang or mismatch_response",
+      "set_mode: expected confirm, silent, wrong, error, hang, confirm_then_hang or mismatch_response",
     );
   }
   if (

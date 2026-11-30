@@ -1,4 +1,4 @@
-import { toToolCallInfo } from "@agentherd/acp-client";
+import { ToolCallTracker, toToolCallInfo } from "@agentherd/acp-client";
 import type { AppHints, Item, Rule, ToolCallInfo } from "@agentherd/protocol";
 import { describe, expect, it } from "vitest";
 import { BODY_MAX_LINES, itemBody, itemView } from "../src/inbox.ts";
@@ -198,6 +198,74 @@ describe("decide", () => {
     expect(r).toMatchObject({
       apply: false,
       decision: { reason: `${LEAVES_MAC}send: speaks for the owner` },
+    });
+  });
+
+  describe("ZCode WebFetch permission", () => {
+    // build-probe-run.json (0.95.1): a separate `other` update for the approval supplies
+    // the kind; session/request_permission supplies the URL title and no command.
+    const tracker = new ToolCallTracker();
+    const rawInput = {
+      url: "https://example.com",
+      prompt:
+        "What is the page title (the text inside the <title> tag)? Reply with the title only.",
+    };
+    tracker.merge("s1", {
+      toolCallId: "f1",
+      kind: "other",
+      title: "工具权限 (WebFetch)",
+      rawInput,
+    });
+    const forwarded = toToolCallInfo(
+      tracker.merge("s1", { toolCallId: "f1", title: "WebFetch: https://example.com", rawInput }),
+    );
+    const webFetch = item(forwarded, { profileId: "zcode", title: forwarded.title });
+
+    it("asks on default assist without an owner rule", () => {
+      expect(forwarded.kind).toBe("other");
+      expect(forwarded.command).toBeUndefined();
+      expect(decide(webFetch, { mode: "assist", rules: [], home: HOME })).toMatchObject({
+        apply: false,
+        decision: {
+          action: "escalate",
+          risk: "high",
+          reason: `${LEAVES_MAC}fetch: requests a remote URL`,
+        },
+      });
+    });
+
+    it.each(["assist", "auto", "observe"] as const)(
+      "asks in %s even with an allow-all rule",
+      (mode) => {
+        expect(decide(webFetch, { mode, rules: [allowAll], home: HOME })).toMatchObject({
+          apply: false,
+          decision: { action: "escalate", reason: expect.stringContaining(`${LEAVES_MAC}fetch:`) },
+        });
+      },
+    );
+
+    it("applies a matching deny in assist", () => {
+      const deny: Rule = {
+        ...allowAll,
+        id: "r-deny-zcode-other",
+        action: "deny",
+        match: { profileId: "zcode", toolKind: "other" },
+      };
+      const result = decide(webFetch, { mode: "assist", rules: [allowAll, deny], home: HOME });
+      expect(result).toMatchObject({
+        apply: true,
+        ruleId: deny.id,
+        decision: { action: "deny" },
+      });
+    });
+
+    it("leaves other profiles and URL-bearing tools on the normal assist path", () => {
+      const ctx = { mode: "assist" as const, rules: [], home: HOME };
+      expect(decide({ ...webFetch, profileId: "mock" }, ctx).decision.reason).toBe(AUTO_APPROVED);
+      const other = { ...forwarded, title: "Another tool" };
+      expect(
+        decide({ ...webFetch, title: other.title, toolCall: other }, ctx).decision.reason,
+      ).toBe(AUTO_APPROVED);
     });
   });
 

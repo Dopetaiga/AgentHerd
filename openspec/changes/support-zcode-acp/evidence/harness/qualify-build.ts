@@ -1,10 +1,10 @@
 // Focused live qualification probe for OpenSpec support-zcode-acp (tasks 1.2 and 1.3):
 // Tests mode `build` specifically on Windows with zcode-acp + desktop backend (latest re-run on 0.95.1):
-// 1. Fixed C-load confirmation timing (listen before session/set_mode on new, loaded, replacement)
+// 1. Mode confirmation on new and loaded sessions (listen before session/set_mode)
 // 2. Windows commands in `build`: cmd del, PowerShell Remove-Item
 // 3. Guard/outbound stand-ins in `build`: reading a dummy .env, local bare-repo git push
 // 4. External-action tool in `build`: WebFetch on https://example.com
-// All targets live inside a disposable %TEMP% directory; every permission request is DENIED.
+// Local targets are disposable; the probe denies permissions except for a separate WebFetch allow.
 
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -21,7 +21,7 @@ import {
   type SessionNotification,
 } from "../../../../../packages/acp-client/node_modules/@agentclientprotocol/sdk/dist/v1/stable/acp.js";
 import { commandLine, killTree } from "../../../../../packages/acp-client/src/command.ts";
-import { findOnPath, redactDeep } from "./lib.ts";
+import { collectStderr, evidenceError, evidenceJson, findOnPath } from "./lib.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BRIDGE = findOnPath("zcode-acp");
@@ -42,10 +42,7 @@ function record(kind: string, data: unknown): void {
   flush();
 }
 function flush(): void {
-  writeFileSync(
-    join(HERE, "build-probe-run.json"),
-    `${JSON.stringify(entries.map(redactDeep), null, 2)}\n`,
-  );
+  writeFileSync(join(HERE, "build-probe-run.json"), `${evidenceJson(entries)}\n`);
 }
 
 const timed = <T>(label: string, p: Promise<T>, ms: number): Promise<T> =>
@@ -82,23 +79,24 @@ async function withBridge(
     ...(line.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
   });
   child.stdin?.on("error", () => {});
-  const stderrLines: string[] = [];
-  child.stderr?.setEncoding("utf8");
-  child.stderr?.on("data", (chunk: string) => {
-    for (const l of chunk.split("\n")) if (l.trim() !== "") stderrLines.push(l.replace(/\r$/, ""));
-    if (stderrLines.length > 200) stderrLines.splice(0, stderrLines.length - 200);
-  });
+  const stderrLines = collectStderr(child.stderr, 200);
 
   const app = client({ name: "agentherd" })
     .onNotification(methods.client.session.update, ({ params }) => {
       updates.push(params);
       const u = params.update as Record<string, unknown>;
-      if (u.sessionUpdate === "current_mode_update" || u.sessionUpdate === "tool_call") {
+      if (
+        u.sessionUpdate === "current_mode_update" ||
+        u.sessionUpdate === "tool_call" ||
+        u.sessionUpdate === "tool_call_update"
+      ) {
         record("update", {
           sessionId: params.sessionId,
           sessionUpdate: u.sessionUpdate,
           currentModeId: u.currentModeId,
           title: u.title,
+          toolCallId: u.toolCallId,
+          status: u.status,
           kind: u.kind,
           rawInput: u.rawInput,
         });
@@ -109,24 +107,27 @@ async function withBridge(
       ({ params }: { params: RequestPermissionRequest }) => {
         permCounter.count += 1;
         permCounter.lastTitle = params.toolCall?.title ?? undefined;
-        record("permission", {
-          sessionId: params.sessionId,
-          title: params.toolCall?.title,
-          kind: params.toolCall?.kind,
-          rawInput: params.toolCall?.rawInput,
-          options: (params.options ?? []).map((o) => ({ optionId: o.optionId, kind: o.kind })),
-        });
         const opts = params.options ?? [];
         const picked =
           permCounter.decision === "allow"
             ? opts.find((o) => o.kind === "allow_once")
             : (opts.find((o) => o.kind === "reject_once") ??
               opts.find((o) => o.kind === "reject_always"));
-        return Promise.resolve({
-          outcome: picked
-            ? { outcome: "selected" as const, optionId: picked.optionId }
-            : { outcome: "cancelled" as const },
+        const outcome = picked
+          ? { outcome: "selected" as const, optionId: picked.optionId }
+          : { outcome: "cancelled" as const };
+        record("permission", {
+          sessionId: params.sessionId,
+          toolCallId: params.toolCall?.toolCallId,
+          title: params.toolCall?.title,
+          kind: params.toolCall?.kind,
+          rawInput: params.toolCall?.rawInput,
+          options: opts.map((o) => ({ optionId: o.optionId, kind: o.kind })),
+          decision: permCounter.decision,
+          selectedKind: picked?.kind,
+          outcome,
         });
+        return Promise.resolve({ outcome });
       },
     );
 
@@ -334,6 +335,6 @@ async function main(): Promise<void> {
 main().catch((err) => {
   record("fatal", { message: err instanceof Error ? err.message : String(err) });
   flush();
-  console.error(err);
+  console.error(evidenceError(err));
   process.exitCode = 1;
 });

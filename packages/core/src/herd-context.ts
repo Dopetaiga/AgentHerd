@@ -216,6 +216,8 @@ export interface Following {
    * prompt asks it to check what is already done before going on (ADR 0062).
    */
   cutOff?: boolean;
+  /** Follow-ups queue behind the original prompt while a fresh task starts. */
+  starting?: boolean;
   /** Set while an ended task is being started again. */
   reopening?: Promise<void>;
   /** The agent's last `herd_report` in the current turn. */
@@ -251,7 +253,7 @@ export interface Following {
   ownerTurns?: number;
   connection?: AgentConnection;
   agentSessionId?: string;
-  /** The session confirmed the profile's required permission mode (ZCode, ADR 0108). */
+  /** The session completed permission-mode preparation (ZCode, ADR 0108). */
   modeConfirmed?: boolean;
   offs: (() => void)[];
   /** Prompts waiting for the current turn to end. */
@@ -297,6 +299,7 @@ export function steerable(f: Following, from: PromptFrom): boolean {
     f.busy &&
     f.waking !== true &&
     !f.ended &&
+    f.starting !== true &&
     f.reopening === undefined &&
     f.connection?.steers === true &&
     f.agentSessionId !== undefined

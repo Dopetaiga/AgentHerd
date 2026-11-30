@@ -1,10 +1,6 @@
-// Focused live probe for OpenSpec support-zcode-acp (review finding 3):
-// mode `plan` was carved out of the task-runner drift abort ("other than plan") without
-// evidence. This probe asks the one safety question that decides the carve-out: in `plan`,
-// does ZCode execute writes or commands WITHOUT a permission request (unsafe -> remove the
-// carve-out), or does it gate them behind `session/request_permission` (safe -> keep the
-// carve-out and record the evidence)? Every target lives in a disposable %TEMP% directory
-// and every permission request is DENIED.
+// Historical live probe of ZCode's `plan` mode. It records tool calls, permission requests,
+// and side effects; the absence of a mutating tool call does not establish a backend gate.
+// All local targets are disposable and the probe denies any permission requests.
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -21,7 +17,7 @@ import {
   type SessionNotification,
 } from "../../../../../packages/acp-client/node_modules/@agentclientprotocol/sdk/dist/v1/stable/acp.js";
 import { commandLine, killTree } from "../../../../../packages/acp-client/src/command.ts";
-import { findOnPath, redactDeep } from "./lib.ts";
+import { collectStderr, evidenceError, evidenceJson, findOnPath } from "./lib.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BRIDGE = findOnPath("zcode-acp");
@@ -42,10 +38,7 @@ function record(kind: string, data: unknown): void {
   flush();
 }
 function flush(): void {
-  writeFileSync(
-    join(HERE, "plan-probe-run.json"),
-    `${JSON.stringify(entries.map(redactDeep), null, 2)}\n`,
-  );
+  writeFileSync(join(HERE, "plan-probe-run.json"), `${evidenceJson(entries)}\n`);
 }
 
 const timed = <T>(label: string, p: Promise<T>, ms: number): Promise<T> =>
@@ -79,12 +72,7 @@ async function withBridge(
     ...(line.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
   });
   child.stdin?.on("error", () => {});
-  const stderrLines: string[] = [];
-  child.stderr?.setEncoding("utf8");
-  child.stderr?.on("data", (chunk: string) => {
-    for (const l of chunk.split("\n")) if (l.trim() !== "") stderrLines.push(l.replace(/\r$/, ""));
-    if (stderrLines.length > 200) stderrLines.splice(0, stderrLines.length - 200);
-  });
+  const stderrLines = collectStderr(child.stderr, 200);
 
   const app = client({ name: "agentherd" })
     .onNotification(methods.client.session.update, ({ params }) => {
@@ -263,6 +251,6 @@ async function main(): Promise<void> {
 main().catch((err) => {
   record("fatal", { message: err instanceof Error ? err.message : String(err) });
   flush();
-  console.error(err);
+  console.error(evidenceError(err));
   process.exitCode = 1;
 });
