@@ -70,6 +70,10 @@ await connection.closed;
     command: [process.execPath, wrap],
     env: {},
     exporter: null,
+    // The mock reports version 0.0.0; the tests below that exercise mode behavior pin the
+    // profile's own minimum so the bridge version gate does not stop them (one test below
+    // leaves it at the default and asserts the gate).
+    minBridgeVersion: "0.0.0",
   };
   if (opts.plain !== true) {
     profile.ownModels = true;
@@ -540,6 +544,27 @@ turns:
     expect(JSON.stringify(channel.ofKind("report").at(-1)?.view)).toContain(
       "session mode changed to plan",
     );
+  });
+
+  it("refuses a bridge older than the minimum before any session is built", async () => {
+    // The verify button refuses the same version (shared gate, protocol's
+    // ZCODE_BRIDGE_MIN_VERSION); this profile pins no minimum, so the default applies to the
+    // mock's reported "0.88.0".
+    const home = mkdtempSync(join(tmpdir(), "agentherd-zcode-old-bridge-"));
+    const log = join(home, "old-bridge.log");
+    const script = `agent_version: "0.88.0"\nset_mode: confirm\nturns:\n  - - message: "NEVER_SENT"\n`;
+    const profile = zcodeProfile(home, script, log);
+    delete profile.minBridgeVersion;
+    const { herd, channel } = await boot(home, [profile]);
+    await expect(herd.startTask("zcode", home, "Run").then((r) => r.turn)).rejects.toThrow(
+      /too old for mode "build".*0\.95\.1/,
+    );
+    // Nothing reached the agent: no mode was set, no prompt went out.
+    expect(logLines(log).some((l) => l.includes("mode ") || l.startsWith("prompt "))).toBe(false);
+    expect(
+      herd.transcript(herd.tasks()[0]?.id ?? "").entries.some((e) => e.text.includes("NEVER_SENT")),
+    ).toBe(false);
+    expect(JSON.stringify(channel.ofKind("report").at(-1)?.view)).toContain("too old");
   });
 });
 

@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { type AgentConnection, type StdioMcpServer, startAgent } from "@agentherd/acp-client";
 import type { AgentProfile, MessageRef } from "@agentherd/protocol";
-import { ZCODE_PROFILE } from "@agentherd/protocol";
+import { bridgeTooOld, ZCODE_BRIDGE_MIN_VERSION, ZCODE_PROFILE } from "@agentherd/protocol";
 import type { OutboundStep } from "@agentherd/rules";
 import {
   type Following,
@@ -142,6 +142,17 @@ export class TaskRunner {
     try {
       const connection = await startAgent(profile, { cwd: f.cwd });
       f.connection = connection;
+      // A bridge older than its profile's minimum cannot confirm a mode from the running
+      // session (the verify button refuses it too): the task fails with an update hint instead
+      // of a start that would stop on the first prompt.
+      if (
+        profile.mode !== undefined &&
+        bridgeTooOld(connection.agentVersion, profile.minBridgeVersion ?? ZCODE_BRIDGE_MIN_VERSION)
+      ) {
+        throw new Error(
+          `${profile.name} bridge ${connection.agentVersion} is too old for mode "${profile.mode}": ${connection.agentVersion === undefined ? "it did not report a version" : `it reports ${connection.agentVersion}`}, ${ZCODE_BRIDGE_MIN_VERSION} or newer is needed`,
+        );
+      }
       f.agentSessionId = await connection.newSession(f.cwd, mcpServers(ctx, f));
       if (own && model !== undefined) await connection.setModel(f.agentSessionId, model);
       // A profile with a required permission mode (ZCode, ADR 0108) runs nothing before the
@@ -559,6 +570,20 @@ export class TaskRunner {
           profile = withModel(base, ctx.opts.agentModels.launchFor(base.id, model));
         }
         const connection = await startAgent(profile, { cwd: f.cwd });
+        // The same bridge version gate the start and the verify button apply (ADR 0108): a
+        // reopen on an old bridge would fail at the first prompt anyway, so fail with the
+        // reason now, before a session is built.
+        if (
+          profile.mode !== undefined &&
+          bridgeTooOld(
+            connection.agentVersion,
+            profile.minBridgeVersion ?? ZCODE_BRIDGE_MIN_VERSION,
+          )
+        ) {
+          throw new Error(
+            `${profile.name} bridge ${connection.agentVersion} is too old for mode "${profile.mode}": ${ZCODE_BRIDGE_MIN_VERSION} or newer is needed`,
+          );
+        }
         let sessionId: string | undefined;
         if (
           connection.loadsSessions &&
@@ -968,6 +993,16 @@ export class TaskRunner {
     try {
       const connection = await startAgent(profile, { cwd: f.cwd });
       f.connection = connection;
+      // The same bridge version gate the start applies (the send gate below would stop
+      // otherwise). `ownModels` profiles are skipped above, so this is defensive.
+      if (
+        profile.mode !== undefined &&
+        bridgeTooOld(connection.agentVersion, profile.minBridgeVersion ?? ZCODE_BRIDGE_MIN_VERSION)
+      ) {
+        throw new Error(
+          `${profile.name} bridge ${connection.agentVersion} is too old for mode "${profile.mode}": ${ZCODE_BRIDGE_MIN_VERSION} or newer is needed`,
+        );
+      }
       f.agentSessionId = await connection.newSession(f.cwd, mcpServers(ctx, f));
       // A fallback-built session for a profile with a required mode confirms it too; the send
       // gate would stop otherwise (ADR 0007). `ownModels` profiles are skipped above anyway.

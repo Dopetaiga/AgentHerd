@@ -91,6 +91,8 @@ export interface Script {
   rejectModel?: boolean;
   /** The agent refuses every `session/load` (the saved session is gone). */
   failLoad?: boolean;
+  /** The version `agentInfo` reports (ADR 0108's bridge version gate). Default: "0.0.0". */
+  agentVersion?: string;
 }
 
 export interface ScriptModel {
@@ -314,6 +316,7 @@ export function parseScript(text: string): Script {
     ...(typeof doc.mode_report === "string" ? { modeReport: doc.mode_report } : {}),
     ...(doc.reject_model === true ? { rejectModel: true } : {}),
     ...(doc.fail_load === true ? { failLoad: true } : {}),
+    ...(typeof doc.agent_version === "string" ? { agentVersion: doc.agent_version } : {}),
     name: doc.name === undefined ? "mock-agent" : str(doc.name, "name"),
     turns: doc.turns.map((turn, t) => {
       if (!Array.isArray(turn)) throw new ScriptError(`turns[${t}]: expected a list of steps`);

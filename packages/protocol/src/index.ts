@@ -48,10 +48,40 @@ export interface AgentProfile {
    * itself, or the task does not start.
    */
   mode?: string;
+  /**
+   * Lowest bridge version this profile's `mode` confirmation works on. Default:
+   * `ZCODE_BRIDGE_MIN_VERSION` (the task start and the verify button both refuse an older
+   * bridge, with an update hint).
+   */
+  minBridgeVersion?: string;
 }
 
 /** The owner-installed ZCode bridge profile (ADR 0108): AgentHerd picks it only by name. */
 export const ZCODE_PROFILE = "zcode";
+
+/** Lowest zcode-acp-server that confirms a mode from the running session and reports reload
+ * transitions (upstream #425, #432). Older ones can answer from a fallback default, which
+ * AgentHerd must never mistake for a confirmation — so both the task start (core) and the
+ * verify button (host) refuse them. */
+export const ZCODE_BRIDGE_MIN_VERSION = "0.95.1";
+
+/** True when `version`, as the agent reported it, is older than `minimum`. */
+export function bridgeTooOld(version: string | undefined, minimum: string): boolean {
+  if (version === undefined) return false; // an unknown version is not evidence of an old one
+  const parse = (v: string) =>
+    v
+      .split(".")
+      .map((part) => Number.parseInt(part, 10))
+      .map((n) => (Number.isNaN(n) ? 0 : n));
+  const a = parse(version);
+  const b = parse(minimum);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i] ?? 0;
+    const y = b[i] ?? 0;
+    if (x !== y) return x < y;
+  }
+  return false;
+}
 
 /** Channel-neutral description of what an agent wants to do. */
 export interface ToolCallInfo {

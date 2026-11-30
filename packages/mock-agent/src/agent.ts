@@ -265,7 +265,7 @@ export function createMockAgent(script: Script, options: MockAgentOptions = {}):
         loadSession: script.loadSession === true,
         ...(script.steer === true ? { _meta: { agentherd: { steer: true } } } : {}),
       },
-      agentInfo: { name: script.name, version: "0.0.0" },
+      agentInfo: { name: script.name, version: script.agentVersion ?? "0.0.0" },
       authMethods: [],
     }))
     .onRequest(methods.agent.session.new, async ({ params, client }) => {

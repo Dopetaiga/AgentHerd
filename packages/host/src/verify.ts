@@ -5,38 +5,19 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AgentConnection, startAgent } from "@agentherd/acp-client";
-import type { AgentProfile } from "@agentherd/protocol";
+import { type AgentProfile, bridgeTooOld, ZCODE_BRIDGE_MIN_VERSION } from "@agentherd/protocol";
 import type { AgentCheck } from "./api.ts";
 
 export const VERIFY_TIMEOUT_MS = 60_000;
 
-/** Lowest zcode-acp-server that confirms a mode from the running session and reports reload
- * transitions (upstream #425, #432). Older ones can answer from a fallback default, which
- * AgentHerd must not mistake for a confirmation. */
-export const ZCODE_BRIDGE_MIN_VERSION = "0.95.1";
+// The version gate and its minimum live in the protocol package, so the task start (core) and
+// this check (host) refuse an old bridge from the same source.
+export { bridgeTooOld, ZCODE_BRIDGE_MIN_VERSION };
 
 const AUTH_ERROR = /auth|login|log in|sign in|api key|unauthori[sz]ed|credential|401/i;
 /** The bridge started but the backend behind it did not (a missing or unreadable install). */
 const BACKEND_ERROR =
   /backend|app-server|zcode\.cjs|cannot find|no such file|ENOENT|spawn.*zcode|read.*session|session\/read/i;
-
-/** True when `version` (as the bridge reports it, e.g. "0.95.1") is older than `minimum`. */
-export function bridgeTooOld(version: string | undefined, minimum: string): boolean {
-  if (version === undefined) return false; // an unknown version is not evidence of an old one
-  const parse = (v: string) =>
-    v
-      .split(".")
-      .map((part) => Number.parseInt(part, 10))
-      .map((n) => (Number.isNaN(n) ? 0 : n));
-  const a = parse(version);
-  const b = parse(minimum);
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    const x = a[i] ?? 0;
-    const y = b[i] ?? 0;
-    if (x !== y) return x < y;
-  }
-  return false;
-}
 
 export interface VerifyOptions {
   timeoutMs?: number;
