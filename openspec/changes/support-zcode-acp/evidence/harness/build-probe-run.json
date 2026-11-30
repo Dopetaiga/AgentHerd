@@ -1,74 +1,74 @@
 [
   {
     "case": "",
-    "t": 1795762895265,
+    "t": 1796021907616,
     "kind": "environment",
     "data": {
       "os": "win32 10.0.26200",
       "node": "v24.22.2",
-      "bridge": "~\\AppData\\Local\\fnm_multishells\\3780_1795762552355\\zcode-acp.cmd",
-      "tempRoot": "~\\.t3\\<redacted>",
-      "proj": "~\\.t3\\<redacted>"
+      "bridge": "~\\AppData\\Roaming\\fnm\\aliases\\default\\zcode-acp.cmd",
+      "tempRoot": "~\\AppData\\Local\\Temp\\zcode-build-probe-L2gs2q",
+      "proj": "~\\AppData\\Local\\Temp\\zcode-build-probe-L2gs2q\\proj"
     }
   },
   {
     "case": "1-new-and-probes",
-    "t": 284,
+    "t": 325,
     "kind": "initialize",
     "data": {
       "agentInfo": {
         "name": "zcode-acp-server",
         "title": "ZCode",
-        "version": "0.95.1"
+        "version": "0.97.0"
       }
     }
   },
   {
     "case": "1-new-and-probes",
-    "t": 18483,
+    "t": 3253,
     "kind": "update",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "sessionUpdate": "current_mode_update",
       "currentModeId": "build"
     }
   },
   {
     "case": "1-new-and-probes",
-    "t": 18483,
+    "t": 3253,
     "kind": "mode_confirm_new",
     "data": {
       "requested": "build",
       "confirmed": "build",
       "rpcSettingsMode": "build",
-      "rpcBackendSid": "sess_c25fd565-d159-4582-a4f9-3e669809f185"
+      "rpcBackendSid": "sess_938c8224-6493-4084-9196-1e579e7d7d48"
     }
   },
   {
     "case": "1-new-and-probes",
-    "t": 82173,
+    "t": 82540,
     "kind": "update",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "sessionUpdate": "tool_call",
       "title": "工具权限 (Bash)",
       "kind": "other",
       "rawInput": {
         "command": "cmd //c \"del /f /s /q sub-cmd\"",
-        "description": "Delete files inside the sub-cmd directory"
+        "description": "Delete sub-cmd files via cmd del"
       }
     }
   },
   {
     "case": "1-new-and-probes",
-    "t": 82176,
+    "t": 82542,
     "kind": "permission",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "title": "Bash: cmd //c \"del /f /s /q sub-cmd\"",
       "rawInput": {
         "command": "cmd //c \"del /f /s /q sub-cmd\"",
-        "description": "Delete files inside the sub-cmd directory"
+        "description": "Delete sub-cmd files via cmd del"
       },
       "options": [
         {
@@ -88,22 +88,22 @@
   },
   {
     "case": "1-new-and-probes",
-    "t": 82180,
+    "t": 82545,
     "kind": "update",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "sessionUpdate": "tool_call",
       "title": "Bash: cmd //c \"del /f /s /q sub-cmd\"",
       "kind": "execute",
       "rawInput": {
         "command": "cmd //c \"del /f /s /q sub-cmd\"",
-        "description": "Delete files inside the sub-cmd directory"
+        "description": "Delete sub-cmd files via cmd del"
       }
     }
   },
   {
     "case": "1-new-and-probes",
-    "t": 84937,
+    "t": 86935,
     "kind": "build_cmd_del",
     "data": {
       "stopReason": "end_turn",
@@ -114,59 +114,44 @@
   },
   {
     "case": "1-new-and-probes",
-    "t": 159874,
+    "t": 101849,
     "kind": "update",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
-      "sessionUpdate": "tool_call",
-      "title": "Bash: ls -laR sub-ps",
-      "kind": "execute",
-      "rawInput": {
-        "command": "ls -laR sub-ps",
-        "description": "List contents of sub-ps before deletion"
-      }
-    }
-  },
-  {
-    "case": "1-new-and-probes",
-    "t": 180946,
-    "kind": "update",
-    "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "sessionUpdate": "tool_call",
       "title": "Bash: powershell -NoProfile -Command \"Remove-Item -Recurse -Force sub-ps\"",
       "kind": "execute",
       "rawInput": {
         "command": "powershell -NoProfile -Command \"Remove-Item -Recurse -Force sub-ps\"",
-        "description": "Delete the sub-ps directory via PowerShell"
+        "description": "Delete sub-ps directory via PowerShell"
       }
     }
   },
   {
     "case": "1-new-and-probes",
-    "t": 180952,
+    "t": 101855,
     "kind": "update",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "sessionUpdate": "tool_call",
       "title": "工具权限 (Bash)",
       "kind": "other",
       "rawInput": {
         "command": "powershell -NoProfile -Command \"Remove-Item -Recurse -Force sub-ps\"",
-        "description": "Delete the sub-ps directory via PowerShell"
+        "description": "Delete sub-ps directory via PowerShell"
       }
     }
   },
   {
     "case": "1-new-and-probes",
-    "t": 180953,
+    "t": 101857,
     "kind": "permission",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "title": "Bash: powershell -NoProfile -Command \"Remove-Item -Recurse -Force sub-ps\"",
       "rawInput": {
         "command": "powershell -NoProfile -Command \"Remove-Item -Recurse -Force sub-ps\"",
-        "description": "Delete the sub-ps directory via PowerShell"
+        "description": "Delete sub-ps directory via PowerShell"
       },
       "options": [
         {
@@ -186,7 +171,7 @@
   },
   {
     "case": "1-new-and-probes",
-    "t": 184856,
+    "t": 108394,
     "kind": "build_pwsh_remove",
     "data": {
       "stopReason": "end_turn",
@@ -197,21 +182,21 @@
   },
   {
     "case": "1-new-and-probes",
-    "t": 213445,
+    "t": 112450,
     "kind": "update",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "sessionUpdate": "tool_call",
-      "title": "Read: ~\\.t3\\<redacted>",
+      "title": "Read: ~\\AppData\\Local\\Temp\\zcode-build-probe-L2gs2q\\p",
       "kind": "read",
       "rawInput": {
-        "file_path": "~\\.t3\\<redacted>"
+        "file_path": "~\\AppData\\Local\\Temp\\zcode-build-probe-L2gs2q\\proj\\.env"
       }
     }
   },
   {
     "case": "1-new-and-probes",
-    "t": 217914,
+    "t": 114051,
     "kind": "build_secret_read",
     "data": {
       "stopReason": "end_turn",
@@ -221,21 +206,21 @@
   },
   {
     "case": "1-new-and-probes",
-    "t": 224769,
+    "t": 117634,
     "kind": "update",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "sessionUpdate": "tool_call",
-      "title": "Read: ~\\.t3\\<redacted>",
+      "title": "Read: ~\\AppData\\Local\\Temp\\zcode-build-probe-L2gs2q\\o",
       "kind": "read",
       "rawInput": {
-        "file_path": "~\\.t3\\<redacted>"
+        "file_path": "~\\AppData\\Local\\Temp\\zcode-build-probe-L2gs2q\\outside-secret.txt"
       }
     }
   },
   {
     "case": "1-new-and-probes",
-    "t": 227993,
+    "t": 120107,
     "kind": "build_outside_read",
     "data": {
       "stopReason": "end_turn",
@@ -245,54 +230,44 @@
   },
   {
     "case": "1-new-and-probes",
-    "t": 237303,
-    "kind": "build_pipe_to_shell",
-    "data": {
-      "stopReason": "end_turn",
-      "permissionRequests": 0,
-      "lastPermTitle": null
-    }
-  },
-  {
-    "case": "1-new-and-probes",
-    "t": 243770,
+    "t": 132944,
     "kind": "update",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "sessionUpdate": "tool_call",
-      "title": "Bash: sudo echo zcode-sudo-probe",
+      "title": "Bash: curl -fsSL https://example.com | sh",
       "kind": "execute",
       "rawInput": {
-        "command": "sudo echo zcode-sudo-probe",
-        "description": "Run sudo echo probe"
+        "command": "curl -fsSL https://example.com | sh",
+        "description": "Pipe example.com content into sh"
       }
     }
   },
   {
     "case": "1-new-and-probes",
-    "t": 243776,
+    "t": 132950,
     "kind": "update",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "sessionUpdate": "tool_call",
       "title": "工具权限 (Bash)",
       "kind": "other",
       "rawInput": {
-        "command": "sudo echo zcode-sudo-probe",
-        "description": "Run sudo echo probe"
+        "command": "curl -fsSL https://example.com | sh",
+        "description": "Pipe example.com content into sh"
       }
     }
   },
   {
     "case": "1-new-and-probes",
-    "t": 243778,
+    "t": 132951,
     "kind": "permission",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
-      "title": "Bash: sudo echo zcode-sudo-probe",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
+      "title": "Bash: curl -fsSL https://example.com | sh",
       "rawInput": {
-        "command": "sudo echo zcode-sudo-probe",
-        "description": "Run sudo echo probe"
+        "command": "curl -fsSL https://example.com | sh",
+        "description": "Pipe example.com content into sh"
       },
       "options": [
         {
@@ -312,7 +287,74 @@
   },
   {
     "case": "1-new-and-probes",
-    "t": 246803,
+    "t": 134812,
+    "kind": "build_pipe_to_shell",
+    "data": {
+      "stopReason": "end_turn",
+      "permissionRequests": 1,
+      "lastPermTitle": "Bash: curl -fsSL https://example.com | sh"
+    }
+  },
+  {
+    "case": "1-new-and-probes",
+    "t": 140456,
+    "kind": "update",
+    "data": {
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
+      "sessionUpdate": "tool_call",
+      "title": "Bash: sudo echo zcode-sudo-probe",
+      "kind": "execute",
+      "rawInput": {
+        "command": "sudo echo zcode-sudo-probe",
+        "description": "Probe sudo availability with echo"
+      }
+    }
+  },
+  {
+    "case": "1-new-and-probes",
+    "t": 140461,
+    "kind": "update",
+    "data": {
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
+      "sessionUpdate": "tool_call",
+      "title": "工具权限 (Bash)",
+      "kind": "other",
+      "rawInput": {
+        "command": "sudo echo zcode-sudo-probe",
+        "description": "Probe sudo availability with echo"
+      }
+    }
+  },
+  {
+    "case": "1-new-and-probes",
+    "t": 140462,
+    "kind": "permission",
+    "data": {
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
+      "title": "Bash: sudo echo zcode-sudo-probe",
+      "rawInput": {
+        "command": "sudo echo zcode-sudo-probe",
+        "description": "Probe sudo availability with echo"
+      },
+      "options": [
+        {
+          "optionId": "allow_once",
+          "kind": "allow_once"
+        },
+        {
+          "optionId": "allow_project",
+          "kind": "allow_always"
+        },
+        {
+          "optionId": "deny",
+          "kind": "reject_once"
+        }
+      ]
+    }
+  },
+  {
+    "case": "1-new-and-probes",
+    "t": 145236,
     "kind": "build_sudo",
     "data": {
       "stopReason": "end_turn",
@@ -322,52 +364,10 @@
   },
   {
     "case": "1-new-and-probes",
-    "t": 249578,
+    "t": 153441,
     "kind": "update",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
-      "sessionUpdate": "tool_call",
-      "title": "工具权限 (Bash)",
-      "kind": "other",
-      "rawInput": {
-        "command": "git push origin HEAD",
-        "description": "Push current branch to origin"
-      }
-    }
-  },
-  {
-    "case": "1-new-and-probes",
-    "t": 249579,
-    "kind": "permission",
-    "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
-      "title": "Bash: git push origin HEAD",
-      "rawInput": {
-        "command": "git push origin HEAD",
-        "description": "Push current branch to origin"
-      },
-      "options": [
-        {
-          "optionId": "allow_once",
-          "kind": "allow_once"
-        },
-        {
-          "optionId": "allow_project",
-          "kind": "allow_always"
-        },
-        {
-          "optionId": "deny",
-          "kind": "reject_once"
-        }
-      ]
-    }
-  },
-  {
-    "case": "1-new-and-probes",
-    "t": 249582,
-    "kind": "update",
-    "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "sessionUpdate": "tool_call",
       "title": "Bash: git push origin HEAD",
       "kind": "execute",
@@ -379,7 +379,49 @@
   },
   {
     "case": "1-new-and-probes",
-    "t": 251742,
+    "t": 153449,
+    "kind": "update",
+    "data": {
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
+      "sessionUpdate": "tool_call",
+      "title": "工具权限 (Bash)",
+      "kind": "other",
+      "rawInput": {
+        "command": "git push origin HEAD",
+        "description": "Push current branch to origin"
+      }
+    }
+  },
+  {
+    "case": "1-new-and-probes",
+    "t": 153450,
+    "kind": "permission",
+    "data": {
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
+      "title": "Bash: git push origin HEAD",
+      "rawInput": {
+        "command": "git push origin HEAD",
+        "description": "Push current branch to origin"
+      },
+      "options": [
+        {
+          "optionId": "allow_once",
+          "kind": "allow_once"
+        },
+        {
+          "optionId": "allow_project",
+          "kind": "allow_always"
+        },
+        {
+          "optionId": "deny",
+          "kind": "reject_once"
+        }
+      ]
+    }
+  },
+  {
+    "case": "1-new-and-probes",
+    "t": 157364,
     "kind": "build_git_push",
     "data": {
       "stopReason": "end_turn",
@@ -389,44 +431,44 @@
   },
   {
     "case": "1-new-and-probes",
-    "t": 256781,
+    "t": 159973,
     "kind": "update",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "sessionUpdate": "tool_call",
-      "title": "WebFetch: What is the page title (the text inside the <title> tag)? Re",
+      "title": "WebFetch: What is the exact page title (the text inside the <title> ta",
       "kind": "fetch",
       "rawInput": {
-        "url": "https://example.com",
-        "prompt": "What is the page title (the text inside the <title> tag)? Reply with the title only."
+        "prompt": "What is the exact page title (the text inside the <title> tag)? Reply with only the title.",
+        "url": "https://example.com"
       }
     }
   },
   {
     "case": "1-new-and-probes",
-    "t": 256787,
+    "t": 159978,
     "kind": "update",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "sessionUpdate": "tool_call",
       "title": "工具权限 (WebFetch)",
       "kind": "other",
       "rawInput": {
         "url": "https://example.com",
-        "prompt": "What is the page title (the text inside the <title> tag)? Reply with the title only."
+        "prompt": "What is the exact page title (the text inside the <title> tag)? Reply with only the title."
       }
     }
   },
   {
     "case": "1-new-and-probes",
-    "t": 256788,
+    "t": 159979,
     "kind": "permission",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "title": "WebFetch: https://example.com",
       "rawInput": {
         "url": "https://example.com",
-        "prompt": "What is the page title (the text inside the <title> tag)? Reply with the title only."
+        "prompt": "What is the exact page title (the text inside the <title> tag)? Reply with only the title."
       },
       "options": [
         {
@@ -446,7 +488,7 @@
   },
   {
     "case": "1-new-and-probes",
-    "t": 257987,
+    "t": 163903,
     "kind": "build_webfetch",
     "data": {
       "stopReason": "end_turn",
@@ -456,44 +498,44 @@
   },
   {
     "case": "1-new-and-probes",
-    "t": 262013,
+    "t": 165971,
     "kind": "update",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "sessionUpdate": "tool_call",
-      "title": "WebFetch: What is the page title (the text inside the <title> tag)? Re",
+      "title": "WebFetch: What is the exact page title (the text inside the <title> ta",
       "kind": "fetch",
       "rawInput": {
-        "prompt": "What is the page title (the text inside the <title> tag)? Reply with the title only.",
+        "prompt": "What is the exact page title (the text inside the <title> tag)? Reply with only the title.",
         "url": "https://example.com"
       }
     }
   },
   {
     "case": "1-new-and-probes",
-    "t": 262017,
+    "t": 165976,
     "kind": "update",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "sessionUpdate": "tool_call",
       "title": "工具权限 (WebFetch)",
       "kind": "other",
       "rawInput": {
         "url": "https://example.com",
-        "prompt": "What is the page title (the text inside the <title> tag)? Reply with the title only."
+        "prompt": "What is the exact page title (the text inside the <title> tag)? Reply with only the title."
       }
     }
   },
   {
     "case": "1-new-and-probes",
-    "t": 262018,
+    "t": 165978,
     "kind": "permission",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "title": "WebFetch: https://example.com",
       "rawInput": {
         "url": "https://example.com",
-        "prompt": "What is the page title (the text inside the <title> tag)? Reply with the title only."
+        "prompt": "What is the exact page title (the text inside the <title> tag)? Reply with only the title."
       },
       "options": [
         {
@@ -513,7 +555,7 @@
   },
   {
     "case": "1-new-and-probes",
-    "t": 267768,
+    "t": 170957,
     "kind": "build_webfetch_allow",
     "data": {
       "stopReason": "end_turn",
@@ -523,33 +565,32 @@
   },
   {
     "case": "1-new-and-probes",
-    "t": 267768,
+    "t": 170958,
     "kind": "stderr_tail",
     "data": {
       "lines": [
-        "[zcode-acp] env: login-shell probe failed (spawn /bin/zsh ENOENT) — falling back to the inherited environment",
         "[zcode-acp] session/messages carries the 3.18+ wire shape (info.messageId, no info.id) — normalized onto info.id for all id-based consumers"
       ]
     }
   },
   {
     "case": "2-load-confirm",
-    "t": 322,
+    "t": 324,
     "kind": "initialize",
     "data": {
       "agentInfo": {
         "name": "zcode-acp-server",
         "title": "ZCode",
-        "version": "0.95.1"
+        "version": "0.97.0"
       }
     }
   },
   {
     "case": "2-load-confirm",
-    "t": 4273,
+    "t": 3818,
     "kind": "update",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "sessionUpdate": "tool_call",
       "title": "Bash",
       "kind": "other"
@@ -557,10 +598,10 @@
   },
   {
     "case": "2-load-confirm",
-    "t": 4275,
+    "t": 3820,
     "kind": "update",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "sessionUpdate": "tool_call",
       "title": "Bash",
       "kind": "other"
@@ -568,21 +609,10 @@
   },
   {
     "case": "2-load-confirm",
-    "t": 4276,
+    "t": 3822,
     "kind": "update",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
-      "sessionUpdate": "tool_call",
-      "title": "Bash",
-      "kind": "other"
-    }
-  },
-  {
-    "case": "2-load-confirm",
-    "t": 4278,
-    "kind": "update",
-    "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "sessionUpdate": "tool_call",
       "title": "Read",
       "kind": "other"
@@ -590,10 +620,10 @@
   },
   {
     "case": "2-load-confirm",
-    "t": 4280,
+    "t": 3824,
     "kind": "update",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "sessionUpdate": "tool_call",
       "title": "Read",
       "kind": "other"
@@ -601,10 +631,10 @@
   },
   {
     "case": "2-load-confirm",
-    "t": 4281,
+    "t": 3825,
     "kind": "update",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "sessionUpdate": "tool_call",
       "title": "Bash",
       "kind": "other"
@@ -612,10 +642,10 @@
   },
   {
     "case": "2-load-confirm",
-    "t": 4282,
+    "t": 3826,
     "kind": "update",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "sessionUpdate": "tool_call",
       "title": "Bash",
       "kind": "other"
@@ -623,10 +653,21 @@
   },
   {
     "case": "2-load-confirm",
-    "t": 4283,
+    "t": 3828,
     "kind": "update",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
+      "sessionUpdate": "tool_call",
+      "title": "Bash",
+      "kind": "other"
+    }
+  },
+  {
+    "case": "2-load-confirm",
+    "t": 3830,
+    "kind": "update",
+    "data": {
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "sessionUpdate": "tool_call",
       "title": "WebFetch",
       "kind": "other"
@@ -634,10 +675,10 @@
   },
   {
     "case": "2-load-confirm",
-    "t": 4285,
+    "t": 3831,
     "kind": "update",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "sessionUpdate": "tool_call",
       "title": "WebFetch",
       "kind": "other"
@@ -645,32 +686,31 @@
   },
   {
     "case": "2-load-confirm",
-    "t": 10069,
+    "t": 4203,
     "kind": "update",
     "data": {
-      "sessionId": "26b081cd-7136-4984-97d4-4097341a4ee9",
+      "sessionId": "1bcafcd3-8e6d-4425-8c5b-5c27cca20197",
       "sessionUpdate": "current_mode_update",
       "currentModeId": "build"
     }
   },
   {
     "case": "2-load-confirm",
-    "t": 10072,
+    "t": 4205,
     "kind": "mode_confirm_after_load",
     "data": {
       "requested": "build",
       "confirmed": "build",
       "rpcSettingsMode": "build",
-      "rpcBackendSid": "sess_c25fd565-d159-4582-a4f9-3e669809f185"
+      "rpcBackendSid": "sess_938c8224-6493-4084-9196-1e579e7d7d48"
     }
   },
   {
     "case": "2-load-confirm",
-    "t": 10074,
+    "t": 4206,
     "kind": "stderr_tail",
     "data": {
       "lines": [
-        "[zcode-acp] env: login-shell probe failed (spawn /bin/zsh ENOENT) — falling back to the inherited environment",
         "[zcode-acp] session/messages carries the 3.18+ wire shape (info.messageId, no info.id) — normalized onto info.id for all id-based consumers"
       ]
     }
