@@ -28,7 +28,7 @@ import { writeConfig } from "../src/config.ts";
 import { Host } from "../src/host.ts";
 import { agentEnv, DSH_MAC_BIN, dshAppBins, dshInstallDirs } from "../src/profiles.ts";
 import { type ArchiveRelease, type Release, RuntimeStore, windowsTar } from "../src/runtimes.ts";
-import { verifyProfile } from "../src/verify.ts";
+import { bridgeTooOld, verifyProfile, ZCODE_BRIDGE_MIN_VERSION } from "../src/verify.ts";
 
 const SCRIPT = fileURLToPath(new URL("../../mock-agent/scripts/approve.yaml", import.meta.url));
 const MOCK_BIN = fileURLToPath(new URL("../../mock-agent/bin/mock-agent.ts", import.meta.url));
@@ -579,6 +579,19 @@ describe("verifyProfile", () => {
     );
     expect(refused.ok).toBe(false);
     expect(refused.error).toMatch(/set_mode refused/);
+  });
+});
+
+describe("bridgeTooOld", () => {
+  it("compares bridge versions part by part", () => {
+    expect(bridgeTooOld("0.88.0", "0.95.1")).toBe(true);
+    expect(bridgeTooOld("0.95.0", "0.95.1")).toBe(true);
+    expect(bridgeTooOld("0.95.1", "0.95.1")).toBe(false);
+    expect(bridgeTooOld("1.0.0", "0.95.1")).toBe(false);
+    expect(bridgeTooOld("0.95.1", "0.95.1")).toBe(false);
+    // A version the bridge did not report is not evidence of an old one.
+    expect(bridgeTooOld(undefined, "0.95.1")).toBe(false);
+    expect(bridgeTooOld("0.95", "0.95.1")).toBe(true);
   });
 });
 

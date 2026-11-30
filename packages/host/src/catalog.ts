@@ -300,6 +300,8 @@ export const AGENTS: AgentDef[] = [
     // first prompt AgentHerd verifies the session's `build` mode (AgentProfile.mode): live
     // qualification (openspec/changes/support-zcode-acp) showed `build` is the mode where
     // writes and commands ask through ACP, while `guarded`/`edit` run them without asking.
+    // Needs zcode-acp-server 0.95.1+ (verify.ts ZCODE_BRIDGE_MIN_VERSION): older bridges
+    // answer a mode from a fallback default instead of the running session.
     systemNames: ["zcode-acp"],
     acpArgs: ["server"],
     env: {},

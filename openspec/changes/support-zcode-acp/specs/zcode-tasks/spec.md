@@ -69,8 +69,8 @@ AgentHerd MUST verify the effective ZCode session mode (`build`) before sending 
 #### Scenario: The session drifts to another mode mid-turn
 
 - **WHEN** a running session reports a mode other than the established `build`
-- **THEN** AgentHerd ends the task instead of continuing under an unverified mode
-- **EXCEPT** a drift to `plan`, the one mode a live probe (2026-11-27) showed to execute no mutation and issue no permission request, so the approval property holds and the task may continue
+- **THEN** AgentHerd cancels the connection and ends the task instead of continuing under an unverified mode
+- **AND** a live probe (2026-11-27) showed the model declining to mutate in `plan`, but with no proven backend gate every drifted mode stops the task the same way
 
 ### Requirement: Preserve the account choice across recovery
 

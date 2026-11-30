@@ -326,6 +326,25 @@ describe("prepareSession (ADR 0108)", () => {
     expect(log).not.toContain("prompt ");
   });
 
+  it("sessionMode reports the latest mode, before and after prepareSession", async () => {
+    // The session reports `guarded` on its own before any request (mode_report), so a listener
+    // registered later still reads the current mode through `sessionMode`. A second session
+    // starts unreported until the agent says something about it.
+    const { conn, sessionId } = await start("mode_report: guarded\nset_mode: silent\nturns: []\n");
+    expect(conn.sessionMode(sessionId)).toBe("guarded");
+    expect(conn.sessionMode("no-such-session")).toBeUndefined();
+  });
+
+  it("sessionMode follows a session that changes its mode between turns", async () => {
+    const { conn, sessionId } = await start(
+      "set_mode: confirm\nturns:\n  - - mode_update: yolo\n    - end_turn: end_turn\n  - - end_turn: end_turn\n",
+    );
+    await conn.prepareSession(sessionId, "guarded");
+    expect(conn.sessionMode(sessionId)).toBe("guarded");
+    await conn.prompt(sessionId, "go");
+    expect(conn.sessionMode(sessionId)).toBe("yolo");
+  });
+
   it("fails when the session reports another mode than the one it asked for", async () => {
     const { conn, sessionId } = await start("set_mode: wrong\nturns: []\n");
     await expect(conn.prepareSession(sessionId, "guarded")).rejects.toThrow(

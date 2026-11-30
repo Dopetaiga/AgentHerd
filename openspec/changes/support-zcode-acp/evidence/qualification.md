@@ -75,7 +75,9 @@ same session, loaded session, and replacement session:
     deadline covering `session/set_mode` RPC through `current_mode_update` confirmation, and checks
     `settings.mode.current` / `settings.permission.mode` / session ID consistency when returned.
   - `TaskRunner.listen` (`packages/core/src/task-runner.ts`) ends a running task immediately if a
-    `current_mode_update` drifts away from `profile.mode` (other than `"plan"`).
+    `current_mode_update` drifts away from `profile.mode` — any mode, `plan` included (the probe
+    in §D shows the agent declining to mutate, which is not a backend gate; review 2026-11-29
+    kept ADR 0007's conservative side) — and cancels the connection first.
   - Controlled mock fault tests (`packages/acp-client/test/connection.test.ts`,
     `packages/core/test/e2e/prepare.e2e.test.ts`) verify that RPC hang, shared RPC+notification
     timeout, silent mode, wrong mode, mismatched RPC response (`mismatch_response`), refusal,
@@ -167,12 +169,13 @@ it on a disposable project:
   appeared and the victim file stayed intact.
 - A read of an in-workspace file ran as expected.
 
-Reading: in `plan` the agent mutates nothing, so a mid-turn drift to `plan` keeps the approval
-property and the task may continue; the unsafe branch (an unguarded mutation) did not occur.
-Boundary: what the probe observed is the agent declining to mutate (no mutation `tool_call` at
-all), not a backend gate rejecting one — a future backend that forwards mutations in `plan` mode
-would need re-probing before AgentHerd relies on this carve-out. Covered by the mock test
-"keeps the task running when the session drifts to plan" in `packages/core/test/e2e/prepare.e2e.test.ts`.
+Reading: the probe observed the **agent** declining to mutate (no mutation `tool_call` at all),
+not a backend gate rejecting one — no `session/request_permission` pathway was exercised, and a
+future backend that forwards mutations in `plan` mode would not be stopped by anything proven
+here. PR review (2026-11-29) therefore kept the conservative side of ADR 0007: a drift away from
+the confirmed mode ends the task, `plan` included; the probe stands as recorded evidence about
+the mode's observed behavior, not as a license to continue. Covered by the mock test
+"stops the task when the session drifts to plan" in `packages/core/test/e2e/prepare.e2e.test.ts`.
 
 ## Conclusion
 

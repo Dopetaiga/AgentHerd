@@ -8,20 +8,36 @@ export const HOME = homedir();
 export const TEMP = tmpdir();
 
 export function redact(text: string): string {
+  // JSON-stringified text carries doubled backslashes (`C:\\Users\\...`), so the home and temp
+  // roots are matched in their raw, doubled and posix shapes alike.
+  const homeRaw = HOME.replaceAll("\\", "\\\\");
+  const homePosix = HOME.replaceAll("\\", "/");
+  const tempRaw = TEMP.replaceAll("\\", "\\\\");
+  const tempPosix = TEMP.replaceAll("\\", "/");
   return (
     text
       .split(HOME)
       .join("~")
+      .split(homeRaw)
+      .join("~")
+      .split(homePosix)
+      .join("~")
       .split(TEMP)
+      .join("%TEMP%")
+      .split(tempRaw)
+      .join("%TEMP%")
+      .split(tempPosix)
       .join("%TEMP%")
       .replaceAll(/(?:sk|key|token|secret)[_-][A-Za-z0-9_-]{12,}/gi, "<token>")
       .replaceAll(/[\w.+-]+@[\w.-]+\.\w+/g, "<email>")
       // The ZCode desktop install root leaks through session-context dumps and the recorded
       // ZCODE_BIN: it is neither under the user's home nor under TEMP, so name it, don't show it.
-      .replaceAll(/[A-Z]:\\Develop\\Agent\\Zcode/gi, "%ZCODE_DESKTOP%")
+      .replaceAll(/[A-Z]:\\+Develop\\+Agent\\+Zcode/gi, "%ZCODE_DESKTOP%")
+      .replaceAll(/[A-Z]:\/+Develop\/+Agent\/+Zcode/gi, "%ZCODE_DESKTOP%")
       // A temp dir redirected into the agent host's own data (`~\.t3\...`) shows the host's
       // private structure; the specific subfolder never matters for the evidence.
-      .replaceAll(/~\.t3\\[A-Za-z0-9_. \\()-]*/g, "~\\.t3\\<redacted>")
+      .replaceAll(/~\.t3+\\+[A-Za-z0-9_. \\()-]*/g, "~\\.t3\\<redacted>")
+      .replaceAll(/~\.t3+\/+[A-Za-z0-9_. /()-]*/g, "~\\.t3/<redacted>")
   );
 }
 

@@ -172,6 +172,12 @@ export interface AgentConnection {
    * @throws When the agent refuses the mode, reports another one, stays silent or exits.
    */
   prepareSession(sessionId: string, mode: string, timeoutMs?: number): Promise<void>;
+  /**
+   * The latest mode the session itself reported (ACP `current_mode_update`), or `undefined`
+   * before any report. Updated from the first notification to connection close, so a caller
+   * that starts listening after `prepareSession` still sees the mode the session is in now.
+   */
+  sessionMode(sessionId: string): string | undefined;
   /** Sends `session/cancel` and answers the session's open permission requests `cancelled`. */
   cancel(sessionId: string): Promise<void>;
   on<K extends keyof Events>(event: K, listener: Listener<Events[K]>): () => void;
@@ -325,6 +331,9 @@ export async function startAgent(
     sessionId: string;
     resolve: (mode: string | null) => void;
   } | null = null;
+  /** The latest mode each session reported, from the first update to connection close, so a
+   * listener registered after `prepareSession` still sees the mode the session is in. */
+  const latestMode = new Map<string, string>();
 
   const exited = new Promise<ExitEvent>((resolve) => {
     let done = false;
@@ -349,10 +358,15 @@ export async function startAgent(
     .onNotification(methods.client.session.update, ({ params }) => {
       const event = toUpdateEvent(params, tracker);
       emitter.emit("update", event);
-      if (event.type === "mode" && modeWait !== null && modeWait.sessionId === params.sessionId) {
-        const wait = modeWait;
-        modeWait = null;
-        wait.resolve(event.modeId ?? "");
+      if (event.type === "mode") {
+        if (event.modeId !== undefined && event.modeId !== "") {
+          latestMode.set(params.sessionId, event.modeId);
+        }
+        if (modeWait !== null && modeWait.sessionId === params.sessionId) {
+          const wait = modeWait;
+          modeWait = null;
+          wait.resolve(event.modeId ?? "");
+        }
       }
     })
     .onRequest(methods.client.session.requestPermission, ({ params }) => {
@@ -585,6 +599,7 @@ export async function startAgent(
       }
       await agent.notify(methods.agent.session.cancel, { sessionId });
     },
+    sessionMode: (sessionId) => latestMode.get(sessionId),
     on: (event, listener) => emitter.on(event, listener),
     stderr: () => ring.snapshot(),
     async close() {

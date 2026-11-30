@@ -251,6 +251,8 @@ export interface Following {
   ownerTurns?: number;
   connection?: AgentConnection;
   agentSessionId?: string;
+  /** The session confirmed the profile's required permission mode (ZCode, ADR 0108). */
+  modeConfirmed?: boolean;
   offs: (() => void)[];
   /** Prompts waiting for the current turn to end. */
   queue: QueuedPrompt[];

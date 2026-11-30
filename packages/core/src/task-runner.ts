@@ -153,6 +153,7 @@ export class TaskRunner {
           ctx.opts.modeConfirmTimeoutMs,
         );
       }
+      f.modeConfirmed = true;
     } catch (error) {
       const message = (error as Error).message;
       await f.connection?.close().catch(() => {});
@@ -579,6 +580,7 @@ export class TaskRunner {
                 ctx.opts.modeConfirmTimeoutMs,
               );
             }
+            f.modeConfirmed = true;
             sessionId = f.agentSessionId;
           } catch (error) {
             ctx.store.audit("task.load-failed", { taskId, message: (error as Error).message });
@@ -600,6 +602,7 @@ export class TaskRunner {
                 ctx.opts.modeConfirmTimeoutMs,
               );
             }
+            f.modeConfirmed = true;
           } catch (error) {
             await connection.close().catch(() => {});
             throw error;
@@ -838,14 +841,16 @@ export class TaskRunner {
             f.profile.mode !== undefined &&
             u.modeId !== undefined &&
             u.modeId !== "" &&
-            u.modeId !== f.profile.mode &&
-            u.modeId !== "plan"
+            u.modeId !== f.profile.mode
           ) {
             ctx.store.audit("session.mode-drift", {
               sessionId,
               expected: f.profile.mode,
               actual: u.modeId,
             });
+            // The agent may run the next action before the end lands; stop the connection first
+            // so a drifted session cannot keep asking or running anything.
+            void f.connection?.cancel(f.agentSessionId ?? "").catch(() => {});
             this.endLater(sessionId, `session mode changed to ${u.modeId}`);
             return;
           }
@@ -964,6 +969,16 @@ export class TaskRunner {
       const connection = await startAgent(profile, { cwd: f.cwd });
       f.connection = connection;
       f.agentSessionId = await connection.newSession(f.cwd, mcpServers(ctx, f));
+      // A fallback-built session for a profile with a required mode confirms it too; the send
+      // gate would stop otherwise (ADR 0007). `ownModels` profiles are skipped above anyway.
+      if (profile.mode !== undefined) {
+        await connection.prepareSession(
+          f.agentSessionId,
+          profile.mode,
+          ctx.opts.modeConfirmTimeoutMs,
+        );
+      }
+      f.modeConfirmed = profile.mode === undefined;
     } catch (error) {
       ctx.store.audit("task.model-switch-failed", {
         taskId: f.task.id,
@@ -1129,6 +1144,41 @@ export class TaskRunner {
         ? replyHint(ctx.opts.replyHintChars ?? REPLY_HINT_CHARS, ctx.texts)
         : ctx.texts.voicedReplyHint;
     prompt = `${hint}\n\n${prompt}`;
+    // The one send gate every prompt passes (ADR 0007): a profile with a required mode sends
+    // nothing before the session confirmed the mode — the first prompt, a queued follow-up, or
+    // a prompt after a model fallback rebuilt the session — and a drifted or unconfirmable
+    // session ends the task instead of taking work.
+    if (f.profile.mode !== undefined) {
+      const live = connection.sessionMode(agentSessionId);
+      if (live !== undefined && live !== f.profile.mode) {
+        ctx.store.audit("session.mode-drift", {
+          sessionId,
+          expected: f.profile.mode,
+          actual: live,
+        });
+        await f.connection?.cancel(agentSessionId).catch(() => {});
+        await this.ops.endTask(sessionId, `session mode changed to ${live}`);
+        throw new Error(`session mode changed to ${live}`);
+      }
+      if (live === undefined && f.modeConfirmed !== true) {
+        // prepareSession never ran to completion on this session (e.g. a model fallback rebuilt
+        // it): confirm now, before anything goes out, or end the task.
+        try {
+          await connection.prepareSession(
+            agentSessionId,
+            f.profile.mode,
+            ctx.opts.modeConfirmTimeoutMs,
+          );
+          f.modeConfirmed = true;
+        } catch (error) {
+          await f.connection?.cancel(agentSessionId).catch(() => {});
+          await this.ops.endTask(sessionId, `the session did not confirm mode ${f.profile.mode}`);
+          throw new Error(
+            `the session did not confirm mode ${f.profile.mode}: ${(error as Error).message}`,
+          );
+        }
+      }
+    }
     ctx.registry.set(sessionId, "working");
     ctx.watchdog.turnStarted(sessionId);
     try {

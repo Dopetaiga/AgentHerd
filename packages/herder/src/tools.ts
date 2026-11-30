@@ -566,12 +566,15 @@ export function herderTools(
         }
         // An agent with its own sign-in and models (Antigravity, ADR 0104; ZCode, ADR 0108):
         // AgentHerd's model list is not used; the model the owner named goes to the agent by
-        // its own name.
+        // its own name. It starts only because the owner named it here — a model service that
+        // merely listed the agent never counts as that choice.
         const own =
           named !== undefined && host.profiles().find((p) => p.id === named)?.ownModels === true;
-        const chosen = own
-          ? { profile: named as string, model: args.model?.trim() || undefined }
-          : await chooseModel();
+        const askedModel = args.model?.trim();
+        if (askedModel !== undefined && /[,\s]/.test(askedModel)) {
+          throw new Error(`model must be one name, not "${askedModel}"`);
+        }
+        const chosen = own ? { profile: named as string, model: askedModel } : await chooseModel();
         const { profile, model } = chosen;
         const picked = "picked" in chosen ? chosen.picked : undefined;
         const modelText = model ?? "its own default model";
@@ -674,6 +677,15 @@ export function herderTools(
           .filter((s) => s !== "")
           .join("\n\n");
         const prompt = composeTaskPrompt(args.ownerText.trim(), added === "" ? undefined : added);
+        // The account choice and the worker model are the owner's decision (ADR 0108); record
+        // them so a later review can tell an explicit pick from a default.
+        host.audit("task.profile-picked", {
+          taskId: title,
+          profile,
+          ...(model === undefined ? {} : { model }),
+          named: named ?? null,
+          ownModels: own,
+        });
         const taskId =
           allowed.length > 0
             ? await host.startTask(

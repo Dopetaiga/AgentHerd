@@ -36,7 +36,7 @@
     "kind": "after_task",
     "data": {
       "reports": [
-        "{\"kind\":\"report\",\"taskId\":\"7f183b2c-fa0f-4fed-a4e1-2be0f540a97c\",\"result\":\"done\",\"title\":\"ZCode echo\",\"subtitle\":\"Done · proj · ZCode · 26s\",\"body\":\"ZCode finished.\",\"summarized\":true,\"automaticDecisions\":[],\"fullReply\":\"DONE — Ran exactly `echo herd-zcode-herder` in `C:\\\\Users\\\\20236\\\\AppData\\\\Local\\\\Temp\\\\zcode-herder-qqGHEo\\\\proj`; it printed `herd-zcode-herder`. Nothing was changed on disk, an"
+        "{\"kind\":\"report\",\"taskId\":\"7f183b2c-fa0f-4fed-a4e1-2be0f540a97c\",\"result\":\"done\",\"title\":\"ZCode echo\",\"subtitle\":\"Done · proj · ZCode · 26s\",\"body\":\"ZCode finished.\",\"summarized\":true,\"automaticDecisions\":[],\"fullReply\":\"DONE — Ran exactly `echo herd-zcode-herder` in `~\\\\AppData\\\\Local\\\\Temp\\\\zcode-herder-qqGHEo\\\\proj`; it printed `herd-zcode-herder`. Nothing was changed on disk, an"
       ]
     }
   },
@@ -45,7 +45,7 @@
     "kind": "continued",
     "data": {
       "reports": [
-        "{\"kind\":\"report\",\"taskId\":\"7f183b2c-fa0f-4fed-a4e1-2be0f540a97c\",\"result\":\"done\",\"title\":\"ZCode echo\",\"subtitle\":\"Done · proj · ZCode · 26s\",\"body\":\"ZCode finished.\",\"summarized\":true,\"automaticDecisions\":[],\"fullReply\":\"DONE — Ran exactly `echo herd-zcode-herder` in `C:\\\\Users\\\\20236\\\\AppData\\\\Local\\\\Temp\\\\zcode-herder-qqGHEo\\\\proj`; it printed `herd-zcode-herder`. Nothing was changed on disk, an",
+        "{\"kind\":\"report\",\"taskId\":\"7f183b2c-fa0f-4fed-a4e1-2be0f540a97c\",\"result\":\"done\",\"title\":\"ZCode echo\",\"subtitle\":\"Done · proj · ZCode · 26s\",\"body\":\"ZCode finished.\",\"summarized\":true,\"automaticDecisions\":[],\"fullReply\":\"DONE — Ran exactly `echo herd-zcode-herder` in `~\\\\AppData\\\\Local\\\\Temp\\\\zcode-herder-qqGHEo\\\\proj`; it printed `herd-zcode-herder`. Nothing was changed on disk, an",
         "{\"kind\":\"report\",\"taskId\":\"7f183b2c-fa0f-4fed-a4e1-2be0f540a97c\",\"result\":\"done\",\"title\":\"ZCode echo\",\"subtitle\":\"Done · proj · ZCode · 29s\",\"body\":\"ZCode replied OK.\",\"summarized\":true,\"automaticDecisions\":[],\"fullReply\":\"OK\",\"fullReplyBy\":\"ZCode\"}"
       ],
       "transcript": [
@@ -90,7 +90,7 @@
         },
         {
           "kind": "herder.tool",
-          "data_json": "{\"name\":\"session_start\",\"args\":{\"name\":\"ZCode echo\",\"project\":\"C:\\\\Users\\\\20236\\\\AppData\\\\Local\\\\Temp\\\\zcode-herder-qqGHEo\\\\proj\",\"profile\":\"zcode\",\"ownerText\":\"Please use ZCode for this task: in C:\\\\Users\\\\20236\\\\AppData\\\\Local\\\\Temp\\\\zcode-herder-qqGHEo\\\\proj run exactly this shell command and nothing else, then reply DONE: echo herd-zcode-herder\"}}"
+          "data_json": "{\"name\":\"session_start\",\"args\":{\"name\":\"ZCode echo\",\"project\":\"~\\\\AppData\\\\Local\\\\Temp\\\\zcode-herder-qqGHEo\\\\proj\",\"profile\":\"zcode\",\"ownerText\":\"Please use ZCode for this task: in ~\\\\AppData\\\\Local\\\\Temp\\\\zcode-herder-qqGHEo\\\\proj run exactly this shell command and nothing else, then reply DONE: echo herd-zcode-herder\"}}"
         },
         {
           "kind": "herder.turn",

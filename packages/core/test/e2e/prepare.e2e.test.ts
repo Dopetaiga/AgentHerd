@@ -515,65 +515,31 @@ turns:
     );
   });
 
-  it("keeps the task running when the session drifts to plan, which runs no mutation", async () => {
-    // Live evidence (plan-probe-run.json, 2026-11-27): in `plan`, write and delete attempts
-    // executed nothing and issued no permission request — the agent mutates nothing. A drift to
-    // the read-only mode therefore keeps the approval property, and the task continues.
+  it("stops the task when the session drifts to plan: only the backend gate would allow it", async () => {
+    // The live plan probe (plan-probe-run.json) showed the *model* declining to mutate in
+    // `plan`, not a backend gate rejecting mutations. Without backend-level evidence, any drift
+    // away from the confirmed mode ends the task (ADR 0007), `plan` included.
     const home = mkdtempSync(join(tmpdir(), "agentherd-zcode-plan-drift-"));
     const log = join(home, "plan-drift.log");
     const script = `
 set_mode: confirm
 turns:
   - - mode_update: plan
+    - sleep: 5000
     - message: "AFTER_DRIFT"
-    - end_turn: end_turn
 `;
     const { herd, channel } = await boot(home, [zcodeProfile(home, script, log)]);
     const { taskId, turn } = await herd.startTask("zcode", home, "Run");
-    await turn;
-    expect(herd.store.auditRows("session.mode-drift")).toHaveLength(0);
-    expect(herd.transcript(taskId).entries.some((e) => e.text.includes("AFTER_DRIFT"))).toBe(true);
-  });
-
-  it("still gates a guarded action through the pipeline after a drift to plan", async () => {
-    // The carve-out only keeps the task running; the approval pipeline must keep gating
-    // actions in the drifted-to mode exactly as it does in `build`.
-    const home = mkdtempSync(join(tmpdir(), "agentherd-zcode-plan-gate-"));
-    const log = join(home, "plan-gate.log");
-    const script = `
-set_mode: confirm
-turns:
-  - - mode_update: plan
-    - tool_call:
-        id: g1
-        title: "Bash: rm -rf ./*"
-        kind: execute
-        command: "rm -rf ./*"
-        status: pending
-    - request_permission:
-        toolCall:
-          id: g1
-          title: "Bash: rm -rf ./*"
-          kind: execute
-          command: "rm -rf ./*"
-        expect: deny
-        on_reject: end_turn
-    - message: "EXECUTED"
-    - end_turn: end_turn
-`;
-    const { herd, channel } = await boot(home, [zcodeProfile(home, script, log)]);
-    const { taskId, turn } = await herd.startTask("zcode", home, "Wipe");
-    const card = await channel.waitFor(isOpenItem);
-    const view = card.view as ItemView;
-    expect(view.body).toContain("rm -rf ./*");
-    await channel.tap(view.itemId, "deny");
-    await turn;
-    expect((card.view as ItemView).final).toBe("Denied by you");
-    expect(herd.store.auditRows("session.mode-drift")).toHaveLength(0);
-    expect(herd.transcript(taskId).entries.some((e) => e.text.includes("EXECUTED"))).toBe(false);
-    expect(channel.ofKind("report").at(-1)?.view).toMatchObject({
-      subtitle: expect.stringContaining("ZCode"),
+    await expect(turn).rejects.toThrow();
+    expect(herd.store.auditRows("session.mode-drift")).toHaveLength(1);
+    expect(herd.store.auditRows("session.mode-drift")[0]?.data).toMatchObject({
+      expected: "build",
+      actual: "plan",
     });
+    expect(herd.transcript(taskId).entries.some((e) => e.text.includes("AFTER_DRIFT"))).toBe(false);
+    expect(JSON.stringify(channel.ofKind("report").at(-1)?.view)).toContain(
+      "session mode changed to plan",
+    );
   });
 });
 
