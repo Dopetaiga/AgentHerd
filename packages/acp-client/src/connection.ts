@@ -34,7 +34,7 @@ export const STDERR_LINES = 200;
 export const CLOSE_GRACE_MS = 3000;
 /** How long a failed request waits for the process exit to explain it. */
 const EXIT_GRACE_MS = 1000;
-/** How long a mode confirmation may take after `session/set_mode` (ADR 0110). */
+/** How long a mode confirmation may take after `session/set_mode` (ADR 0111). */
 export const MODE_CONFIRM_TIMEOUT_MS = 30_000;
 
 export interface StartOptions {
@@ -163,7 +163,7 @@ export interface AgentConnection {
    */
   setModel(sessionId: string, model: string): Promise<void>;
   /**
-   * Establishes a session's permission mode before any work is sent (ZCode, ADR 0110): sends
+   * Establishes a session's permission mode before any work is sent (ZCode, ADR 0111): sends
    * ACP `session/set_mode` and counts the mode as established only when the running session
    * itself reports it back (`current_mode_update` with the requested id). A mode the session
    * merely reports on its own, a pending session, or a report that names another mode is not
@@ -326,7 +326,7 @@ export async function startAgent(
   const tracker = new ToolCallTracker();
   // Each session's model choices, to turn a model the owner names into the agent's id (ADR 0106).
   const models = new Map<string, ModelChoice[]>();
-  /** The session a pending `prepareSession` waits to confirm its mode (ADR 0110). */
+  /** The session a pending `prepareSession` waits to confirm its mode (ADR 0111). */
   let modeWait: {
     sessionId: string;
     resolve: (mode: string | null) => void;

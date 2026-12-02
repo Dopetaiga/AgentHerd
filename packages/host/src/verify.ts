@@ -115,7 +115,7 @@ export async function verifyProfile(
     if (versionError !== undefined)
       return result({ failure: "version", error: sanitize(versionError) });
     const sessionId = await Promise.race([connection.newSession(dir), timeout]);
-    // A profile with a required permission mode (ZCode, ADR 0110) is only verified through the
+    // A profile with a required permission mode (ZCode, ADR 0111) is only verified through the
     // same preparation a task uses: set the mode and wait for the session's own confirmation.
     // This is also where a missing backend or an unusable sign-in shows, because the bridge
     // starts the backend session on this call.

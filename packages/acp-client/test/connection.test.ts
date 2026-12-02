@@ -316,7 +316,7 @@ describe("setModel (ADR 0104)", () => {
   });
 });
 
-describe("prepareSession (ADR 0110)", () => {
+describe("prepareSession (ADR 0111)", () => {
   it("counts the mode as established when the session confirms it after the request", async () => {
     const { conn, sessionId } = await start("set_mode: confirm\nturns: []\n");
     await conn.prepareSession(sessionId, "guarded");

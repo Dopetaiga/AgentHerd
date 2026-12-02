@@ -715,7 +715,7 @@ export function herderTools(
           .filter((s) => s !== "")
           .join("\n\n");
         const prompt = composeTaskPrompt(args.ownerText.trim(), added === "" ? undefined : added);
-        // The account choice and the worker model are the owner's decision (ADR 0110); record
+        // The account choice and the worker model are the owner's decision (ADR 0111); record
         // them so a later review can tell an explicit pick from a default.
         host.audit("task.profile-picked", {
           taskId: title,

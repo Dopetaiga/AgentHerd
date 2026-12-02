@@ -215,7 +215,7 @@ describe("catalog", () => {
       ["antigravity", undefined],
       // The owner's own DeepSeek Harness desktop app (ADR 0106).
       ["dsh", undefined],
-      // The owner's own zcode-acp bridge (ADR 0110): no version of AgentHerd's.
+      // The owner's own zcode-acp bridge (ADR 0111): no version of AgentHerd's.
       ["zcode", undefined],
     ]);
     // Claude Code is never in the app (ADR 0069).
@@ -576,7 +576,7 @@ describe("verifyProfile", () => {
     expect(check).toMatchObject({ ok: false, error: expect.stringMatching(/no answer within/) });
   });
 
-  it("verifies a profile with a required mode through the same preparation (ADR 0110)", async () => {
+  it("verifies a profile with a required mode through the same preparation (ADR 0111)", async () => {
     const scripts = mkdtempSync(join(tmpdir(), "ah-check-"));
     const scriptOf = (body: string) => {
       const file = join(scripts, `${Math.random().toString(36).slice(2)}.yaml`);
@@ -826,7 +826,7 @@ describe("DeepSeek Harness (ADR 0106)", () => {
   });
 });
 
-describe("ZCode (ADR 0110)", () => {
+describe("ZCode (ADR 0111)", () => {
   it("runs the owner's own bridge with the explicit server argument and its own account", () => {
     // npm's global shim: a `.cmd` on Windows (PATHEXT lookup), a plain executable elsewhere.
     // The win32 lookup joins with backslashes (path.win32 inside commandCandidates), so the

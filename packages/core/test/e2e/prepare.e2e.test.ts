@@ -1,4 +1,4 @@
-// E2E for ADR 0110: a profile with a required permission mode (ZCode) prepares every session
+// E2E for ADR 0111: a profile with a required permission mode (ZCode) prepares every session
 // before work — `session/set_mode`, confirmed by the running session itself — before the first
 // prompt, before a replay, and again on the replacement session. The owner's account choice
 // survives recovery: ZCode is never an automatic substitute, and a ZCode task never falls back.
@@ -151,7 +151,7 @@ turns:
     - end_turn: end_turn
 `;
 
-describe("session preparation before work (ADR 0110)", () => {
+describe("session preparation before work (ADR 0111)", () => {
   it("confirms the profile's mode before the first prompt", async () => {
     const home = mkdtempSync(join(tmpdir(), "agentherd-prepare-"));
     const log = join(home, "confirm.log");
@@ -625,7 +625,7 @@ turns:
   });
 });
 
-describe("the owner's account choice survives recovery (ADR 0110)", () => {
+describe("the owner's account choice survives recovery (ADR 0111)", () => {
   it("an ordinary task never falls back to ZCode, not even when reopening", async () => {
     const home = mkdtempSync(join(tmpdir(), "agentherd-prepare-"));
     const zlog = join(home, "ordinary-zcode.log");
