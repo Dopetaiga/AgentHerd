@@ -44,7 +44,7 @@ export interface AgentProfile {
   ownModels?: boolean;
   /**
    * The permission mode AgentHerd establishes and verifies before the first prompt of a new or
-   * restored session (ZCode, ADR 0108): `session/set_mode`, confirmed by the running session
+   * restored session (ZCode, ADR 0110): `session/set_mode`, confirmed by the running session
    * itself, or the task does not start.
    */
   mode?: string;
@@ -55,7 +55,7 @@ export interface AgentProfile {
   minBridgeVersion?: string;
 }
 
-/** The owner-installed ZCode bridge profile (ADR 0108): AgentHerd picks it only by name. */
+/** The owner-installed ZCode bridge profile (ADR 0110): AgentHerd picks it only by name. */
 export const ZCODE_PROFILE = "zcode";
 
 /** Lowest zcode-acp-server that confirms a mode from the running session and reports reload

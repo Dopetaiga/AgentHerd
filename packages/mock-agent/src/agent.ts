@@ -273,7 +273,7 @@ export function createMockAgent(script: Script, options: MockAgentOptions = {}):
       const sessionId = `mock-${nextSession++}`;
       const mcpServers = stdioServers(params.mcpServers, log);
       sessions.set(sessionId, { turn: 0, abort: null, mcpServers, steers: [] });
-      // A mode the agent reports before any client request (never a confirmation, ADR 0108).
+      // A mode the agent reports before any client request (never a confirmation, ADR 0110).
       if (script.modeReport !== undefined) {
         await client.notify(methods.client.session.update, {
           sessionId,
@@ -318,7 +318,7 @@ export function createMockAgent(script: Script, options: MockAgentOptions = {}):
       return { configOptions: [] };
     })
     .onRequest(methods.agent.session.setMode, async ({ params, client }) => {
-      // Like ZCode (ADR 0108): the mode counts only when the running session reports it back.
+      // Like ZCode (ADR 0110): the mode counts only when the running session reports it back.
       const behavior = script.setMode;
       if (behavior === undefined || behavior === "error") {
         if (behavior === "error") log("set_mode refused: not supported");

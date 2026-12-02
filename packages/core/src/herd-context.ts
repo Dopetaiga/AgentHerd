@@ -253,7 +253,7 @@ export interface Following {
   ownerTurns?: number;
   connection?: AgentConnection;
   agentSessionId?: string;
-  /** The session completed permission-mode preparation (ZCode, ADR 0108). */
+  /** The session completed permission-mode preparation (ZCode, ADR 0110). */
   modeConfirmed?: boolean;
   offs: (() => void)[];
   /** Prompts waiting for the current turn to end. */

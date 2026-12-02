@@ -1,4 +1,4 @@
-# ADR 0108: ZCode, the owner's own account behind the zcode-acp bridge
+# ADR 0110: ZCode, the owner's own account behind the zcode-acp bridge
 
 - Status: Accepted
 - Date: 2026-11-24
@@ -98,7 +98,7 @@
 
 ## Tests
 
-- `packages/acp-client/test/connection.test.ts` "prepareSession (ADR 0108)": confirmed, refused,
+- `packages/acp-client/test/connection.test.ts` "prepareSession (ADR 0110)": confirmed, refused,
   wrong report, silent, self-reported mode, RPC hang timeout, shared RPC+notification timeout,
   conflicting RPC response, exit, and that open/load/setModel still work; `mapping.test.ts` "ZCode
   permission requests".
@@ -108,7 +108,7 @@
   replay on failure/timeout); a rejected named model fails with the agent's own reason; side-effect-free
   mock guard/external-tool/outbound denial, approval timeout, `allow_once`, and report delivery;
   ordinary tasks never fall back to ZCode; a ZCode task whose agent is gone waits for the owner.
-- `packages/host/test/agents.test.ts` "ZCode (ADR 0108)": found on `PATH`, `server` argument,
+- `packages/host/test/agents.test.ts` "ZCode (ADR 0110)": found on `PATH`, `server` argument,
   `ownModels` + `mode`, `ZCODE_BIN`/`ZCODE_NODE` passthrough and absence of model env;
   `profiles.test.ts` known-profile list.
 - Live: the qualification runs in `openspec/changes/support-zcode-acp/evidence/` and the PR's
