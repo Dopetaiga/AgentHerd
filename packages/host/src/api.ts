@@ -127,7 +127,7 @@ export interface AgentCheck {
   /** The failure showed that the owner needs to sign in or fix their credentials. */
   needsLogin: boolean;
   /** Targeted guidance for failures other than sign-in. */
-  failure?: "backend" | "version";
+  failure?: "spawn" | "backend" | "version";
   /** Name and version the agent reported. */
   agentName?: string;
   agentVersion?: string;

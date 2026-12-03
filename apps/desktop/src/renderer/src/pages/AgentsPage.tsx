@@ -4,7 +4,7 @@
 // Antigravity is the owner's own `agy` with its own Google sign-in and models, used only when the
 // owner names it (ADR 0104); DeepSeek Harness is the owner's own DSH app, the same way (ADR 0106).
 // ZCode is the owner's own zcode-acp bridge with its own account and backend, also only on
-// request; AgentHerd verifies its session mode before work (ADR 0108).
+// request; AgentHerd verifies its session mode before work (ADR 0112).
 // Nothing is updated here. 验证 starts one once to prove it works.
 
 import type { AgentCheck, AgentView } from "@agentherd/host/api";
@@ -208,7 +208,9 @@ function CheckResult({ check, agent }: { check: AgentCheck; agent: AgentView }) 
                 ? "进程被系统杀掉了（SIGKILL），可能是安全软件拦截了这个程序"
                 : blocked
                   ? "系统拒绝运行这个程序，可能是权限不足或被安全软件拦截"
-                  : "没能启动"}
+                  : check.failure === "spawn" && agent.id === "zcode"
+                    ? "没能运行 zcode-acp 桥。检查桥是否仍然安装、路径是否正确，再重开 AgentHerd。"
+                    : "没能启动"}
       </div>
       {check.error !== undefined && check.error !== "" && (
         <div className="selectable ml-5 line-clamp-3 whitespace-pre-wrap font-mono text-ink-muted text-xs">

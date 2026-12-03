@@ -10,6 +10,7 @@ export {
 } from "./command.ts";
 export {
   type AgentConnection,
+  AgentSpawnError,
   CLOSE_GRACE_MS,
   type ExitEvent,
   MODE_CONFIRM_TIMEOUT_MS,

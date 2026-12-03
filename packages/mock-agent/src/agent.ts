@@ -315,7 +315,21 @@ export function createMockAgent(script: Script, options: MockAgentOptions = {}):
         throw new Error(`no such model ${value}`);
       }
       log(`config ${params.configId}=${value}`);
-      return { configOptions: [] };
+      return {
+        configOptions:
+          params.configId === "model"
+            ? [
+                {
+                  id: "model",
+                  category: "model" as const,
+                  name: "Model",
+                  type: "select" as const,
+                  currentValue: value,
+                  options: script.models ?? [{ value, name: value }],
+                },
+              ]
+            : [],
+      };
     })
     .onRequest(methods.agent.session.setMode, async ({ params, client }) => {
       // Like ZCode (ADR 0112): the mode counts only when the running session reports it back.

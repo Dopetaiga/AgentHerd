@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { AgentProfile } from "@agentherd/protocol";
+import { type AgentProfile, normalizeZcodeProfile } from "@agentherd/protocol";
 import { AGENTS, agentDef, agentProfile } from "./catalog.ts";
 import { nodeEnv } from "./runtimes.ts";
 
@@ -425,7 +425,7 @@ export interface ResolveOptions {
  */
 export function resolveProfile(id: string, opts: ResolveOptions): AgentProfile {
   const configured = opts.configured.find((p) => p.id === id);
-  if (configured !== undefined) return configured;
+  if (configured !== undefined) return normalizeZcodeProfile(configured);
   if (id === "mock") {
     if (opts.script === undefined) throw new Error("--script is required with the mock profile");
     return mockProfile(opts.script);
@@ -452,7 +452,7 @@ export function resolveProfile(id: string, opts: ResolveOptions): AgentProfile {
  * installed, then `mock` when a script is given. A configured profile with the same id wins.
  */
 export function availableProfiles(opts: ResolveOptions): AgentProfile[] {
-  const profiles = [...opts.configured];
+  const profiles = opts.configured.map(normalizeZcodeProfile);
   const has = (id: string) => profiles.some((p) => p.id === id);
   const find = opts.find ?? ((x: string) => findAgent(x));
   const extraEnv = opts.agentEnv ?? ((x: string) => agentEnv(x));

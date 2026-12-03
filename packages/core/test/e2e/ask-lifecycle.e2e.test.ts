@@ -26,7 +26,7 @@ async function setup() {
   let host: HerderHost | undefined;
   const events: HerderEvent[] = [];
   const said: string[] = [];
-  const answers: string[] = [];
+  const answers: { answer: string; questionId?: string }[] = [];
   const herd = new Herd({
     home: dir,
     userHome: "/Users/me",
@@ -41,7 +41,11 @@ async function setup() {
       host = h;
       return {
         ownerMessage: (text) => said.push(text),
-        ownerAnswer: (_q, a) => answers.push(a),
+        ownerAnswer: (_q, answer, questionId) =>
+          answers.push({
+            answer,
+            ...(questionId === undefined ? {} : { questionId }),
+          }),
         event: (e) => events.push(e),
         stop: async () => {},
       };
@@ -88,10 +92,12 @@ describe("E2E-ASK-LIFECYCLE (ADR 0056)", () => {
 
   it("a pick before the hour cancels the timeout", async () => {
     const { channel, clock, host, events, answers } = await setup();
-    await host.ask("Continue the task?", ["Yes", "No"]);
-    await channel.tap((askCard(channel).view as AskView).askId, "0");
+    const questionId = await host.ask("Continue the task?", ["Yes", "No"]);
+    const { askId } = askCard(channel).view as AskView;
+    expect(questionId).toBe(askId);
+    await channel.tap(askId, "0");
     await clock.advance(2 * 60 * 60_000);
-    expect(answers).toEqual(["Yes"]);
+    expect(answers).toEqual([{ answer: "Yes", questionId: askId }]);
     expect(events).toEqual([]);
   });
 });

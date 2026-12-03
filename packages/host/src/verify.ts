@@ -4,8 +4,13 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AgentConnection, startAgent } from "@agentherd/acp-client";
-import { type AgentProfile, bridgeVersionError, ZCODE_PROFILE } from "@agentherd/protocol";
+import { type AgentConnection, AgentSpawnError, startAgent } from "@agentherd/acp-client";
+import {
+  type AgentProfile,
+  bridgeVersionError,
+  normalizeZcodeProfile,
+  ZCODE_PROFILE,
+} from "@agentherd/protocol";
 import { redact } from "@agentherd/rules";
 import type { AgentCheck } from "./api.ts";
 
@@ -70,9 +75,10 @@ function redacted(text: string, env: Record<string, string>): string {
 }
 
 export async function verifyProfile(
-  profile: AgentProfile,
+  input: AgentProfile,
   opts: VerifyOptions = {},
 ): Promise<AgentCheck> {
+  const profile = normalizeZcodeProfile(input);
   const started = Date.now();
   const dir = mkdtempSync(join(tmpdir(), "agentherd-check-"));
   let connection: AgentConnection | undefined;
@@ -129,8 +135,11 @@ export async function verifyProfile(
     const detail = stripAnsi(
       stderr === "" || message.includes(stderr) ? message : `${message}\n${stderr}`,
     );
+    if (error instanceof AgentSpawnError) {
+      return result({ failure: "spawn", error: sanitize(detail) });
+    }
     // Auth methods and mentions of login-shell, backend, or session/read are not evidence of
-    // either failure. Classify the actual error and its stderr before removing sensitive values.
+    // either failure. Use the error and stderr rather than the advertised sign-in methods.
     const zcode = profile.id === ZCODE_PROFILE;
     const missingBackend = zcode && BACKEND_MISSING_ERRORS.some((pattern) => pattern.test(detail));
     // ACP reserves request error -32000 for authentication required.

@@ -2,7 +2,7 @@
 
 Applied ADRs: [0015](../adr/0015-acp-is-the-only-runtime-protocol.md),
 [0016](../adr/0016-one-rule-source-exported-to-agents.md), [0014](../adr/0014-acp-first-real-agent.md),
-[0110](../adr/0112-zcode-the-owners-own-account-behind-zcode-acp.md).
+[0112](../adr/0112-zcode-the-owners-own-account-behind-zcode-acp.md).
 
 AgentHerd reaches agents in two ways, from one rule set:
 
@@ -48,7 +48,7 @@ reports that mode back (ZCode, [ADR 0112](../adr/0112-zcode-the-owners-own-accou
 | Claude Code | `node …/claude-agent-acp/dist/index.js` (npm `@agentclientprotocol/claude-agent-acp` 0.107.2), env `NO_BROWSER=1`, the model and key in `ANTHROPIC_*`, `CLAUDE_CONFIG_DIR=<home>/run/claude` (ask before edits and commands), `CLAUDE_CODE_EXECUTABLE` = the owner's own `claude` when found ([ADR 0069](../adr/0069-claude-code-the-owners-own-or-downloaded.md)) | Not in the app; `claude` is killed by endpoint security on this Mac (exit 137), so not run end to end **(verify, Q01)** |
 | Antigravity | The owner's own `agy acp --cli_dir_name agentherd`, with `~/.gemini/antigravity-cli/agentherd/settings.json` `toolPermission: request-review` (ask before edits, commands, web and MCP); own Google sign-in and models, a named model set with `session/set_config_option` ([ADR 0104](../adr/0104-antigravity-the-owners-own-agy.md)) | Tested 2026-11-23 with `agy` 1.5.15: commands and writes ask over ACP; model switch works; used only when the owner names it |
 | DeepSeek Harness | The owner's own DSH desktop app: `dsh acp` from the installed app (before `PATH`), env `DSH_PERMISSION_MODE=read-only` (writes ask); own models, a named model matched to the session's model ids and set with `session/set_config_option` ([ADR 0106](../adr/0106-dsh-the-owners-own-desktop-app.md)) | Tested 2026-11-24 on Windows with DSH 0.2.1-rc.2: a write asked and a denial blocked it; model switch works; used only when the owner names it |
-| ZCode | The owner's own `zcode-acp server` (npm `zcode-acp-server` **0.95.1 or newer** — `npm install -g zcode-acp-server`; older bridges cannot confirm a mode and are refused with an update hint), community bridge over ZCode's backend; the bridge finds the backend (`ZCODE_BIN`, `zcode` on its `PATH`, or ZCode Desktop's bundle); own ZCode sign-in and models, a named model set with `session/set_config_option`; the session runs in mode `build`, set with `session/set_mode` and confirmed by the session itself before the first prompt ([ADR 0112](../adr/0112-zcode-the-owners-own-account-behind-zcode-acp.md)) | Tested 2026-11-27 on Windows with bridge 0.95.1 (and 2026-11-24/25 with 0.88.0) and the desktop backend: `0.95.1` (`#425`, `#432`) omits `current_mode_update` when materialized mode cannot be confirmed and broadcasts reload transitions; `build` confirmed on new and loaded sessions and asked for `rm -rf ./*`, outside-workspace `Write`, `cmd //c del`, `powershell Remove-Item`, `sudo`, `git push`, and `WebFetch` (deny blocked each; separately approved `rm -rf ./*` and `WebFetch` ran); `ls`, `echo`, in-workspace `Read .env`, and outside-workspace `Read` ran without asking **(verify, Q03)** |
+| ZCode | The owner's `zcode-acp server` (npm `zcode-acp-server` **0.95.1 or newer**; install or upgrade with `npm install -g zcode-acp-server`), a community bridge that finds ZCode's backend. Uses ZCode's sign-in and models and requires a confirmed `build` session ([ADR 0112](../adr/0112-zcode-the-owners-own-account-behind-zcode-acp.md)). | Windows desktop backend: confirmed `build` on new and loaded sessions on 0.95.1 and 0.97.0; recorded permission requests for sampled commands and `WebFetch`, but no requests for built-in `Read` attempts. See [qualification evidence](../../openspec/changes/support-zcode-acp/evidence/qualification.md) for the observations and their limits **(verify, Q03)** |
 | Qwen Code, others | Their ACP mode, as a config.json profile | **(verify, Q02)** |
 
 The desktop app has built-in profiles for Pi, Codex, Claude Code, Antigravity, DeepSeek Harness and ZCode and lets the user
@@ -207,33 +207,36 @@ neither the bridge nor the backend; both update on the owner's machine.
   both unset and no CLI on `PATH`, the bridge launched the desktop backend.
 - **Sign-in and models.** The bridge reuses the ZCode Desktop credential store (`~/.zcode`) or a
   saved `zcode-acp` account; no editor-side credentials. The profile has `ownModels`: the task
-  runs on the account's model, and a model the owner names is set in the session with
-  `session/set_config_option` on both creation and recovery. A name the backend refuses stops
-  the task with the backend's reason.
+  runs on the account's default model unless the owner names a model. AgentHerd matches a named
+  model to the session's model IDs and uses `session/set_config_option` on creation and recovery.
+  The effective value must confirm the selected ID; rejection or missing or mismatched confirmation
+  stops the task before work, not on the account default.
 - **Permission mode.** A `session/new` is lazy and the bridge's default mode is `yolo`
   (unrestricted), taken from the user's `session.mode` setting before `ZCODE_ACP_MODE`. The
-  profile carries `mode: "build"`, and before the first prompt of a new, loaded or replaced
-  session — replayed history included — AgentHerd sends `session/set_mode` and starts work only
-  when the running session confirms it (`current_mode_update` naming `build`, plus matching `settings` mode fields when returned on the RPC response). Otherwise the
-  connection closes and the owner gets the reason; a session that refuses, stays silent, times out during the RPC or notification wait, reports
-  another mode, or exits dispatches nothing. Follow-ups queue until the RPC and notification
-  both pass. Every prompt, including the completion summary, checks that preparation finished
-  and the latest reported mode still matches. When an active session reports a mode other than
-  `build`, AgentHerd starts closing the connection before refreshing the approval cards. The
-  live `plan` probe did not prove that the backend blocks mutations. Bridge `0.95.1`
-  (`#425`, `#432`) withholds `current_mode_update` instead of falling back to
-  `initialSessionMode()` when materialized `session/read` fails, and broadcasts confirmed
-  transitions on backend reload. Start, recovery and verification require a reported stable
-  bridge version of at least **0.95.1** (`npm install -g zcode-acp-server`). In `build`
-  (ZCode 4.0.0), outside-workspace writes, `WebFetch` (both deny and `allow_once` tested), and
-  gated commands (`rm -rf ./*`, `cmd //c del`, `powershell Remove-Item`, `sudo`, `git push`) ask over ACP with
-  `rawInput` carrying the full command (`allow` picks `allow_once` only, and `cancelled` is a
-  denial for the backend), while `ls`, `echo`, and ZCode's built-in `Read` tool (both inside and outside `cwd`) run without issuing `session/request_permission` (accepted boundary for ZCode; AgentHerd's `secret-read` guard still applies to forwarded `Bash` calls).
+  built-in profile's mode is always `build` and the minimum stable bridge version is always
+  **0.95.1**. Local profile overrides cannot relax either requirement. Before the first prompt
+  of a new, loaded or replacement session — replay included — the client sends `session/set_mode`.
+  The same session must report `build` via `current_mode_update`, with matching RPC `settings`
+  mode fields if returned. The RPC and notification share one timeout. A refusal, missing or
+  conflicting confirmation, timeout or exit fails the task before dispatch. Follow-ups wait for
+  preparation; every prompt, including a completion summary, checks the live mode. If it drifts
+  away from `build`, AgentHerd starts closing the connection before refreshing approval cards.
+  The `plan` probe did not prove that the backend blocks mutations.
+- **Readiness.** AgentHerd serializes session lifecycle operations so a follow-up, recovery or
+  shutdown cannot race preparation into dispatch. MCP initialization and `tools/list` can run
+  during setup, but MCP `tools/call` is blocked until the task session is ready.
+- **Approval boundary.** In recorded Windows `build` probes, sampled outside-workspace writes,
+  gated shell commands and `WebFetch` asked over ACP. `ls` and `echo` ran without asking, and
+  built-in `Read` attempts (inside and outside `cwd`) recorded no permission requests. AgentHerd
+  cannot enforce its guard list on tools the backend does not forward. See the
+  [qualification record](../../openspec/changes/support-zcode-acp/evidence/qualification.md).
 - **Asking.** Permission requests follow the bridge's `tool_call` update for the same
   `toolCallId`, so the card shows the command and paths; unclear requests follow the ordinary
   escalation policy. Only the owner answers a card.
-  Forwarded ZCode `WebFetch` requests show the URL and require the owner's one-time decision,
-  unless an enforced deny rule already blocks the request.
+  Approval selects only `allow_once`; an unavailable or ambiguous decision cannot grant permission.
+  Identifiable ZCode `WebFetch` requests require the owner's one-time decision in any mode,
+  unless already blocked by an enforced deny. The card shows the validated HTTP(S) URL from
+  `rawInput.url`; if it is missing or unsafe to display, AgentHerd cancels without a card.
 - **Account choice.** ZCode is never an automatic pick — see
   [04-herder.md](04-herder.md#what-the-herder-does-with-a-direct-message) and ADR 0112 for the
   recovery rule.
@@ -272,7 +275,7 @@ The `cwd` a task's agent gets ([ADR 0043](../adr/0043-tasks-work-on-hidden-copie
   task-copy session even if the command changes directories. The owner can approve AgentHerd
   publishing changes from inside the copy using a clean baseline. AgentHerd denies the original
   push. Overlaps and unclear file ownership go back to the owner
-  ([ADR 0112](../adr/0111-a-task-push-publishes-a-clean-branch.md)).
+  ([ADR 0111](../adr/0111-a-task-push-publishes-a-clean-branch.md)).
 
 ### Session states
 
@@ -291,6 +294,8 @@ Agent processes are children of the core. If the core stops, its agent sessions 
   whether to continue the tasks the stop or crash cut off
   ([ADR 0040](../adr/0040-ask-before-continuing-cut-off-tasks.md)); without a Herder the owner
   gets one message listing them instead. Task copies left behind are removed.
+  Interrupted ZCode tasks get a separate notice instead of a resume button; the owner can reply
+  directly to that notice to continue the task on the saved account.
 - The tasks stay on the board and `session_prompt` continues them
   ([ADR 0039](../adr/0039-tasks-kept-and-continued.md)).
 - `agentherd run` beside a running host neither ends nor asks about anything: the open tasks

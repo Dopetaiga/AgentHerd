@@ -59,6 +59,7 @@ import {
   pathsInAnswer,
   resolveProject,
   type TurnContext,
+  zcodeRequest,
 } from "./tools.ts";
 
 export interface HerderOptions {
@@ -93,8 +94,8 @@ export interface HerderModel {
 }
 
 type Job = (
-  | { kind: "owner"; text: string; images: OwnerImage[] }
-  | { kind: "answer"; question: string; answer: string; ownerText?: string }
+  | { kind: "owner"; text: string; images: OwnerImage[]; handedBack?: boolean }
+  | { kind: "answer"; question: string; answer: string; ownerText?: string; questionId?: string }
   | { kind: "intake"; text: string; auto: boolean; trial?: boolean }
   | { kind: "scheduled"; schedule: Schedule }
   | { kind: "letters"; delivery: LetterDelivery }
@@ -105,6 +106,8 @@ type Job = (
   pendingId?: string;
   /** When it came, for one the last run received but did not finish. */
   resumedAt?: string;
+  /** A held turn can be retried, but it cannot recreate a ZCode grant. */
+  retried?: boolean;
 };
 
 /** How much of the owner's waiting message a 「重试」 card quotes. */
@@ -293,7 +296,7 @@ export class Herder implements HerderPort {
     }
   }
 
-  ownerMessage(text: string, images: OwnerImage[] = []): void {
+  ownerMessage(text: string, images: OwnerImage[] = [], handedBack = false): void {
     if (this.stopped) return;
     const id = this.keep({
       id: randomUUID(),
@@ -302,10 +305,10 @@ export class Herder implements HerderPort {
       text,
       images: images.map(({ mimeType, path }) => ({ mimeType, path })),
     });
-    this.enqueue({ kind: "owner", text, images, pendingId: id });
+    this.enqueue({ kind: "owner", text, images, pendingId: id, handedBack });
   }
 
-  ownerAnswer(question: string, answer: string): void {
+  ownerAnswer(question: string, answer: string, questionId?: string): void {
     if (this.stopped) return;
     const id = this.keep({
       id: randomUUID(),
@@ -315,7 +318,13 @@ export class Herder implements HerderPort {
       answer,
       ownerText: this.lastOwnerText,
     });
-    this.enqueue({ kind: "answer", question, answer, pendingId: id });
+    this.enqueue({
+      kind: "answer",
+      question,
+      answer,
+      pendingId: id,
+      ...(questionId === undefined ? {} : { questionId }),
+    });
   }
 
   /**
@@ -396,6 +405,7 @@ export class Herder implements HerderPort {
     this.held = undefined;
     if (this.heldTimer !== undefined) clearTimeout(this.heldTimer);
     this.heldTimer = undefined;
+    job.retried = true;
     this.jobs.unshift(job);
     this.kick();
   }
@@ -486,10 +496,14 @@ export class Herder implements HerderPort {
     this.dropSuggestion();
     let prompt: string;
     let images: OwnerImage[] = [];
+    // Only the immediately following job may consume the last turn's matching confirmation.
+    const confirmation = this.turn.zcodeConfirmation;
     if (job.kind === "owner") {
       images = job.images;
       this.lastOwnerText = job.text;
       this.lastOwnerImages = images;
+      const fresh = job.resumedAt === undefined && job.retried !== true && job.handedBack !== true;
+      const zcode = fresh ? zcodeRequest(job.text) : undefined;
       this.turn = {
         kind: "owner",
         ownerText: job.text,
@@ -498,6 +512,8 @@ export class Herder implements HerderPort {
         asked: false,
         notified: false,
         pickedDirs: pathsIn(job.text, this.host.userHome),
+        ...(zcode === undefined ? {} : { zcode }),
+        ...(fresh ? {} : { resumed: true }),
       };
       if (!job.recorded) this.host.recordTurn("owner", job.text);
       prompt = ownerMessagePrompt(job.text, images, this.host.texts);
@@ -561,6 +577,14 @@ export class Herder implements HerderPort {
       if (this.lastOwnerText === "" && job.ownerText !== undefined)
         this.lastOwnerText = job.ownerText;
       const text = `${this.lastOwnerText}\n${job.answer}`;
+      const folder =
+        job.retried !== true && job.questionId === confirmation?.id
+          ? confirmation?.folders.get(job.answer)
+          : undefined;
+      const zcode =
+        folder === undefined || confirmation === undefined
+          ? undefined
+          : { ...confirmation.request, folder };
       this.turn = {
         kind: "answer",
         ownerText: text,
@@ -573,6 +597,7 @@ export class Herder implements HerderPort {
           ...pathsInAnswer(job.answer, this.host.userHome),
           ...pathsIn(this.lastOwnerText, this.host.userHome),
         ],
+        ...(zcode === undefined ? {} : { zcode }),
       };
       if (!job.recorded) this.host.recordTurn("answer", job.answer);
       prompt = ownerAnswerPrompt(

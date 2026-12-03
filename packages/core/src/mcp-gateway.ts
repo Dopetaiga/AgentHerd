@@ -232,6 +232,7 @@ function argumentsOf(name: string, args: unknown, index: number): unknown {
 export class McpGateway {
   private readonly tasks = new Map<string, string>();
   private readonly tokens = new Map<string, string>();
+  private readonly readiness = new Map<string, () => boolean>();
   private readonly onReport: (taskId: string, report: HerdReport) => void;
   private readonly opts: GatewayOptions;
 
@@ -241,11 +242,12 @@ export class McpGateway {
   }
 
   /** A new token for the task; an older one stops working. */
-  register(taskId: string): string {
+  register(taskId: string, ready?: () => boolean): string {
     this.revoke(taskId);
     const token = randomBytes(32).toString("hex");
     this.tasks.set(token, taskId);
     this.tokens.set(taskId, token);
+    if (ready !== undefined) this.readiness.set(token, ready);
     return token;
   }
 
@@ -254,6 +256,7 @@ export class McpGateway {
     if (token === undefined) return;
     this.tokens.delete(taskId);
     this.tasks.delete(token);
+    this.readiness.delete(token);
   }
 
   taskOf(token: string): string | undefined {
@@ -267,10 +270,19 @@ export class McpGateway {
   handle(token: string, msg: JsonRpcMessage): Promise<JsonRpcMessage | undefined> {
     const taskId = this.tasks.get(token);
     if (taskId === undefined) throw new UnknownTokenError();
-    return this.answer(taskId, msg);
+    const ready = this.readiness.get(token);
+    return this.answer(
+      taskId,
+      msg,
+      ready === undefined ? undefined : () => this.tasks.has(token) && ready(),
+    );
   }
 
-  private async answer(taskId: string, msg: JsonRpcMessage): Promise<JsonRpcMessage | undefined> {
+  private async answer(
+    taskId: string,
+    msg: JsonRpcMessage,
+    ready?: () => boolean,
+  ): Promise<JsonRpcMessage | undefined> {
     const id = msg.id;
     if (msg.method === undefined || id === undefined || id === null) return undefined;
     const answer = (result: unknown): JsonRpcMessage => ({ jsonrpc: "2.0", id, result });
@@ -299,6 +311,7 @@ export class McpGateway {
           ],
         });
       case "tools/call": {
+        if (ready?.() === false) return answer(toolText("the task session is not ready", true));
         if (params.name === HERD_ACK_TOOL.name && this.opts.ack !== undefined) {
           const text = (params.arguments as { text?: unknown } | undefined)?.text;
           if (typeof text !== "string" || text.trim() === "") {
@@ -309,9 +322,12 @@ export class McpGateway {
         }
         if (params.name === TOOL_SEARCH) return answer(await this.search(params.arguments));
         if (params.name === TOOL_SHOW) return answer(await this.show(params.arguments));
-        if (params.name === TOOL_CALL) return answer(await this.toolCall(taskId, params.arguments));
+        if (params.name === TOOL_CALL)
+          return answer(await this.toolCall(taskId, params.arguments, ready));
         if (params.name !== HERD_REPORT_TOOL.name) {
-          return answer(await this.callApp(taskId, params.name, params.arguments));
+          return answer(
+            await this.callApp(taskId, params.name, params.arguments, undefined, ready),
+          );
         }
         const report = parseReport(params.arguments);
         if (typeof report === "string") return answer(toolText(report, true));
@@ -386,7 +402,7 @@ export class McpGateway {
   }
 
   /** `tool_call`: one tool, decided by the same pipeline as a direct call. */
-  private async toolCall(taskId: string, args: unknown): Promise<unknown> {
+  private async toolCall(taskId: string, args: unknown, ready?: () => boolean): Promise<unknown> {
     const catalog = this.opts.catalog?.();
     if (catalog === undefined) return toolText("the catalog is not available", true);
     const v = (args ?? {}) as { name?: unknown; args?: unknown };
@@ -406,7 +422,7 @@ export class McpGateway {
         true,
       );
     }
-    return this.callApp(taskId, name, v.args, entry?.apps);
+    return this.callApp(taskId, name, v.args, entry?.apps, ready);
   }
 
   private async callApp(
@@ -414,7 +430,9 @@ export class McpGateway {
     name: unknown,
     args: unknown,
     listed?: AppTools,
+    ready?: () => boolean,
   ): Promise<unknown> {
+    if (ready?.() === false) return toolText("the task session is not ready", true);
     const apps = listed ?? this.opts.apps?.();
     if (typeof name !== "string" || apps === undefined || HIDDEN_META.has(name)) {
       return toolText(`unknown tool ${String(name)}`, true);
@@ -472,6 +490,7 @@ export class McpGateway {
               return toolText("DingTalk CLI tool is unavailable.", true);
           }
         }
+        if (ready?.() === false) return toolText("the task session is not ready", true);
         const approve = this.opts.approve ?? (async () => false);
         if (!(await approve(taskId, calls))) {
           const title = calls.map((c) => c.title).join(", ");
@@ -479,9 +498,13 @@ export class McpGateway {
         }
         const call = calls[0];
         if (reserved?.toolkit === "builtin:dingtalk" && call !== undefined) {
-          beforeDispatch = () => this.opts.checkPreflight?.(taskId, call);
+          beforeDispatch = () => {
+            if (ready?.() === false) throw new Error("the task session is not ready");
+            this.opts.checkPreflight?.(taskId, call);
+          };
         }
       }
+      if (ready?.() === false) return toolText("the task session is not ready", true);
       return prepared === undefined
         ? await apps.call(name, args)
         : await prepared.execute(beforeDispatch);

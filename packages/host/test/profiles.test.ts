@@ -109,6 +109,28 @@ describe("availableProfiles", () => {
   });
 });
 
+describe("configured ZCode profiles", () => {
+  it.each([{}, { mode: "yolo", ownModels: false }])(
+    "keeps the launch config but enforces ZCode's mode and native account in both resolvers (%j)",
+    (override) => {
+      const custom = {
+        id: "zcode",
+        name: "My ZCode bridge",
+        command: ["my-zcode", "server"],
+        env: { ZCODE_BIN: "my-zcode-backend" },
+        exporter: null,
+        ...override,
+      };
+      const opts = { configured: [custom], find: () => undefined };
+      const expected = { ...custom, mode: "build", ownModels: true };
+      expect(resolveProfile("zcode", opts)).toEqual(expected);
+      expect(availableProfiles(opts)).toEqual([expected]);
+      expect(custom.mode).toBe(override.mode);
+      expect(custom.ownModels).toBe(override.ownModels);
+    },
+  );
+});
+
 describe("pi", () => {
   const has =
     (...paths: string[]) =>

@@ -43,7 +43,12 @@ function zcodeProfile(
 ): AgentProfile {
   const id = opts.id ?? "zcode";
   const scriptFile = join(home, `${Math.random().toString(36).slice(2)}.yaml`);
-  writeFileSync(scriptFile, script);
+  writeFileSync(
+    scriptFile,
+    id === "zcode" && !/^agent_version:/m.test(script)
+      ? `agent_version: "0.95.1"\n${script}`
+      : script,
+  );
   const wrap = join(home, `${Math.random().toString(36).slice(2)}.mjs`);
   writeFileSync(
     wrap,
@@ -70,10 +75,6 @@ await connection.closed;
     command: [process.execPath, wrap],
     env: {},
     exporter: null,
-    // The mock reports version 0.0.0; the tests below that exercise mode behavior pin the
-    // profile's own minimum so the bridge version gate does not stop them (one test below
-    // leaves it at the default and asserts the gate).
-    minBridgeVersion: "0.0.0",
   };
   if (opts.plain !== true) {
     profile.ownModels = true;
@@ -316,7 +317,10 @@ describe("session preparation before work (ADR 0112)", () => {
     const log = join(home, "load-timeout.log");
     const profile = zcodeProfile(home, `load_session: true\nset_mode: confirm\n${ONE_TURN}`, log);
     const scriptPath = join(home, "reopen-script.yaml");
-    writeFileSync(scriptPath, `load_session: true\nset_mode: confirm\n${ONE_TURN}`);
+    writeFileSync(
+      scriptPath,
+      `agent_version: "0.95.1"\nload_session: true\nset_mode: confirm\n${ONE_TURN}`,
+    );
     // Reuse the wrapper by rewriting its referenced script between initial start and reopen.
     const wrapperPath = profile.command[1] as string;
     writeFileSync(
@@ -331,7 +335,10 @@ describe("session preparation before work (ADR 0112)", () => {
     await turn;
     await herd.endTask(taskId, "done");
     // Second connection loads the saved session, then hangs during set_mode.
-    writeFileSync(scriptPath, `load_session: true\nset_mode: hang\n${ONE_TURN}`);
+    writeFileSync(
+      scriptPath,
+      `agent_version: "0.95.1"\nload_session: true\nset_mode: hang\n${ONE_TURN}`,
+    );
     await expect(herd.promptTask(taskId, "go on")).rejects.toThrow(/did not confirm mode "build"/);
     const order = logLines(log);
     expect(order.filter((l) => l.startsWith("load "))).toHaveLength(1);
@@ -339,6 +346,37 @@ describe("session preparation before work (ADR 0112)", () => {
     expect(herd.store.auditRows("task.load-failed")).toHaveLength(1);
     expect(herd.openTasks()).toEqual([]);
     expect(JSON.stringify(channel.ofKind("report").at(-1)?.view)).toContain("did not confirm mode");
+  });
+
+  it("cancels and joins a reopen waiting for mode confirmation when the herd stops", async () => {
+    const home = mkdtempSync(join(tmpdir(), "agentherd-prepare-stop-"));
+    const log = join(home, "stop.log");
+    const profile = zcodeProfile(home, `set_mode: confirm\n${ONE_TURN}`, log);
+    const booted = await boot(home, [profile], { modeConfirmTimeoutMs: 30_000 });
+    const { herd, store } = booted;
+    const { taskId, turn } = await herd.startTask("zcode", home, "Fix it");
+    await turn;
+    await herd.endTask(taskId, "done");
+    const wrapper = profile.command[1] as string;
+    const source = readFileSync(wrapper, "utf8");
+    const waiting = `agent_version: "0.95.1"\nset_mode: confirm_then_hang\n${ONE_TURN}`;
+    writeFileSync(
+      wrapper,
+      source.replace(
+        /parseScript\(readFileSync\([^)]+\)\)/,
+        `parseScript(${JSON.stringify(waiting)})`,
+      ),
+    );
+    const reopened = expect(herd.promptTask(taskId, "go on")).rejects.toThrow(/stopping/);
+    await expect
+      .poll(() => logLines(log).filter((line) => line.startsWith("mode update ")).length)
+      .toBe(2);
+    await herd.stop();
+    await reopened;
+    expect(store.auditRows("task.reopened")).toEqual([]);
+    expectPreparedPrompts(logLines(log), 1);
+    store.close();
+    herds = herds.filter((entry) => entry !== booted);
   });
 
   it("does not replay when prepareSession fails on a replacement session", async () => {
@@ -352,7 +390,7 @@ describe("session preparation before work (ADR 0112)", () => {
     const scriptPath = join(home, "replace-script.yaml");
     writeFileSync(
       scriptPath,
-      `load_session: true\nfail_load: true\nset_mode: confirm\n${ONE_TURN}`,
+      `agent_version: "0.95.1"\nload_session: true\nfail_load: true\nset_mode: confirm\n${ONE_TURN}`,
     );
     const wrapperPath = profile.command[1] as string;
     writeFileSync(
@@ -366,7 +404,10 @@ describe("session preparation before work (ADR 0112)", () => {
     const { taskId, turn } = await herd.startTask("zcode", home, "Fix it");
     await turn;
     await herd.endTask(taskId, "done");
-    writeFileSync(scriptPath, `load_session: true\nfail_load: true\nset_mode: silent\n${ONE_TURN}`);
+    writeFileSync(
+      scriptPath,
+      `agent_version: "0.95.1"\nload_session: true\nfail_load: true\nset_mode: silent\n${ONE_TURN}`,
+    );
     await expect(herd.promptTask(taskId, "go on")).rejects.toThrow(/did not confirm mode "build"/);
     const order = logLines(log);
     expect(order.some((l) => l.startsWith("load refused:"))).toBe(true);
@@ -466,6 +507,31 @@ turns:
       });
     },
   );
+
+  it("cancels a forwarded WebFetch with no structured destination", async () => {
+    const home = mkdtempSync(join(tmpdir(), "agentherd-zcode-fetch-"));
+    const log = join(home, "fetch.log");
+    const script = `
+set_mode: confirm
+turns:
+  - - request_permission:
+        toolCall:
+          id: fetch
+          title: "WebFetch: https://example.com"
+          kind: other
+        expect: cancelled
+        on_reject: end_turn
+    - message: "FETCHED"
+`;
+    const { herd, channel } = await boot(home, [zcodeProfile(home, script, log)]);
+    const { taskId, turn } = await herd.startTask("zcode", home, "Fetch example");
+    await turn;
+    expect(channel.ofKind("item")).toEqual([]);
+    expect(herd.store.auditRows("permission.cancelled")[0]?.data).toMatchObject({
+      reason: "WebFetch destination unavailable",
+    });
+    expect(herd.transcript(taskId).entries.some((e) => e.text === "FETCHED")).toBe(false);
+  });
 
   it("approval timeout denies a guarded action, leaves no side effect, and sends the report", async () => {
     const home = mkdtempSync(join(tmpdir(), "agentherd-zcode-timeout-"));
@@ -576,6 +642,57 @@ turns:
     );
   });
 
+  it("waits for the drifted turn to finish before reopening", async () => {
+    const home = mkdtempSync(join(tmpdir(), "agentherd-drift-reopen-"));
+    const log = join(home, "drift.log");
+    const profile = zcodeProfile(
+      home,
+      `set_mode: confirm\nturns:\n  - - mode_update: plan\n    - sleep: 5000\n`,
+      log,
+    );
+    const { herd, channel } = await boot(home, [profile]);
+    const originalSend = channel.send.bind(channel);
+    let enter = () => {};
+    const entered = new Promise<void>((resolve) => {
+      enter = resolve;
+    });
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    channel.send = async (view) => {
+      if (view.kind === "report") {
+        enter();
+        await released;
+      }
+      return originalSend(view);
+    };
+    const { taskId, turn } = await herd.startTask("zcode", home, "Run");
+    const failed = expect(turn).rejects.toThrow();
+    await entered;
+    const wrapper = profile.command[1] as string;
+    const ready = `agent_version: "0.95.1"\nset_mode: confirm\n${ONE_TURN}`;
+    writeFileSync(
+      wrapper,
+      readFileSync(wrapper, "utf8").replace(
+        /parseScript\(readFileSync\([^)]+\)\)/,
+        `parseScript(${JSON.stringify(ready)})`,
+      ),
+    );
+    const resumed = herd.promptTask(taskId, "Continue");
+    try {
+      expect(herd.openTasks()).toEqual([]);
+      // The resumed prompt becomes dispatchable only after the old turn's report is sent.
+      expect(herd.store.auditRows("task.reopened")).toEqual([]);
+    } finally {
+      release();
+    }
+    await failed;
+    await resumed;
+    expect(herd.registry.get(taskId)?.state).toBe("idle");
+    expectPreparedPrompts(logLines(log), 2);
+  });
+
   it("stops the task when the session drifts to plan: only the backend gate would allow it", async () => {
     // The live plan probe (plan-probe-run.json) showed the *model* declining to mutate in
     // `plan`, not a backend gate rejecting mutations. Without backend-level evidence, any drift
@@ -604,14 +721,13 @@ turns:
   });
 
   it("refuses a bridge older than the minimum before any session is built", async () => {
-    // The verify button refuses the same version (shared gate, protocol's
-    // ZCODE_BRIDGE_MIN_VERSION); this profile pins no minimum, so the default applies to the
-    // mock's reported "0.88.0".
     const home = mkdtempSync(join(tmpdir(), "agentherd-zcode-old-bridge-"));
     const log = join(home, "old-bridge.log");
     const script = `agent_version: "0.88.0"\nset_mode: confirm\nturns:\n  - - message: "NEVER_SENT"\n`;
     const profile = zcodeProfile(home, script, log);
-    delete profile.minBridgeVersion;
+    profile.minBridgeVersion = "0.0.0";
+    delete profile.mode;
+    delete profile.ownModels;
     const { herd, channel } = await boot(home, [profile]);
     await expect(herd.startTask("zcode", home, "Run").then((r) => r.turn)).rejects.toThrow(
       /too old for mode "build".*0\.95\.1/,
@@ -640,6 +756,22 @@ describe("the owner's account choice survives recovery (ADR 0112)", () => {
     const { herd } = await boot(home, [zcodeProfile(home, `set_mode: confirm\n${ONE_TURN}`, zlog)]);
     await expect(herd.promptTask(taskId, "go on")).rejects.toThrow(/no agent is installed/);
     expect(logLines(zlog)).toEqual([]);
+  });
+
+  it("requires an owner continuation before restoring ZCode", async () => {
+    const home = mkdtempSync(join(tmpdir(), "agentherd-prepare-"));
+    const log = join(home, "owner-reopen.log");
+    const { herd } = await boot(home, [zcodeProfile(home, `set_mode: confirm\n${ONE_TURN}`, log)]);
+    const { taskId, turn } = await herd.startTask("zcode", home, "Fix it");
+    await turn;
+    await herd.endTask(taskId, "done");
+    await expect(herd.promptTask(taskId, "go on", [], "herder")).rejects.toThrow(/owner's message/);
+    await expect(herd.promptTask(taskId, "go on", [], "pull-request")).rejects.toThrow(
+      /owner's message/,
+    );
+    expectPreparedPrompts(logLines(log), 1);
+    await herd.promptTask(taskId, "go on");
+    expectPreparedPrompts(logLines(log), 2);
   });
 
   it("a ZCode task that cannot reopen never starts another agent", async () => {

@@ -1,5 +1,5 @@
 // Focused live qualification probe for OpenSpec support-zcode-acp (tasks 1.2 and 1.3):
-// Tests mode `build` specifically on Windows with zcode-acp + desktop backend (latest re-run on 0.95.1):
+// Tests mode `build` specifically on Windows with zcode-acp + desktop backend:
 // 1. Mode confirmation on new and loaded sessions (listen before session/set_mode)
 // 2. Windows commands in `build`: cmd del, PowerShell Remove-Item
 // 3. Guard/outbound stand-ins in `build`: reading a dummy .env, local bare-repo git push

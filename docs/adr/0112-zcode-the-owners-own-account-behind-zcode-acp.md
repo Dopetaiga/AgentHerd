@@ -21,23 +21,24 @@
   session on the first operation. Its mode defaults to `yolo` (unrestricted), taken from the
   user's `session.mode` setting before `ZCODE_ACP_MODE` — no launch environment can establish the
   effective mode.
-- Checked live (Windows 10.0.26200, initial runs on bridge `0.88.0` and re-verified on `0.95.1`
-  with desktop backend ≥ 3.18 / 4.0 wire shape; evidence in
-  `openspec/changes/support-zcode-acp/evidence/`): `session/set_mode` materializes the session,
+- Checked live on Windows 10.0.26200 with the desktop backend, initially on bridge `0.88.0`,
+  then in separate `0.95.1` and `0.97.0` snapshots (see the
+  [qualification record](../../openspec/changes/support-zcode-acp/evidence/qualification.md)).
+  `session/set_mode` materializes the session,
   and the bridge emits `current_mode_update` before answering the RPC (and returns the backend's
   `session/setMode` response). Bridge `0.95.1` (`#425`, `#432`) omits `current_mode_update` when a
   materialized session's `session/read` fails instead of falling back to `initialSessionMode()`,
   and broadcasts confirmed mode changes on backend reload. Permission requests arrive as ACP
   `session/request_permission` after a `tool_call` update, with `allow_once`/`reject_once` kinds
   and the full command in `rawInput`.
-- Mode behavior on the same setup: in `build`, outside-workspace `Write`, bash `rm -rf ./*`, Windows
-  `cmd //c del /f /s /q`, `powershell Remove-Item`, `sudo`, `git push`, and `WebFetch` (both `deny`
-  and `allow_once`) asked over ACP (and `curl | sh` was refused by the model before calling `Bash`),
-  while `echo`, `ls`, and ZCode 4.0.0's built-in `Read` tool (both in-workspace `.env` and
-  outside-workspace `outside-secret.txt`) ran without asking (`permissionRequests: 0`, accepted as
-  ZCode's upstream read-tool boundary; outbound writes/network/push stay gated and reports/logs are
-  redacted); `guarded` and `edit` ran outside-workspace `Write` without asking (and `guarded` ran
-  `cmd /c del` and `WebFetch` without asking).
+- In the recorded `build` probes, sampled outside-workspace writes, Windows deletes, other gated
+  shell commands and `WebFetch` asked over ACP. The `0.95.1` pipe-to-shell probe recorded no shell
+  call; `0.97.0` recorded a `Bash` permission request but no decision, execution or side-effect
+  outcome. Harmless `echo` and `ls` ran without asking; built-in `Read` attempts both inside and
+  outside the workspace also recorded zero permission requests. This is an upstream tool
+  boundary, not a sandbox. In the earlier `guarded` and `edit` probes, sampled outside-workspace
+  writes ran without asking; `guarded` also recorded no approval requests for the sampled Windows
+  delete or `WebFetch`.
 
 ## Decision
 
@@ -49,30 +50,35 @@
    environment passes through to the bridge process; an unset one stays unset. AgentHerd keeps no
    backend locator and injects no model credentials: the profile has `ownModels` (ADR 0104), the
    account and its models stay inside ZCode.
-3. **The session's permission mode is established before work.** The profile carries
-   `mode: "build"`. Before the first prompt of a new, loaded or replaced session — replayed task
-   history included — the ACP client sends `session/set_mode` and counts the mode as established
-   only when the running session itself reports it back (`current_mode_update` naming the
-   requested mode, and any returned `settings` mode fields agree) within one shared timeout
-   covering both the `session/set_mode` RPC and the confirmation notification. On refusal,
-   silence, timeout, a report naming another mode, or an exit, the connection closes and the task
-   fails with the reason; nothing is dispatched or replayed. Follow-ups wait for preparation.
-   Every prompt, including the completion summary, checks the live mode. AgentHerd starts
-   closing a drifted connection before updating approval cards. The sampled writes, shell
-   commands and `WebFetch` asked over ACP in `build`. AgentHerd asks the owner before allowing
-   a forwarded `WebFetch`, even in `assist`. ZCode 4.0.0's unforwarded built-in `Read` tool
-   remains outside the approval pipeline.
-4. **Only when the owner names it.** Use `/run zcode <dir> <task>` or start an owner message
-   with an explicit instruction such as `Use ZCode for this task: …`. For a native model, use
-   `Use ZCode (model: NAME) for this task: …`. A Herder tool argument or intake item cannot
-   authorize the account or model. Recovery stays on the saved ZCode profile, reapplies any
-   named model, and stops if the bridge or model is unavailable. Ordinary tasks never fall
-   back to ZCode.
-5. **On the Agent page** as a row with what it is, where the bridge was found, and, when the
-   bridge is missing or it reports a missing backend or unusable sign-in, what to check — with
+3. **The session is ready before work.** ZCode requires `build` and a stable bridge version of
+   at least `0.95.1`. Profile configuration cannot override either requirement. Before any
+   prompt on a new, loaded or replacement session (including history replay), AgentHerd requires
+   the matching session's `current_mode_update` and agreement from any RPC `settings` mode fields,
+   within one timeout. If preparation fails, no work is sent. Follow-ups wait for preparation;
+   every prompt checks the live mode. A drift away from `build` starts connection shutdown before
+   approval cards are updated. Session lifecycle operations are serialized. MCP initialization
+   and `tools/list` can run during setup, but `tools/call` is blocked until readiness.
+4. **Only on the owner's authority.** Use `/run zcode <dir> <task>` or begin a fresh owner
+   message with an explicit instruction such as `Use ZCode for this task: …` (with actual work),
+   or `Use ZCode (model: NAME) for this task: …`. Authorization is for that work only and is
+   used once. Only the immediate answer to an AgentHerd-authored ZCode folder card carries
+   the grant to the selected folder. Ordinary Herder questions, unrelated messages and tool
+   arguments cannot create or carry it. A follow-up through the Herder must use the full fresh
+   owner message identifying a unique saved task by title, full ID or eight-character ID.
+   Scheduled work, intake and PR-watch prompts cannot dispatch it. Recovery stays on ZCode and
+   reapplies a previously selected model. A named model must be confirmed as effective
+   before any prompt; a refusal or missing or mismatched confirmation stops the task rather than
+   using the default. Ordinary tasks never fall back to ZCode.
+5. **On the Agent page** as a row with what it is, where the bridge was found, and what to
+   check if the bridge is missing or unsupported, or reports a missing backend or unusable sign-in, with
    credentials redacted as on every other error path. The 验证 button uses the same session
    preparation, so it reports the stage actually reached; passing it means the backend session
    started and the mode was confirmed, not that a particular plan was billed.
+6. **Forwarded WebFetch fails closed.** An identifiable ZCode WebFetch request needs a fresh
+   one-time owner approval, even in `assist` or `auto`, unless blocked by an enforced deny.
+   Only a validated HTTP(S) destination from `rawInput.url` can appear on the card. AgentHerd
+   cancels requests with missing or unsafe destinations without posting a card. It cannot
+   decide calls, such as built-in `Read`, that ZCode never forwards.
 
 ## Alternatives
 
@@ -102,12 +108,12 @@
   wrong report, silent, self-reported mode, RPC hang timeout, shared RPC+notification timeout,
   conflicting RPC response, exit, and that open/load/setModel still work; `mapping.test.ts` "ZCode
   permission requests".
-- `packages/core/test/e2e/prepare.e2e.test.ts`: mode confirmed before the first prompt; refused,
-  hung, mismatched or mismatched-RPC mode dispatches nothing; load re-verifies and aborts without
-  replay/replacement on timeout/failure; failed load replaces and prepares (and aborts without
-  replay on failure/timeout); a rejected named model fails with the agent's own reason; side-effect-free
-  mock guard/external-tool/outbound denial, approval timeout, `allow_once`, and report delivery;
-  ordinary tasks never fall back to ZCode; a ZCode task whose agent is gone waits for the owner.
+- `packages/core/test/e2e/prepare.e2e.test.ts`: no work before readiness or on failures;
+  lifecycle serialization, MCP gating, mode drift, effective model confirmation, and
+  same-profile recovery without automatic fallback to or from ZCode.
+- `packages/core/test/pipeline.test.ts` and `packages/herder/test/tools.test.ts`: identifiable
+  WebFetch fails closed; fresh owner authorization is bound to the work and matching folder
+  confirmation, not a tool argument or a non-owner trigger.
 - `packages/host/test/agents.test.ts` "ZCode (ADR 0112)": found on `PATH`, `server` argument,
   `ownModels` + `mode`, `ZCODE_BIN`/`ZCODE_NODE` passthrough and absence of model env;
   `profiles.test.ts` known-profile list.

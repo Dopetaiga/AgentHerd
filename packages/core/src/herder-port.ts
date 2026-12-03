@@ -129,6 +129,8 @@ export interface HerderHost {
   /** ownModels: the agent brings its own sign-in and models (ADR 0104). */
   profiles(): { id: string; name: string; ownModels?: boolean }[];
   tasks(): Task[];
+  /** The profile id that owns the task, including saved tasks. */
+  taskProfileId?(taskId: string): string | undefined;
   openTasks(): Task[];
   /** A task's conversation with its agent, oldest first: for reading its replies whole (ADR 0062). */
   transcript?(taskId: string): readonly TranscriptEntry[];
@@ -153,7 +155,7 @@ export interface HerderHost {
     /** Steps leaving the Mac the owner allowed for this task in their request (ADR 0056). */
     allowed?: readonly OutboundStep[],
   ): Promise<string>;
-  promptTask(taskId: string, text: string, images?: OwnerImage[]): void;
+  promptTask(taskId: string, text: string, images?: OwnerImage[], ownerAuthorized?: boolean): void;
   /** A new short name for a task, when its work changed. */
   renameTask(taskId: string, name: string): void;
   cancelTurn(taskId: string): Promise<void>;
@@ -169,7 +171,7 @@ export interface HerderHost {
    * nothing waits on them. Unsent ones are dropped; sent ones lose their button.
    */
   closeAlerts?(why: "done" | "stale"): Promise<void>;
-  ask(text: string, options: string[]): Promise<void>;
+  ask(text: string, options: string[]): Promise<string | undefined>;
   /** Names of the owner's connected apps; agents use them (docs/spec/09-agent-tools.md §3). */
   apps?(): string[];
   /** The owner's mailbox sources (ADR 0099). */
@@ -391,8 +393,8 @@ export function isHerderAlert(view: View): boolean {
 /** Calls return at once; the Herder works through them one at a time. */
 export interface HerderPort {
   /** `text` may be empty when the owner sent only images. */
-  ownerMessage(text: string, images?: OwnerImage[]): void;
-  ownerAnswer(question: string, answer: string): void;
+  ownerMessage(text: string, images?: OwnerImage[], handedBack?: boolean): void;
+  ownerAnswer(question: string, answer: string, questionId?: string): void;
   event(event: HerderEvent): void;
   /**
    * New work the owner tapped 「开任务」 on, or a watch they made automatic found (ADR 0052): a

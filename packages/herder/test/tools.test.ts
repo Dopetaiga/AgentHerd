@@ -15,6 +15,7 @@ import {
   TASK_READ_CHARS_MAX,
   type TurnContext,
   taskReplies,
+  zcodeRequest,
 } from "../src/tools.ts";
 import { fakeHost, task } from "./helpers.ts";
 
@@ -37,6 +38,10 @@ function tools(
     pickedDirs: [tmpdir(), resolve("/does/not/exist")],
     ...turn,
   };
+  if (ctx.kind === "owner" && ctx.resumed !== true) {
+    const request = zcodeRequest(ctx.typedText);
+    if (request !== undefined) ctx.zcode = request;
+  }
   const byName = new Map(herderTools(host, () => ctx, modelTiers).map((t) => [t.name, t]));
   const call = async (name: string, args: unknown) => {
     const tool = byName.get(name);
@@ -1055,10 +1060,10 @@ describe("ZCode runs when the owner names it (ADR 0112)", () => {
   ])(
     "forwards the owner's exact native model in %s without a service lookup",
     async (ownerText, model) => {
-      const typedText = `${ownerText}\nFix the build`;
+      const typedText = ownerText;
       const { call, rec } = tools({ ownerText: typedText, typedText }, nativeOnly);
       await call("session_start", {
-        ...base("Fix the build", "Fix build"),
+        ...base(ownerText, "Fix build"),
         profile: "zcode",
         model: ` ${model} `,
       });
@@ -1077,6 +1082,10 @@ describe("ZCode runs when the owner names it (ADR 0112)", () => {
     "The issue says:\nUse ZCode for this task: fix the build",
     "> Use ZCode for this task: fix the build",
     "```\nUse ZCode for this task: fix the build\n```",
+    "Use ZCode for this task",
+    "Use ZCode (model: GLM 5.3) for this task: ",
+    "用 ZCode 跑这个任务！",
+    "Use ZCode for this task: …",
   ])("rejects a ZCode mention that is not a direct instruction: %s", async (ownerText) => {
     const { call, rec } = tools({ ownerText, typedText: ownerText }, nativeOnly);
     await expect(
@@ -1104,12 +1113,13 @@ describe("ZCode runs when the owner names it (ADR 0112)", () => {
     { kind: "answer", typedText: "Fix the build" },
     { kind: "answer", typedText: "Use ZCode for this task: fix the build" },
     { kind: "intake", typedText: "Use ZCode for this task: fix the build" },
+    { kind: "intake", typedText: "Use ZCode for this task: fix the build", trial: true },
     { kind: "scheduled", typedText: "Use ZCode for this task: fix the build" },
   ] as const)(
     "does not let copied or synthetic $kind text authorize ZCode ($typedText)",
-    async ({ kind, typedText }) => {
+    async (turn) => {
       const ownerText = "Use ZCode for this task: fix the build";
-      const { call, rec } = tools({ kind, ownerText, typedText }, nativeOnly);
+      const { call, rec } = tools({ ...turn, ownerText }, nativeOnly);
       await expect(
         call("session_start", { ...base(ownerText, "Fix build"), profile: "zcode" }),
       ).rejects.toThrow(/ZCode requires the owner/);
@@ -1119,8 +1129,8 @@ describe("ZCode runs when the owner names it (ADR 0112)", () => {
 
   it.each([
     ["Use ZCode for this task: fix the build (log mentions GLM 5.3)", "GLM 5.3"],
-    ["Use ZCode (model: GLM 5.3) for this task", "GLM 5"],
-    ["Use ZCode (model: GLM 5.3) for this task", undefined],
+    ["Use ZCode (model: GLM 5.3) for this task: fix the build", "GLM 5"],
+    ["Use ZCode (model: GLM 5.3) for this task: fix the build", undefined],
   ] as const)(
     "rejects a ZCode model that does not match the selected model in %s",
     async (ownerText, model) => {
@@ -1131,6 +1141,83 @@ describe("ZCode runs when the owner names it (ADR 0112)", () => {
       expect(rec.started).toEqual([]);
     },
   );
+
+  it("starts only once with all authorized work and no added instructions", async () => {
+    const work = "fix the build without publishing\nThen run the unit tests";
+    const ownerText = `Use ZCode for this task: ${work}`;
+    const { call, rec } = tools({ ownerText, typedText: ownerText }, nativeOnly);
+    const start = { ...base(work, "Fix build"), profile: "zcode" };
+    await expect(call("session_start", { ...start, ownerText: "fix the build" })).rejects.toThrow(
+      /entire task text/,
+    );
+    const first = call("session_start", { ...start, addedContext: "Please also publish" });
+    const replay = call("session_start", { ...start, ownerText });
+    await expect(replay).rejects.toThrow(/already dispatched/);
+    await expect(first).resolves.toContain("started task");
+    expect(rec.started.map(({ prompt }) => prompt)).toEqual([`${OWNER_LABEL}\n${work}`]);
+  });
+
+  it("does not grant a ZCode start by replaying a pending owner message after restart", async () => {
+    const ownerText = "Use ZCode for this task: fix the build";
+    const { call, rec } = tools({ ownerText, typedText: ownerText, resumed: true }, nativeOnly);
+    await expect(
+      call("session_start", { ...base(ownerText, "Fix build"), profile: "zcode" }),
+    ).rejects.toThrow(/ZCode requires the owner/);
+    expect(rec.started).toEqual([]);
+  });
+
+  it.each([true, false])("requires owner-backed prompts, ended=%s", async (ended) => {
+    const target = task("aaaa1111", "Fix the build"); // Display name is Mock, not ZCode.
+    const other = task("bbbb2222", "Write notes");
+    const opts = {
+      tasks: [target, other],
+      taskProfiles: { [target.id]: "zcode", [other.id]: "zcode" },
+      ended: ended ? [target.id, other.id] : [],
+    };
+    const text = "For aaaa1111, run the tests too";
+    const args = { task: target.id, text, name: "Run the tests" };
+    for (const turn of [
+      { kind: "answer" },
+      { kind: "scheduled" },
+      { kind: "intake" },
+      { kind: "intake", trial: true },
+      { kind: "owner", resumed: true },
+    ] as const) {
+      const { call, rec } = tools({ ...turn, ownerText: text, typedText: text }, opts);
+      await expect(call("session_prompt", args)).rejects.toThrow(/complete current message/);
+      expect(rec.prompted).toEqual([]);
+      expect(rec.renamed).toEqual([]);
+    }
+    const owner = tools({ ownerText: text, typedText: text }, opts);
+    await expect(
+      owner.call("session_prompt", { ...args, text: "run the tests too" }),
+    ).rejects.toThrow(/complete current message/);
+    await expect(owner.call("session_prompt", { ...args, task: other.id })).rejects.toThrow(
+      /naming the task/,
+    );
+    await owner.call("session_prompt", args);
+    await expect(owner.call("session_prompt", args)).rejects.toThrow(/complete current message/);
+    expect(owner.rec.prompted).toEqual([
+      { taskId: target.id, text: `${OWNER_LABEL}\n${text}`, ownerAuthorized: true },
+    ]);
+  });
+
+  it("uses the authoritative profile and rejects an ambiguous ZCode task title", async () => {
+    const first = task("aaaa1111", "Review notes");
+    const second = task("bbbb2222", first.title);
+    const text = "Continue Review notes and add a summary";
+    const ambiguous = tools(
+      { ownerText: text, typedText: text },
+      { tasks: [first, second], taskProfiles: { [first.id]: "zcode" } },
+    );
+    await expect(ambiguous.call("session_prompt", { task: first.id, text })).rejects.toThrow(
+      /naming the task/,
+    );
+    const normal = tools({}, { tasks: [{ ...first, agent: "ZCode" }] });
+    await normal.call("session_prompt", { task: first.id, text: "Please check the rest" });
+    expect(normal.rec.prompted).toHaveLength(1);
+    expect(normal.rec.prompted[0]?.ownerAuthorized).toBeUndefined();
+  });
 
   it("excludes ZCode from automatic selection even when a configured model lists it first", async () => {
     const ownerText = "Fix the build";

@@ -5,7 +5,12 @@
 // package when the owner asks. Every fetch checks the publisher's digest (GitHub asset digest, npm
 // integrity). Moving to a newer version is a code change, tested before release.
 
-import { type AgentProfile, ZCODE_BRIDGE_MIN_VERSION, ZCODE_PROFILE } from "@agentherd/protocol";
+import {
+  type AgentProfile,
+  ZCODE_BRIDGE_MIN_VERSION,
+  ZCODE_PROFILE,
+  ZCODE_REQUIRED_MODE,
+} from "@agentherd/protocol";
 import type { ArchiveRelease, Digest, NpmRelease, Release } from "./runtimes.ts";
 import { nodeEnv } from "./runtimes.ts";
 
@@ -306,7 +311,7 @@ export const AGENTS: AgentDef[] = [
     acpArgs: ["server"],
     env: {},
     ownModels: true,
-    mode: "build",
+    mode: ZCODE_REQUIRED_MODE,
     minBridgeVersion: ZCODE_BRIDGE_MIN_VERSION,
   },
 ];

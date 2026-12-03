@@ -226,6 +226,7 @@ describe("decide", () => {
       expect(forwarded.command).toBeUndefined();
       expect(decide(webFetch, { mode: "assist", rules: [], home: HOME })).toMatchObject({
         apply: false,
+        webFetchUrl: "https://example.com",
         decision: {
           action: "escalate",
           risk: "high",
@@ -244,6 +245,58 @@ describe("decide", () => {
       },
     );
 
+    it.each([
+      { kind: "fetch", title: "Fetch a page" },
+      { kind: "execute", title: "WebFetch", command: "echo example" },
+      { kind: "read", title: "WebFetch: Read the page title" },
+      { kind: "other", title: "工具权限 (WebFetch)" },
+    ] satisfies Partial<ToolCallInfo>[])("requires the owner for $kind / $title", (call) => {
+      const result = decide(item({ ...call, rawInput }, { profileId: "zcode" }), {
+        mode: "auto",
+        rules: [allowAll],
+        home: HOME,
+      });
+      expect(result).toMatchObject({
+        apply: false,
+        webFetchUrl: "https://example.com",
+        decision: { action: "escalate", reason: expect.stringContaining(`${LEAVES_MAC}fetch:`) },
+      });
+    });
+
+    it.each([
+      { kind: "fetch", title: "Fetch a page" },
+      { kind: "other", title: "WebFetch: https://example.com" },
+      { kind: "execute", title: "WebFetch", command: "echo example" },
+      { kind: "other", title: "WebFetch", rawInput: {} },
+      { kind: "other", title: "工具权限 (WebFetch)", rawInput: { url: 42 } },
+      { kind: "fetch", rawInput: { url: "  " } },
+      { kind: "fetch", rawInput: { url: "ftp://example.com" } },
+      { kind: "fetch", rawInput: { url: "https://" } },
+    ] satisfies Partial<ToolCallInfo>[])("has no safe destination for $kind / $title", (call) => {
+      expect(
+        decide(item(call, { profileId: "zcode" }), {
+          mode: "assist",
+          rules: [allowAll],
+          home: HOME,
+        }),
+      ).toMatchObject({
+        apply: false,
+        webFetchUrl: null,
+        decision: { action: "escalate", reason: "WebFetch destination unavailable" },
+      });
+    });
+
+    it("does not offer to approve a destination the card would redact", () => {
+      const result = decide(
+        item(
+          { kind: "fetch", rawInput: { url: "https://example.com/private-sample" } },
+          { profileId: "zcode" },
+        ),
+        { mode: "assist", rules: [], home: HOME, secrets: { API_TOKEN: "private-sample" } },
+      );
+      expect(result).toMatchObject({ apply: false, webFetchUrl: null });
+    });
+
     it("applies a matching deny in assist", () => {
       const deny: Rule = {
         ...allowAll,
@@ -256,6 +309,41 @@ describe("decide", () => {
         apply: true,
         ruleId: deny.id,
         decision: { action: "deny" },
+      });
+    });
+
+    it("honors an enforced deny when the fetch has no safe destination", () => {
+      const deny: Rule = { ...allowAll, action: "deny", match: { toolKind: "fetch" } };
+      const missingUrl = item({ kind: "fetch" }, { profileId: "zcode" });
+      const ctx = { rules: [deny], home: HOME };
+      expect(decide(missingUrl, { ...ctx, mode: "auto" })).toMatchObject({
+        apply: true,
+        webFetchUrl: null,
+        decision: { action: "deny" },
+      });
+      expect(decide(missingUrl, { ...ctx, mode: "observe" })).toMatchObject({
+        apply: false,
+        webFetchUrl: null,
+        decision: { action: "escalate" },
+      });
+    });
+
+    it("preserves guard precedence for a fetch with a destination", () => {
+      const guarded = item(
+        { ...forwarded, paths: ["/work/proj/reference/a.txt"] },
+        { profileId: "zcode" },
+      );
+      const deny: Rule = { ...allowAll, action: "deny" };
+      const result = decide(guarded, {
+        mode: "assist",
+        rules: [deny],
+        home: HOME,
+        extraGuards: [{ id: "reference", pathPrefix: "/work/proj/reference", reason: "reference" }],
+      });
+      expect(result).toMatchObject({
+        apply: false,
+        webFetchUrl: "https://example.com",
+        decision: { action: "escalate", reason: "guard list: reference" },
       });
     });
 

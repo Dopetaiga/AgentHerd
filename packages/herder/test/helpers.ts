@@ -26,7 +26,7 @@ export interface Recorded {
     images?: string[];
     allowed?: string[];
   }[];
-  prompted: { taskId: string; text: string; images?: string[] }[];
+  prompted: { taskId: string; text: string; images?: string[]; ownerAuthorized?: boolean }[];
   renamed: { taskId: string; name: string }[];
   cancelled: string[];
   ended: string[];
@@ -129,6 +129,7 @@ export function fakeHost(
     tasks?: Task[];
     /** Ids of tasks that ended; the rest are open. */
     ended?: string[];
+    taskProfiles?: Record<string, string>;
 
     models?: { ref: string; agents: string[] }[];
     failing?: string[];
@@ -179,6 +180,8 @@ export function fakeHost(
     profiles: () => opts.profiles ?? [{ id: "mock", name: "Mock" }],
     tasks: () => tasks,
     openTasks: () => tasks.filter((t) => !(opts.ended ?? []).includes(t.id)),
+    taskProfileId: (id) =>
+      opts.taskProfiles?.[id] ?? (tasks.some((t) => t.id === id) ? "mock" : undefined),
     relayTaskId: () => undefined,
     decisions: () => [],
     models: () => opts.models ?? [],
@@ -197,10 +200,11 @@ export function fakeHost(
       });
       return `task-${rec.started.length}-0000-0000`;
     },
-    promptTask: (taskId, text, images) =>
+    promptTask: (taskId, text, images, ownerAuthorized) =>
       void rec.prompted.push({
         taskId,
         text,
+        ...(ownerAuthorized === undefined ? {} : { ownerAuthorized }),
         ...(images === undefined ? {} : { images: images.map((i) => i.path) }),
       }),
     renameTask: (taskId, name) => void rec.renamed.push({ taskId, name }),
@@ -211,7 +215,10 @@ export function fakeHost(
     say: async (text) => void rec.said.push(text),
     alert: async (text, retry) => void rec.alerts.push({ text, retry }),
     closeAlerts: async (why) => void rec.closed.push(why),
-    ask: async (text, options) => void rec.asked.push({ text, options }),
+    ask: async (text, options) => {
+      rec.asked.push({ text, options });
+      return `ask-${rec.asked.length}`;
+    },
     audit: (type, data) => void rec.audits.push({ type, data }),
     recordTurn: (role, text) => void rec.turns.push({ role, text }),
     ...(opts.memory === undefined ? {} : { memory: opts.memory }),

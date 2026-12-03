@@ -5,7 +5,8 @@ Applied ADRs: [0003](../adr/0003-herder-on-pi-agent-core.md), [0007](../adr/0007
 [0018](../adr/0018-one-herder-as-secretary-separate-approvals.md), [0019](../adr/0019-relay-verbatim-board-and-reports.md),
 [0076](../adr/0076-westock-market-quotes-and-research-cli.md),
 [0077](../adr/0077-xueqiu-danjuan-fund-holdings.md),
-[0110](../adr/0112-zcode-the-owners-own-account-behind-zcode-acp.md).
+[0110](../adr/0110-one-tool-catalog-and-three-entry-tools.md),
+[0112](../adr/0112-zcode-the-owners-own-account-behind-zcode-acp.md).
 
 AgentHerd has three roles:
 
@@ -60,15 +61,29 @@ Images in a message go the same way as its text; how the Herder and agents get t
    the owner's defaults and the last choice. If one of them stays unclear, it asks one
    question with a suggested answer. An agent the owner must name (its own sign-in and models:
    Antigravity, [ADR 0104](../adr/0104-antigravity-the-owners-own-agy.md); ZCode,
-   [ADR 0112](../adr/0112-zcode-the-owners-own-account-behind-zcode-acp.md)) runs only when the
-   owner's message names it: the Herder passes its profile with the owner's words, and a model
-   only when the owner named one, by that agent's own name — otherwise the Herder's configured
-   model reads the request and the agent runs on its own default. The Herder never picks such an
-   agent by itself, not even when it is the only installed one.
+   [ADR 0112](../adr/0112-zcode-the-owners-own-account-behind-zcode-acp.md)) runs only on the
+   owner's explicit selection. The Herder passes the owner's work and, if requested, the agent's
+   own model name. Otherwise the Herder's configured model reads the request and the agent runs
+   on its own default. The Herder never picks such an agent by itself, even if it is the only
+   installed one.
 5. **Capacity:** if `maxConcurrentSessions` (default 3) are running, the task is queued and
    the owner is told its place.
 6. **Start:** `session/new` in the project directory, then the prompt (below). The board gets a
    new row.
+
+For ZCode, a fresh owner message must begin with an explicit selection and include the work,
+for example `Use ZCode for this task: …`, or `Use ZCode (model: NAME) for this task: …` to pick
+a ZCode model. The Herder may dispatch the full owner message or the complete task text once.
+If a folder confirmation is needed, AgentHerd sends a dedicated ZCode folder question with
+real directory choices. Only the immediate owner answer to that matching card carries the
+original authorization forward, and only for the selected folder. An ordinary Herder question
+cannot carry it, even if it lists directories. Unrelated turns invalidate it; answer text,
+quoted content and tool arguments cannot supply authority. The owner can also start directly
+with `/run zcode <dir> <task>` without a Herder model.
+To continue or reopen ZCode through the Herder, a fresh typed owner message must identify one
+saved task by title, full ID or eight-character ID. The Herder can send that whole message,
+not a rewrite. Timers, intake and PR watches cannot wake a ZCode session to do work. A PR
+watch can still inform the owner.
 
 ### Verbatim rule
 
@@ -118,7 +133,7 @@ The Herder may add, never rewrite.
 | Mailbox | `mailbox_add`, `mailbox_change`, `mailbox_try`, `mailbox_list`, `mailbox_remove`, `letters_file`: sources code looks at (repositories, GitHub work, Gmail, 小红书/知乎, feeds, Hacker News, scripts) and timers, only when the owner asks ([ADR 0099](../adr/0099-a-mailbox-for-the-herder.md), [ADR 0100](../adr/0100-every-watch-and-schedule-is-a-mailbox-source.md)) |
 | Context | `compress`, `decompress`, `search_context`, `acp_status`: fold finished parts of its own conversation, find and show them again ([ADR 0045](../adr/0045-herder-context-folded-by-the-model.md)) |
 | Web | `web_search(query, source?, limit?)` (web results from DuckDuckGo, then Bing; `source: github` lists repositories, trying fewer words when all of them find nothing, [ADR 0085](../adr/0085-asked-for-projects-the-herder-names-real-ones.md); `source: research` asks the web, GitHub and Hacker News at once, at most 8 s, merged by link, [ADR 0086](../adr/0086-research-searches-several-sources-at-once.md)), `web_read(url, maxChars?)` (a public page as text; a GitHub repository's facts from the API; a GitHub issue page comes with its linked pull requests, open, closed and merged, from the API, [ADR 0102](../adr/0102-code-keeps-what-the-prompt-did-not.md)): read-only, public hosts only, for quick answers without a task ([ADR 0071](../adr/0071-look-things-up-and-keep-the-board-short.md)) |
-| Catalog | `tool_search(query?, toolkit?)`, `tool_show(name, path?)`, `tool_call(name, args)`: every read-only tool of every source the owner turned on (news, quotes, fund holdings, 小红书, 知乎, 企业微信, 钉钉, Composio apps, plugins, documents), read when needed instead of sitting in the prompt ([ADR 0112](../adr/0110-one-tool-catalog-and-three-entry-tools.md), 09-agent-tools §1b). `connection_open(connection, why, app?)` asks the owner first on a card and starts the same work as the 应用连接 page; it never closes one |
+| Catalog | `tool_search(query?, toolkit?)`, `tool_show(name, path?)`, `tool_call(name, args)`: every read-only tool of every source the owner turned on (news, quotes, fund holdings, 小红书, 知乎, 企业微信, 钉钉, Composio apps, plugins, documents), read when needed instead of sitting in the prompt ([ADR 0110](../adr/0110-one-tool-catalog-and-three-entry-tools.md), 09-agent-tools §1b). `connection_open(connection, why, app?)` asks the owner first on a card and starts the same work as the 应用连接 page; it never closes one |
 
 There is no tool to approve an item, write files or run shell commands, and `tool_call` runs only
 tools that change nothing (09-agent-tools §1b); anything that changes something is for a task. Every
@@ -397,9 +412,9 @@ follows its tickets' pull requests ([ADR 0047](../adr/0047-follow-the-pull-reque
   `ZHIHU_` tools; writes ask (ADR 0056).
   The Herder's system prompt ends with which connections are open (signed in or not), one line
   each, rebuilt on the next turn after one changes; their tools are not in the prompt but in the
-  catalog ([ADR 0112](../adr/0110-one-tool-catalog-and-three-entry-tools.md)). A 小红书 or 知乎
+  catalog ([ADR 0110](../adr/0110-one-tool-catalog-and-three-entry-tools.md)). A 小红书 or 知乎
   link starts a read-only task at once when that account is signed in (ADR 0089).
-- **News and this Mac's tools** (ADR 0059, ADR 0076, ADR 0077, ADR 0112). `tool_call` on
+- **News and this Mac's tools** (ADR 0059, ADR 0076, ADR 0077, ADR 0110). `tool_call` on
   `GITHUB_TRENDING`, `HACKER_NEWS` or `ARXIV_SEARCH` reads the news; with `told: true` (a digest,
   often a schedule) the items are recorded and later reads mark them `[told before]`, which the
   Herder leaves out. `WESTOCK_QUOTE` reads live stock and index quotes when 腾讯自选股 is enabled, and
@@ -557,6 +572,13 @@ flowchart TD
 
 Items from different sessions are processed in parallel. The Herder is not on this path.
 
+Identifiable ZCode `WebFetch` calls cannot be auto-allowed by a rule, the Reviewer or task
+grants. The tool kind `fetch` or a recognized title (`WebFetch`, `WebFetch: …`, or
+`工具权限 (WebFetch)`) identifies the tool, not its destination. Use only a validated HTTP(S)
+`rawInput.url` for the destination on the owner card. If it is missing or unsafe to display,
+cancel without a card. The guard list still runs before rules, an enforced deny remains
+effective, and only the owner can allow that call ([ADR 0112](../adr/0112-zcode-the-owners-own-account-behind-zcode-acp.md)).
+
 From an agent, three things reach the owner
 ([ADR 0056](../adr/0056-leaving-the-mac-asks-and-questions-close.md), which replaced ADR 0029's
 "only a mass delete"): a mass delete (`packages/rules/src/mass-delete.ts`, unwrapping
@@ -620,7 +642,7 @@ words of the command.
 
 Git push requests from a task-copy session ask the owner even when `allowedSteps` includes
 `push` or the command changes directories. Existing owner deny rules still apply
-([ADR 0112](../adr/0111-a-task-push-publishes-a-clean-branch.md)), including when a guard asks.
+([ADR 0111](../adr/0111-a-task-push-publishes-a-clean-branch.md)), including when a guard asks.
 Use `git push <remote> <branch>` from inside the copy. Before approval, the card shows the
 destination resolved from the command's directory in that copy. AgentHerd checks it again from
 the same directory before pushing. If the destination cannot be confirmed, has changed, or the

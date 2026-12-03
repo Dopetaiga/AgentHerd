@@ -11,6 +11,8 @@ Recorded snapshots: [`harness/live-run.json`](harness/live-run.json) (run A) and
 [`harness/herder-run.json`](harness/herder-run.json) (run B). Harnesses:
 [`harness/run-task.ts`](harness/run-task.ts), [`harness/run-herder.ts`](harness/run-herder.ts).
 See [qualification](qualification.md) for the evidence sanitation and sharing limits.
+The 0.97.0 snapshot in that record is a standalone qualification probe, not an AgentHerd task
+run or a channel approval round trip. No live probe was rerun for this documentation update.
 
 AgentHerd's model-service list was empty in both runs (the fixed command needs none; run B
 configured an empty list explicitly). No AgentHerd model-service credential was configured for
@@ -114,10 +116,11 @@ Herder loop and its tools, the profile selection, and everything after the dispa
 - **A non-owner answer cannot grant permission** is covered by the mapping and pipeline tests;
   `FakeChannel` played only the bound owner in runs A and B.
 - **Qualification 1.2 & 1.3 checked (`[x]`) on `zcode-acp@0.95.1`:**
-  - `build-probe-run.json` (2026-11-27, 0.95.1) records matching `build` confirmations on new
-    and loaded sessions and permission requests for the sampled Windows deletes, `sudo`, local
-    `git push` and `WebFetch`. It did not record a shell tool call for the pipe-to-shell prompt.
-    The [qualification](qualification.md) distinguishes decisions from observed side effects.
+  - [`build-probe-run-0.95.1.json`](harness/build-probe-run-0.95.1.json) (2026-11-27) records
+    matching `build` confirmations on new and loaded sessions and no shell tool call for the
+    pipe-to-shell prompt. The separate [0.97.0 snapshot](harness/build-probe-run.json) records
+    one pipe-to-shell `Bash` permission request, but no decision, execution or side-effect outcome.
+    The [qualification](qualification.md) distinguishes requests from decisions and effects.
   - Upstream `0.95.1` (`#425`, `#432`) no longer falls back to `initialSessionMode()` on a
     materialized `sessionRead` failure (it skips emitting `current_mode_update`), and `reloadBackendSession`
     broadcasts confirmed runtime mode changes so `TaskRunner.listen` aborts on drift. Live
@@ -128,7 +131,7 @@ Herder loop and its tools, the profile selection, and everything after the dispa
     the [change spec](../specs/zcode-tasks/spec.md) and [03-agents](../../../../docs/spec/03-agents.md).
 - **What is mock vs real here:**
   - **Bridge/client probes (real bridge + desktop backend, no channel):** [qualification](qualification.md),
-    including `build-probe-run.json` on 0.95.1.
+    including separate 0.95.1 and 0.97.0 `build` snapshots.
   - **AgentHerd task runs (real bridge + desktop backend, `FakeChannel`):** run A (`live-run.json`,
     0.95.1) exercised the approval and report round trip; run B (`herder-run.json`, 0.88.0)
     exercised dispatch, reporting and task continuation with a scripted Herder provider. Run B

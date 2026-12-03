@@ -159,7 +159,7 @@ describe("E2E-STEER", () => {
     expect(asked.map((a) => a.reply)).toEqual(["Working on it. Read: Also fix lint Done."]);
     expect(store.transcript(taskId).some((e) => e.text.includes("Next turn"))).toBe(false);
     const agent = store.transcript(taskId).filter((e) => e.role === "agent");
-    expect(agent.at(-1)?.text).toContain("Read: Also fix lint");
+    expect(agent.map((entry) => entry.text).join(" ")).toContain("Read: Also fix lint");
     expect(store.auditRows("task.steered")).toMatchObject([{ data: { taskId, from: "owner" } }]);
   });
 

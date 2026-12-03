@@ -65,6 +65,22 @@ describe("McpGateway", () => {
     ).toBeUndefined();
   });
 
+  it("allows MCP setup but refuses tool calls until this session is ready", async () => {
+    const { g, reports } = gateway();
+    let ready = false;
+    const token = g.register("task-1", () => ready);
+    const report = call(2, "tools/call", {
+      name: "herd_report",
+      arguments: { state: "blocked", summary: "waiting" },
+    });
+    expect((await g.handle(token, call(1, "tools/list")))?.result).toHaveProperty("tools");
+    expect((await g.handle(token, report))?.result).toMatchObject({ isError: true });
+    expect(reports).toEqual([]);
+    ready = true;
+    await g.handle(token, report);
+    expect(reports).toEqual([["task-1", { state: "blocked", summary: "waiting" }]]);
+  });
+
   it("hands a valid herd_report to the core for the token's task", async () => {
     const { g, token, reports } = gateway();
     const answer = await g.handle(

@@ -101,11 +101,11 @@ export interface HerdOptions {
   apps?: () => AppTools | undefined;
   /**
    * Every tool of every source, for `tool_search`, `tool_show` and `tool_call`
-   * (docs/spec/09-agent-tools.md §1b, ADR 0112). The Herder reads the same object.
+   * (docs/spec/09-agent-tools.md §1b, ADR 0110). The Herder reads the same object.
    */
   catalog?: () => ToolCatalog | undefined;
   /**
-   * Turns one connection on, on the owner's word (docs/spec/09-agent-tools.md §1b, ADR 0112):
+   * Turns one connection on, on the owner's word (docs/spec/09-agent-tools.md §1b, ADR 0110):
    * the same work as the 应用连接 page, and no way to close one.
    */
   openConnection?: (name: string, app?: string) => Promise<string>;

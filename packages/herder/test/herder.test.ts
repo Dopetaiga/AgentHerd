@@ -136,6 +136,107 @@ describe("Herder", () => {
     expect(rec.said).toEqual(["好的，用 app"]);
   });
 
+  it("carries the original ZCode request once across its matching directory answer", async () => {
+    const { herder, rec, faux } = setup({
+      profiles: [{ id: "zcode", name: "ZCode", ownModels: true }],
+    });
+    const folder = tmpdir();
+    const question = "哪个项目？";
+    const differentFolder = resolve(folder, "..");
+    const ownerText = `Use ZCode (model: GLM 5.3) for this task: fix the build (reference: ${differentFolder})`;
+    const start = {
+      name: "Fix build",
+      project: folder,
+      profile: "zcode",
+      model: "GLM 5.3",
+      ownerText,
+    };
+    faux.setResponses([
+      fauxAssistantMessage(
+        [fauxToolCall("ask", { question, options: [folder], confirmZCodeFolder: true })],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("等你选"),
+      fauxAssistantMessage(
+        [
+          fauxToolCall("session_start", { ...start, project: "" }),
+          fauxToolCall("session_start", { ...start, project: differentFolder }),
+          fauxToolCall("session_start", { ...start, ownerText: `${ownerText}\n${folder}` }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage(
+        [fauxToolCall("session_start", start), fauxToolCall("session_start", start)],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("开始了"),
+      fauxAssistantMessage([fauxToolCall("session_start", start)], { stopReason: "toolUse" }),
+      fauxAssistantMessage("过期了"),
+    ]);
+    herder.ownerMessage(ownerText);
+    await herder.idle();
+    expect(rec.started).toEqual([]);
+    expect(rec.asked[0]?.text).toContain("ZCode");
+    herder.ownerAnswer(rec.asked[0]?.text ?? "", folder, "ask-1");
+    await herder.idle();
+    expect(rec.started).toEqual([
+      {
+        cwd: resolve(folder),
+        profileId: "zcode",
+        model: "GLM 5.3",
+        title: "Fix build",
+        prompt: `[Owner's message]\n${ownerText}`,
+      },
+    ]);
+    herder.ownerAnswer(rec.asked[0]?.text ?? "", folder, "ask-1");
+    await herder.idle();
+    expect(rec.started).toHaveLength(1);
+  });
+
+  it.each(["wrong card", "another turn", "not a folder question", "not an offered folder"])(
+    "does not carry a ZCode grant after %s",
+    async (caseName) => {
+      const { herder, rec, faux } = setup({
+        profiles: [{ id: "zcode", name: "ZCode", ownModels: true }],
+      });
+      const folder = tmpdir();
+      const question = "哪个项目？";
+      const ownerText = "Use ZCode for this task: fix the build";
+      const start = { name: "Fix build", project: folder, profile: "zcode", ownerText };
+      const options = [folder];
+      faux.setResponses([
+        fauxAssistantMessage(
+          [
+            fauxToolCall("ask", {
+              question,
+              options,
+              confirmZCodeFolder: caseName !== "not a folder question",
+            }),
+          ],
+          { stopReason: "toolUse" },
+        ),
+        fauxAssistantMessage("等你选"),
+        ...(caseName === "another turn" ? [fauxAssistantMessage("收到")] : []),
+        fauxAssistantMessage([fauxToolCall("session_start", start)], { stopReason: "toolUse" }),
+        fauxAssistantMessage("没有开始"),
+      ]);
+      herder.ownerMessage(ownerText);
+      await herder.idle();
+      if (caseName === "another turn") {
+        herder.ownerMessage("先等一下");
+        await herder.idle();
+      }
+      const answer = caseName === "not an offered folder" ? "其他" : folder;
+      herder.ownerAnswer(
+        rec.asked[0]?.text ?? "",
+        answer,
+        caseName === "wrong card" ? "old-card" : "ask-1",
+      );
+      await herder.idle();
+      expect(rec.started).toEqual([]);
+    },
+  );
+
   it("a key error is not retried: a red card says what to change and leaves no trace", async () => {
     const { herder, rec, faux } = setup();
     faux.setResponses([
@@ -205,6 +306,45 @@ describe("Herder", () => {
     expect(rec.said).toEqual(["第一条", "第二条"]);
     expect(rec.closed).toEqual(["done"]);
     expect(rec.turns.filter((t) => t.role === "owner").map((t) => t.text)).toEqual(["一", "二"]);
+  });
+
+  it("retrying a held turn does not recreate a ZCode grant", async () => {
+    const { herder, rec, faux } = setup(
+      { profiles: [{ id: "zcode", name: "ZCode", ownModels: true }] },
+      { retryDelaysMs: [] },
+    );
+    const ownerText = "Use ZCode for this task: fix the build";
+    faux.setResponses([
+      fauxAssistantMessage("", { stopReason: "error", errorMessage: "Connection error." }),
+      fauxAssistantMessage(
+        [fauxToolCall("session_start", { name: "Fix build", profile: "zcode", ownerText })],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("请再发一次任务"),
+    ]);
+    herder.ownerMessage(ownerText);
+    await herder.idle();
+    expect(rec.alerts[0]?.retry).toBe(true);
+    herder.retry();
+    await herder.idle();
+    expect(rec.started).toEqual([]);
+  });
+
+  it("does not treat a handed-back task reply as a new ZCode request", async () => {
+    const { herder, rec, faux } = setup({
+      profiles: [{ id: "zcode", name: "ZCode", ownModels: true }],
+    });
+    const ownerText = "Use ZCode for this task: fix the build";
+    faux.setResponses([
+      fauxAssistantMessage(
+        [fauxToolCall("session_start", { name: "Fix build", profile: "zcode", ownerText })],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("请再发一次任务"),
+    ]);
+    herder.ownerMessage(ownerText, [], true);
+    await herder.idle();
+    expect(rec.started).toEqual([]);
   });
 
   it("a held message failing again sends no second card (ADR 0037)", async () => {

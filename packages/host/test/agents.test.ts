@@ -630,11 +630,29 @@ describe("verifyProfile", () => {
     },
   );
 
+  it.each([
+    { minimum: "0.93.0", version: "0.95.0", floor: "0.95.1" },
+    { minimum: "0.96.0", version: "0.95.1", floor: "0.96.0" },
+  ])(
+    "requires the effective stable floor $floor with minimum $minimum",
+    async ({ minimum, version, floor }) => {
+      const { connection, start } = stubCheckConnection(version);
+      const check = await verifyProfile(
+        { ...zcodeCheckProfile, minBridgeVersion: minimum },
+        { start },
+      );
+      expect(check).toMatchObject({ ok: false, failure: "version", needsLogin: false });
+      expect(check.error).toContain(`${floor} or newer`);
+      expect(connection.newSession).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([ZCODE_BRIDGE_MIN_VERSION, "0.100.0", "v1.0.0+build.2"])(
     "prepares the session on supported ZCode version %s",
     async (version) => {
       const { connection, start } = stubCheckConnection(version);
-      expect(await verifyProfile(zcodeCheckProfile, { start })).toMatchObject({
+      const profile = { ...zcodeCheckProfile, mode: "yolo", ownModels: false };
+      expect(await verifyProfile(profile, { start })).toMatchObject({
         ok: true,
         needsLogin: false,
       });
@@ -688,6 +706,19 @@ describe("verifyProfile", () => {
     expect(check).toMatchObject({ ok: false, needsLogin, authMethods: ["Sign in"] });
     expect(check.failure).toBe(failure);
     expect(check.error).toContain(stderr[0]);
+  });
+
+  it("reports a missing ZCode bridge as a host spawn failure, not a missing backend", async () => {
+    const check = await verifyProfile({
+      ...zcodeCheckProfile,
+      command: [join(tmpdir(), "nonexistent-agentherd-zcode-acp"), "server"],
+    });
+    expect(check).toMatchObject({
+      ok: false,
+      needsLogin: false,
+      failure: "spawn",
+      error: expect.stringMatching(/spawn.*zcode-acp.*ENOENT/i),
+    });
   });
 
   it("recognizes the ACP authentication-required code even without a useful message", async () => {

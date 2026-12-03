@@ -5,7 +5,7 @@
 
 import { join } from "node:path";
 import type { AgentProfile, Inbound, Item, Mode, Rule } from "@agentherd/protocol";
-import { DEFAULT_LOCALE } from "@agentherd/protocol";
+import { DEFAULT_LOCALE, normalizeZcodeProfile, ZCODE_PROFILE } from "@agentherd/protocol";
 import type { OutboundStep } from "@agentherd/rules";
 import { approveAppCalls, blockDeniedOfficePreflight } from "./app-calls.ts";
 import { Board } from "./board.ts";
@@ -96,6 +96,7 @@ export class Herd {
   private readonly opts: HerdOptions;
 
   constructor(opts: HerdOptions) {
+    opts = { ...opts, profiles: opts.profiles.map(normalizeZcodeProfile) };
     this.opts = opts;
     this.mode = opts.mode;
     this.texts = coreTexts(opts.locale ?? DEFAULT_LOCALE);
@@ -267,6 +268,7 @@ export class Herd {
           ...(p.ownModels === true ? { ownModels: true } : {}),
         })),
       tasks: () => this.tasks(),
+      taskProfileId: (taskId) => this.ctx.following.get(taskId)?.profile.id,
       openTasks: () => this.openTasks(),
       transcript: (taskId) => this.store.transcript(taskId),
       relayTaskId: () => this.relay()?.taskId,
@@ -331,8 +333,10 @@ export class Herd {
         turn.catch(() => {});
         return taskId;
       },
-      promptTask: (taskId, text, images) =>
-        void this.promptTask(taskId, text, images, "herder").catch(() => {}),
+      promptTask: (taskId, text, images, ownerAuthorized) =>
+        void this.runner
+          .promptTask(taskId, text, images, "herder", false, ownerAuthorized)
+          .catch(() => {}),
       renameTask: (taskId, name) => this.runner.renameTask(taskId, name),
       cancelTurn: (taskId) => this.cancelTurn(taskId),
       endTask: (taskId) => this.endTask(taskId, this.texts.endedByOwner),
@@ -478,20 +482,22 @@ export class Herd {
     await send(this.ctx, { kind: "relay", taskId, taskLabel: task.title, active: false });
   }
 
-  /**
-   * Tasks cut off by the last stop or crash: the Herder asks the owner whether to continue them,
-   * with buttons. Its answer goes to the Herder, which continues them with session_prompt. Never
-   * restarted on their own. Without a Herder nobody could act on the answer, so nothing is asked.
-   */
+  /** Offer continuation without starting work. ZCode needs a direct reply to its own notice. */
   private async askToResume(): Promise<void> {
     const ids = this.interrupted;
     this.interrupted = [];
     if (ids.length === 0) return;
     this.store.setState(INTERRUPTED_STATE, []);
-    const tasks = ids
-      .map((id) => this.ctx.following.get(id)?.task)
-      .filter((t): t is Task => t !== undefined)
-      .slice(0, RESUME_ASK_MAX);
+    const tasks: Task[] = [];
+    for (const id of ids.slice(0, RESUME_ASK_MAX)) {
+      const f = this.ctx.following.get(id);
+      if (f === undefined) continue;
+      if (f.profile.id === ZCODE_PROFILE) {
+        await say(this.ctx, this.texts.interruptedZCode(f.task.title), f.task.title, undefined, id);
+      } else {
+        tasks.push(f.task);
+      }
+    }
     if (tasks.length === 0) return;
     const t = this.texts;
     if (this.herder === undefined) {
@@ -664,6 +670,7 @@ export class Herd {
   }
 
   async stop(): Promise<void> {
+    this.runner.stopDispatch();
     await this.herder?.stop();
     this.board.stop();
     this.ctx.watchdog.stop();
@@ -680,6 +687,7 @@ export class Herd {
       if (!f.ended) await this.endTask(f.task.id, this.texts.agentherdStopped);
     }
     await this.runner.settle(STOP_SETTLE_MS);
+    await this.runner.settleLaunches();
     if (cut.length > 0) this.store.setState(INTERRUPTED_STATE, cut);
     await this.ctx.inbox.stop();
     this.ctx.outbox.stop();
