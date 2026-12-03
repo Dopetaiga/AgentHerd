@@ -71,7 +71,7 @@ export interface Script {
    */
   models?: ScriptModel[];
   /**
-   * How `session/set_mode` behaves (ZCode's confirmation, ADR 0111). Absent: the agent does
+   * How `session/set_mode` behaves (ZCode's confirmation, ADR 0112). Absent: the agent does
    * not take `session/set_mode` and answers it with an error. `confirm`: answers, then the
    * session reports the requested mode (`current_mode_update`). `silent`: answers without a
    * report. `wrong`: answers, then the session reports another mode. `error`: refuses. `hang`:
@@ -99,7 +99,7 @@ export interface Script {
   rejectModel?: boolean;
   /** The agent refuses every `session/load` (the saved session is gone). */
   failLoad?: boolean;
-  /** The version `agentInfo` reports (ADR 0111's bridge version gate). Default: "0.0.0". */
+  /** The version `agentInfo` reports (ADR 0112's bridge version gate). Default: "0.0.0". */
   agentVersion?: string;
 }
 

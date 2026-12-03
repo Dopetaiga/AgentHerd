@@ -151,7 +151,7 @@ export class TaskRunner {
       if (versionError !== undefined) throw new Error(versionError);
       f.agentSessionId = await connection.newSession(f.cwd, mcpServers(ctx, f));
       if (own && model !== undefined) await connection.setModel(f.agentSessionId, model);
-      // A profile with a required permission mode (ZCode, ADR 0111) runs nothing before the
+      // A profile with a required permission mode (ZCode, ADR 0112) runs nothing before the
       // running session confirms the mode; the catch below closes the connection otherwise.
       if (profile.mode !== undefined) {
         await connection.prepareSession(
@@ -481,7 +481,7 @@ export class TaskRunner {
     const now = ctx.clock.now().toISOString();
     for (const saved of ctx.store.tasks(limit).reverse()) {
       if (ctx.following.has(saved.task.id)) continue;
-      // A saved task stays recognizable when its agent is gone (ZCode, ADR 0111): the
+      // A saved task stays recognizable when its agent is gone (ZCode, ADR 0112): the
       // placeholder keeps the account choice, so recovery never substitutes another agent.
       const profile = ctx.opts.profiles.find((p) => p.id === saved.profileId) ?? {
         id: saved.profileId,
@@ -530,7 +530,7 @@ export class TaskRunner {
 
   /**
    * Agents to start an ended task again with: its own, then Pi, then the rest. A task on the
-   * owner's own account stays on that agent (ZCode, ADR 0111): recovery retries it, and when
+   * owner's own account stays on that agent (ZCode, ADR 0112): recovery retries it, and when
    * it cannot start the owner chooses what happens next. ZCode is never an automatic
    * substitute for another task.
    */
