@@ -9,6 +9,7 @@ import {
   guardCheck,
   massDeleteCheck,
   matchRules,
+  mentionsGitPush,
   type OutboundResult,
   type OutboundStep,
   outboundCheck,
@@ -19,6 +20,7 @@ export interface PipelineContext {
   mode: Mode;
   rules: readonly Rule[];
   home: string;
+  inTaskCopy?: boolean;
   extraGuards?: readonly ExtraGuard[];
   /** Steps leaving the Mac that the owner allowed for this task (ADR 0056). */
   allowedSteps?: readonly OutboundStep[];
@@ -37,6 +39,7 @@ export interface PipelineContext {
 export const LEAVES_MAC = "leaves the Mac: ";
 /** Reason suffix of an allowed step that asks because a pull request woke the turn (ADR 0064). */
 export const PR_TURN = " [pull request turn]";
+export const TASK_COPY_PUSH = " [task copy]";
 
 export interface PipelineResult {
   decision: Decision;
@@ -150,9 +153,31 @@ function decideUnsafe(item: Item, ctx: PipelineContext): PipelineResult {
     }
   }
   const hit = matchRules(ctx.rules, item, ctx.home);
+  const deniedByRule = hit?.action === "deny" && ctx.mode !== "observe";
+  if (
+    !deniedByRule &&
+    ctx.inTaskCopy &&
+    item.toolCall !== undefined &&
+    item.toolCall.kind !== "app"
+  ) {
+    const command = item.toolCall.command;
+    if (command !== undefined) {
+      const plans = pushPlans(command, { cwd: item.cwd, home: ctx.home });
+      if (plans?.length || mentionsGitPush(command)) {
+        return {
+          decision: escalate(
+            item,
+            "high",
+            `${LEAVES_MAC}push: pushes to a remote${TASK_COPY_PUSH}`,
+          ),
+          apply: false,
+        };
+      }
+    }
+  }
   // A step that leaves the Mac asks in every mode, unless the owner allowed it for this task.
   // Only an owner's deny rule beats it (stricter than asking); allow rules do not.
-  if (item.toolCall !== undefined && !(hit?.action === "deny" && ctx.mode !== "observe")) {
+  if (item.toolCall !== undefined && !deniedByRule) {
     const out = outboundCheck(item.toolCall);
     if (out !== undefined && !(ctx.allowedSteps ?? []).includes(out.step)) {
       return {

@@ -207,7 +207,8 @@ export class TaskRunner {
     const ws = f.workspace;
     if (ws?.kind !== "copy" || ws.root === undefined || !existsSync(ws.root)) return;
     try {
-      await this.ctx.workspaces.beforeTurn(ws);
+      await this.ctx.workspaces.beforeTurn(ws, f.task.id);
+      saveTask(this.ctx, f);
     } catch (error) {
       this.ctx.store.audit("workspace.error", {
         taskId: f.task.id,

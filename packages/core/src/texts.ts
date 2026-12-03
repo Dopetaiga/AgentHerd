@@ -3,6 +3,50 @@
 
 import type { Locale, ReportResult } from "@agentherd/protocol";
 import type { MemoryKind } from "./memory-store.ts";
+import type { PublishHold } from "./workspace.ts";
+
+const PUBLISH_HOLD_EN: Record<PublishHold, string> = {
+  "unresolved-conflict": "Resolve the task's file conflicts first.",
+  "owner-wip-at-start": "The task changed files you had already edited when it started.",
+  "owner-committed-change": "Your committed version differs from the task's baseline.",
+  "owner-working-change": "You edited the same files since the last sync.",
+  "mixed-ownership": "The task edited files on top of changes copied from your folder.",
+  "remote-moved": "The remote branch changed since the last publish.",
+  "destination-changed": "The push destination changed. Request a new approval.",
+  "denied-by-rule": "An owner rule denies this push.",
+  "owner-head-moved": "Your repository HEAD changed.",
+  "branch-exists": "The remote branch already exists.",
+  "owner-branch": "The target is your current branch or a protected default branch.",
+  "unsupported-form":
+    "Specify a configured remote and a branch explicitly: git push <remote> <branch>.",
+  "outside-copy": "The push points outside the task copy. AgentHerd only publishes from the copy.",
+  "path-conflict": "A task file and a committed file need the same path as a file and a directory.",
+  "non-regular-file": "A change includes a symlink, submodule or other unsupported file.",
+  "nothing-to-publish": "There are no new task changes to publish.",
+};
+
+const PUBLISH_HOLD_ZH: Record<PublishHold, string> = {
+  "unresolved-conflict": "请先处理任务的文件冲突。",
+  "owner-wip-at-start": "任务修改了你在任务开始前已编辑的文件。",
+  "owner-committed-change": "你提交的文件版本与任务基线不同。",
+  "owner-working-change": "上次同步后，你也编辑了这些文件。",
+  "mixed-ownership": "任务修改了从你的目录同步来的变更。",
+  "remote-moved": "远端分支在上次发布后有变动。",
+  "destination-changed": "推送目标已变更，请重新申请审批。",
+  "denied-by-rule": "owner 的规则拒绝了这次推送。",
+  "owner-head-moved": "你的仓库 HEAD 已变动。",
+  "branch-exists": "远端分支已存在。",
+  "owner-branch": "目标是你的当前分支或受保护的默认分支。",
+  "unsupported-form": "请明确指定已配置的远端和分支：git push <远端> <分支>。",
+  "outside-copy": "这条推送命令指向任务副本之外。AgentHerd 只从任务副本发布。",
+  "path-conflict": "任务文件与已提交文件在同一路径上存在文件和目录冲突。",
+  "non-regular-file": "变更涉及符号链接、子模块或其他不支持的文件。",
+  "nothing-to-publish": "没有新的任务变更可发布。",
+};
+
+function publishPaths(paths: string[] | undefined): string {
+  return paths?.length ? `\n${paths.join("\n")}` : "";
+}
 
 /** Steps that leave the Mac (ADR 0056), as the owner reads them. */ const STEPS_ZH = {
   push: "推送到远端",
@@ -172,6 +216,11 @@ export interface CoreTexts {
   leavesMac(step: string): string;
   /** An allowed step that asks because a pull request woke the turn (ADR 0064). */
   leavesMacPr(step: string): string;
+  taskCopyPush: string;
+  taskPublishTarget(remote: string, branch: string, destination: string): string;
+  taskPublished(remote: string, branch: string, files: number): string;
+  taskPublishHeld(reason: PublishHold, paths?: string[]): string;
+  taskPublishFailed(reason: "identity" | "git"): string;
   /** A card with several approvals. */
   manyWaiting(n: number): string;
   manyHint: string;
@@ -388,6 +437,17 @@ const zh: CoreTexts = {
     `会离开你的电脑：${(STEPS_ZH as Record<string, string>)[step] ?? step}，需要你确认`,
   leavesMacPr: (step) =>
     `会离开你的电脑：${(STEPS_ZH as Record<string, string>)[step] ?? step}。这一轮是 PR 上的新动静唤醒的，开任务时你给的许可这时只放行推到这个 PR 的分支，所以要你确认`,
+  taskCopyPush:
+    "任务副本包含你未提交的改动。批准后，AgentHerd 会检查并只发布任务自己的变更，原始推送会被拒绝。",
+  taskPublishTarget: (remote, branch, destination) =>
+    `发布目标：${remote}/${branch}（${destination}）`,
+  taskPublished: (remote, branch, files) =>
+    `AgentHerd 已发布 ${remote}/${branch}（${files} 个文件）。任务副本包含你未提交的改动，原始推送已拒绝。`,
+  taskPublishHeld: (reason, paths) => `未发布。\n${PUBLISH_HOLD_ZH[reason]}${publishPaths(paths)}`,
+  taskPublishFailed: (reason) =>
+    reason === "identity"
+      ? "发布失败。请在仓库中配置 Git 的 user.name 和 user.email。"
+      : "发布失败。请检查 Git 配置和远端连接。",
   manyWaiting: (n) => `${n} 个请求等你批`,
   manyHint: "可以一个个点，也可以直接回「都批」或「批 1、3」。",
   allowAll: "全部批准",
@@ -603,6 +663,18 @@ const en: CoreTexts = {
     `leaves your Mac: ${(STEPS_EN as Record<string, string>)[step] ?? step}; needs your confirmation`,
   leavesMacPr: (step) =>
     `leaves your Mac: ${(STEPS_EN as Record<string, string>)[step] ?? step}. News on the pull request woke this turn, and what you allowed at the start only covers pushing to its branch now, so it needs your confirmation`,
+  taskCopyPush:
+    "The task copy holds your uncommitted changes. If you approve, AgentHerd checks and publishes only the task's changes and refuses the original push.",
+  taskPublishTarget: (remote, branch, destination) =>
+    `Publish to ${remote}/${branch} (${destination}).`,
+  taskPublished: (remote, branch, files) =>
+    `AgentHerd published ${remote}/${branch} (${files} ${files === 1 ? "file" : "files"}). The original push was refused because the copy holds your uncommitted changes.`,
+  taskPublishHeld: (reason, paths) =>
+    `Nothing was published.\n${PUBLISH_HOLD_EN[reason]}${publishPaths(paths)}`,
+  taskPublishFailed: (reason) =>
+    reason === "identity"
+      ? "Publish failed. Set Git user.name and user.email in your repository."
+      : "Publish failed. Check Git configuration and the remote connection.",
   manyWaiting: (n) => `${n} requests waiting for you`,
   manyHint: 'Tap each one, or reply "allow all" or "allow 1, 3".',
   allowAll: "Allow all",

@@ -18,6 +18,7 @@ import type {
 } from "@agentherd/protocol";
 import { redact } from "@agentherd/rules";
 import type { Clock, Timer } from "./clock.ts";
+import { TASK_COPY_PUSH } from "./pipeline.ts";
 import type { Store } from "./store.ts";
 import { CORE_TEXTS, type CoreTexts } from "./texts.ts";
 
@@ -41,7 +42,7 @@ export const SKIP_ALL = "skip-all";
 /** The agent side of an item: answering it, once. */
 export interface Answerable {
   /** Returns false when the agent no longer waits (it was cancelled or exited). */
-  answer(answer: OwnerAnswer): boolean;
+  answer(answer: OwnerAnswer): boolean | Promise<boolean | { answered: boolean; final?: string }>;
 }
 
 interface Entry {
@@ -49,6 +50,7 @@ interface Entry {
   target: Answerable;
   reason: string;
   taskLabel?: string;
+  detail?: string;
   channelApproval: boolean;
   separateCard: boolean;
   card?: Card;
@@ -125,6 +127,7 @@ export function itemBody(
 
 /** The pipeline's reasons are English keys; show them in the owner's language. */
 function reasonText(reason: string, texts: CoreTexts): string {
+  if (reason.endsWith(TASK_COPY_PUSH)) return texts.taskCopyPush;
   if (reason === "no rule matched") return texts.noRuleMatched;
   if (reason.startsWith("guard list: ")) return texts.guardHit(reason.slice(12));
   if (reason.startsWith("mass delete: ")) return texts.massDelete;
@@ -214,6 +217,7 @@ export class Inbox {
     reason: string,
     taskLabel?: string,
     approval: boolean | "separate-card" = false,
+    detail?: string,
   ): Promise<void> {
     const queue = this.queues.get(item.sessionId) ?? [];
     this.queues.set(item.sessionId, queue);
@@ -227,6 +231,7 @@ export class Inbox {
       closing: false,
     };
     if (taskLabel !== undefined) entry.taskLabel = taskLabel;
+    if (detail !== undefined) entry.detail = detail;
     queue.push(entry);
     if (queue.length === 1) await this.show(entry);
   }
@@ -354,7 +359,7 @@ export class Inbox {
       store.audit("channel.error", { op: "send", itemId: entry.item.id });
       if (!entry.closing) {
         entry.closing = true;
-        entry.target.answer("deny");
+        await entry.target.answer("deny");
         await this.finish(entry, "expired", this.texts.expired("approval card could not be sent"));
         await this.next(entry.item.sessionId);
       }
@@ -436,7 +441,9 @@ export class Inbox {
     if (entry.closing) return;
     entry.closing = true;
     const { store, clock } = this.opts;
-    if (!entry.target.answer(answer)) {
+    const result = entry.target.answer(answer);
+    const outcome = typeof result === "boolean" ? result : await result;
+    if (!(typeof outcome === "boolean" ? outcome : outcome.answered)) {
       await this.finish(entry, "expired", this.texts.expired(this.texts.agentStoppedWaiting));
       await this.next(entry.item.sessionId);
       return;
@@ -461,7 +468,11 @@ export class Inbox {
       answer,
       by.source === "timeout" ? "timeout" : by.skipped ? "skip" : "owner",
     );
-    await this.finish(entry, "decided", final);
+    await this.finish(
+      entry,
+      "decided",
+      typeof outcome === "boolean" ? final : (outcome.final ?? final),
+    );
     await this.next(entry.item.sessionId);
   }
 
@@ -498,10 +509,13 @@ export class Inbox {
     const { secrets } = this.opts;
     const texts = this.texts;
     const [first] = card.entries as [Entry];
+    const withDetail = (entry: Entry, body: string) =>
+      entry.detail === undefined ? body : redact(`${entry.detail}\n${body}`, secrets);
     if (card.entries.length === 1) {
       const view = itemView(first.item, first.reason, secrets, texts);
       if (first.channelApproval)
         view.body = itemBody(first.item, secrets, texts, BODY_MAX_LINES, true);
+      view.body = withDetail(first, view.body);
       if (first.taskLabel !== undefined) view.taskLabel = first.taskLabel;
       if (first.final !== undefined) return { ...view, options: [], final: first.final };
       return view;
@@ -511,7 +525,10 @@ export class Inbox {
         itemId: e.item.id,
         n: i + 1,
         title: redact(e.item.title, secrets),
-        body: itemBody(e.item, secrets, texts, LINE_BODY_MAX_LINES, e.channelApproval),
+        body: withDetail(
+          e,
+          itemBody(e.item, secrets, texts, LINE_BODY_MAX_LINES, e.channelApproval),
+        ),
         risk: e.item.risk,
         reason: redact(reasonText(e.reason, texts), secrets),
         options: e.final === undefined ? options(texts).slice(0, 2) : [],

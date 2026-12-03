@@ -611,6 +611,20 @@ command (`pnpm test && git push`) or a command the parser cannot read (command s
 unbalanced quotes); a path scope checks both the paths the agent reported and the path-like
 words of the command.
 
+Git push requests from a task-copy session ask the owner even when `allowedSteps` includes
+`push` or the command changes directories. Existing owner deny rules still apply
+([ADR 0111](../adr/0111-a-task-push-publishes-a-clean-branch.md)), including when a guard asks.
+Use `git push <remote> <branch>` from inside the copy. Before approval, the card shows the
+destination resolved from the command's directory in that copy. AgentHerd checks it again from
+the same directory before pushing. If the destination cannot be confirmed, has changed, or the
+turn is cancelled before the push starts, AgentHerd does not push. The commit starts from the
+owner's committed tree and includes only changes attributed to the task, with ignored local
+files left out. AgentHerd holds unsupported pushes, pushes outside the copy, overlapping changes,
+file and directory conflicts, unresolved conflicts, protected branches, and existing branches
+it cannot verify as its own. AgentHerd always denies the original push and shows the result on
+the card.
+If the task reverts its last published change, another publish updates the remote branch.
+
 ### Reviewer
 
 - One structured-output call to the strongest model the user configured. No resident session.
