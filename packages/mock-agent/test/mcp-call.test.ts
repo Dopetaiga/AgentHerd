@@ -58,10 +58,23 @@ describe("callTool", () => {
       mkdirSync(dir, { recursive: true });
       const script = makeMcpServerScript(dir);
       const cmd = join(dir, "mcp wrapper.cmd");
-      writeFileSync(cmd, `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`);
-      const out = await callTool({ name: "test", command: cmd, args: [], env: [] }, "echo", {
-        msg: "win",
-      });
+      // cmd.exe reads a batch file in the system code page, so a UTF-8 path with characters
+      // outside it (a Chinese user name, for one) comes out garbled. The file stays ASCII:
+      // node and the script reach it through the environment.
+      writeFileSync(cmd, '@echo off\r\n"%MCP_TEST_NODE%" "%MCP_TEST_SCRIPT%" %*\r\n');
+      const out = await callTool(
+        {
+          name: "test",
+          command: cmd,
+          args: [],
+          env: [
+            { name: "MCP_TEST_NODE", value: process.execPath },
+            { name: "MCP_TEST_SCRIPT", value: script },
+          ],
+        },
+        "echo",
+        { msg: "win" },
+      );
       expect(out).toBe("echo:win");
     },
   );
