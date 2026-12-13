@@ -1,6 +1,6 @@
 # 0109. The pet plays, strolls, and has a new set of figures
 
-- Status: Accepted
+- Status: Accepted; the default for strolls in item 4 changed in [ADR 0121](0121-the-desktop-pet-stays-in-place-by-default.md).
 - Date: 2026-12-01
 - Changes: [0070](0070-a-desktop-pet.md), [0087](0087-the-pet-moves-more.md) (item 8: the pet now
   walks on its own), [0092](0092-sixteen-anime-figures.md) (the list of figures)

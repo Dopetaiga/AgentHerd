@@ -359,6 +359,20 @@ describe("Host", () => {
     expect(() => t.host.updateSettings({ mode: "auto" })).toThrow(/observe or assist/);
   });
 
+  it("keeps the pet in place by default and remembers the roaming setting", () => {
+    const { host, home } = makeHost();
+    expect(host.status().pet.roam).toBe(false);
+    writeConfig(home, { pet: { figure: "claude" } });
+    expect(host.status().pet.roam).toBe(false);
+    host.updateSettings({ pet: { roam: true } });
+    expect(host.status().pet.roam).toBe(true);
+    host.updateSettings({ pet: { roam: false } });
+    expect(host.status().pet.roam).toBe(false);
+    expect(() => host.updateSettings({ pet: { roam: "yes" as never } })).toThrow(
+      /pet.roam must be true or false/,
+    );
+  });
+
   it("shows the desktop pet by default, saves its figure and passes the owner's words on (ADR 0070)", async () => {
     const t = makeHost(true);
     expect(t.host.status().pet).toEqual(DEFAULT_PET);
@@ -451,18 +465,17 @@ describe("Host", () => {
     expect(t.host.status().pet).toMatchObject({
       onTop: "always",
       overFullscreen: false,
-      roam: true,
     });
     expect(
-      t.host.updateSettings({ pet: { onTop: "busy", overFullscreen: true, roam: false } }).pet,
-    ).toMatchObject({ onTop: "busy", overFullscreen: true, roam: false });
+      t.host.updateSettings({ pet: { onTop: "busy", overFullscreen: true } }).pet,
+    ).toMatchObject({
+      onTop: "busy",
+      overFullscreen: true,
+    });
     expect(() => t.host.updateSettings({ pet: { onTop: "never" as never } })).toThrow(
       /pet.onTop must be one of always, busy/,
     );
-    expect(() => t.host.updateSettings({ pet: { roam: "yes" as never } })).toThrow(
-      /pet.roam must be true or false/,
-    );
-    t.host.updateSettings({ pet: { onTop: "always", overFullscreen: false, roam: true } });
+    t.host.updateSettings({ pet: { onTop: "always", overFullscreen: false } });
 
     await t.host.petSay("在吗");
     const chat = t.channels[0];
