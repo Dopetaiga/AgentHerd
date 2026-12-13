@@ -105,6 +105,7 @@ export class TaskRunner {
     images: OwnerImage[] = [],
     allowed: readonly OutboundStep[] = [],
     from: PromptFrom = "owner",
+    delegatedByLiveOwner = false,
   ): Promise<{ taskId: string; turn: Promise<RunResult> }> {
     if (this.stopping) return Promise.reject(new Error("AgentHerd is stopping"));
     const abort = new AbortController();
@@ -118,6 +119,7 @@ export class TaskRunner {
       allowed,
       from,
       abort,
+      delegatedByLiveOwner,
     ).finally(() => {
       if (launch.task !== undefined) this.startingTasks.delete(launch.task);
       this.starting.delete(abort);
@@ -137,6 +139,7 @@ export class TaskRunner {
     allowed: readonly OutboundStep[],
     from: PromptFrom,
     abort: AbortController,
+    delegatedByLiveOwner: boolean,
   ): Promise<{ taskId: string; turn: Promise<RunResult> }> {
     const { signal } = abort;
     signal.throwIfAborted();
@@ -188,6 +191,7 @@ export class TaskRunner {
       offs: [],
       queue: [],
       busy: false,
+      ...(delegatedByLiveOwner && !this.stopping ? { ownerAttempt: new AbortController() } : {}),
       starting: true,
     };
     ctx.following.set(sessionId, f);
@@ -447,6 +451,8 @@ export class TaskRunner {
     if (!first && f.profile.id === ZCODE_PROFILE && from !== "owner" && !ownerAuthorized) {
       return Promise.reject(new Error("continuing a ZCode task requires the owner's message"));
     }
+    const ownerAttempt = first ? f.ownerAttempt : undefined;
+    if (!first) f.ownerAttempt?.abort();
     const forOwner = from !== "pull-request";
     const trigger = forOwner ? this.takeOwnerMessage() : undefined;
     if (forOwner) this.ctx.github()?.handed(taskId, text);
@@ -479,6 +485,7 @@ export class TaskRunner {
           resolve,
           reject,
           ...(trigger === undefined ? {} : { trigger }),
+          ...(ownerAttempt === undefined ? {} : { ownerAttempt }),
         };
         // While a turn runs, an agent that takes it reads the message at its next step (ADR 0063).
         if (first) f.queue.unshift(entry);
@@ -826,6 +833,7 @@ export class TaskRunner {
   async cancelTurn(taskId: string): Promise<void> {
     const f = this.ctx.following.get(taskId);
     if (f === undefined || f.ended) throw new Error(`task ${taskId} is not open`);
+    f.ownerAttempt?.abort();
     if (f.busy && f.connection !== undefined && f.agentSessionId !== undefined) {
       await f.connection.cancel(f.agentSessionId);
     }
@@ -848,6 +856,7 @@ export class TaskRunner {
     if (f === undefined || f.ended) return;
     const connection = f.connection;
     f.ended = true;
+    f.ownerAttempt?.abort();
     f.endedWhy = why;
     f.endedAt = ctx.clock.now().toISOString();
     f.idleTimer?.cancel();
@@ -1035,6 +1044,7 @@ export class TaskRunner {
         if (state !== "waiting-approval" && f.busy) ctx.registry.set(sessionId, "working");
       }),
       connection.on("exit", (e) => {
+        f.ownerAttempt?.abort();
         delete f.modeConfirmed;
         ctx.mcp.revoke(sessionId);
         ctx.store.audit("session.exited", { sessionId, code: e.code, signal: e.signal });
@@ -1103,6 +1113,7 @@ export class TaskRunner {
 
   stopDispatch(): void {
     this.stopping = true;
+    for (const following of this.ctx.following.values()) following.ownerAttempt?.abort();
     for (const abort of this.reopening.keys()) abort.abort(new Error("AgentHerd is stopping"));
     for (const abort of this.starting.keys()) abort.abort(new Error("AgentHerd is stopping"));
   }
@@ -1152,6 +1163,7 @@ export class TaskRunner {
       next.wake === true,
       next.trigger,
       next.from ?? "owner",
+      next.ownerAttempt,
     );
     this.turns.set(f, turn);
     try {
@@ -1390,6 +1402,7 @@ export class TaskRunner {
     wake = false,
     trigger?: MessageRef,
     from: PromptFrom = "owner",
+    ownerAttempt?: AbortController,
   ): Promise<RunResult> {
     const { ctx } = this;
     const sessionId = f.task.id;
@@ -1438,11 +1451,21 @@ export class TaskRunner {
     try {
       const blocked = this.sendError(f, connection, agentSessionId);
       if (blocked !== undefined) throw blocked;
-      const { stopReason } = await connection.prompt(
-        agentSessionId,
-        prompt,
-        images.map((i) => ({ data: i.data, mimeType: i.mimeType })),
-      );
+      const endAttempt =
+        ownerAttempt === undefined || ownerAttempt.signal.aborted || f.ended
+          ? undefined
+          : ctx.mcp.beginOwnerAttempt(sessionId, ownerAttempt);
+      let stopReason: RunResult["stopReason"];
+      try {
+        ({ stopReason } = await connection.prompt(
+          agentSessionId,
+          prompt,
+          images.map((i) => ({ data: i.data, mimeType: i.mimeType })),
+        ));
+      } finally {
+        endAttempt?.();
+        if (f.ownerAttempt === ownerAttempt) delete f.ownerAttempt;
+      }
       ctx.watchdog.turnEnded(sessionId);
       f.finished = stopReason === "end_turn";
       f.turnsEnded = (f.turnsEnded ?? 0) + 1;

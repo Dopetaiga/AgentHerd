@@ -2,6 +2,15 @@
 
 Format and rules: [ADR 0001](0001-record-architecture-decisions.md).
 
+## Mi Home experiment
+
+| ADR | Title | Status |
+| --- | --- | --- |
+| [0123](0123-mijia-uses-an-external-read-only-worker.md) | Test Mi Home reads through a separate, owner-installed worker and the shared tool catalog | Proposed; write design in 0124 |
+| [0124](0124-mijia-writes-require-exact-owner-confirmation.md) | Keep production Mi Home read-only; exercise distinct exact owner confirmation paths with inert fixtures | Proposed |
+
+## Project decisions
+
 | ADR | Title | Status |
 | --- | --- | --- |
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |

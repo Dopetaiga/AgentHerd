@@ -6,6 +6,7 @@ import { isAbsolute, join, posix, resolve, win32 } from "node:path";
 import {
   type HerderHost,
   headTail,
+  type LiveOwnerTurn,
   NOTICE_ABOUT,
   NOTICE_KINDS,
   NOTICE_LEVELS,
@@ -47,6 +48,8 @@ export interface TurnContext {
   typedText: string;
   /** The owner's images this turn; tasks started or messaged for the owner get them. */
   images: OwnerImage[];
+  /** This is never a model argument. */
+  liveOwnerTurn?: LiveOwnerTurn;
   asked: boolean;
   /** A held retry, recovered message, or handed-back task reply is not fresh owner work. */
   resumed?: boolean;
@@ -794,7 +797,7 @@ export function herderTools(
         });
         if (zcode) t.zcodeDispatched = true;
         const taskId =
-          allowed.length > 0
+          allowed.length > 0 || t.liveOwnerTurn !== undefined
             ? await host.startTask(
                 profile,
                 cwd,
@@ -802,7 +805,8 @@ export function herderTools(
                 prompt,
                 model,
                 t.images.length === 0 ? undefined : t.images,
-                allowed,
+                allowed.length === 0 ? undefined : allowed,
+                t.liveOwnerTurn,
               )
             : t.images.length === 0
               ? await host.startTask(profile, cwd, title, prompt, model)

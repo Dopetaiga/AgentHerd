@@ -6,6 +6,7 @@
 import type {
   AppView,
   DingTalkView,
+  MijiaView,
   PluginCatalogEntry,
   PluginPreview,
   RemoteHost,
@@ -87,6 +88,29 @@ export function ConnectionsPage() {
   const [dingtalkBusy, setDingtalkBusy] = useState(false);
   const [dingtalkProblem, setDingtalkProblem] = useState("");
   const dingtalkRev = useRef(0);
+
+  const [mijia, setMijia] = useState<MijiaView>();
+  const managingMijia = drawer?.kind === "mijia" || busyKey === "mijia";
+  useEffect(() => {
+    if (managingMijia) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const read = async () => {
+      const view = await call((remote) =>
+        mijia?.state === "waiting" ? remote.pollMijiaLogin() : remote.mijia(),
+      );
+      if (!active || view === undefined) return;
+      if (view.state !== mijia?.state) setMijia(view);
+      else if (view.state === "waiting" || view.state === "connected") {
+        timer = setTimeout(read, view.state === "waiting" ? 1000 : 3000);
+      }
+    };
+    void read();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [managingMijia, mijia?.state]);
 
   // Load all connection snapshots on mount.
   useEffect(() => {
@@ -258,6 +282,7 @@ export function ConnectionsPage() {
       lark,
       wecom,
       dingtalk,
+      mijia,
       obsidianVault,
       apps,
       westock,
@@ -265,7 +290,7 @@ export function ConnectionsPage() {
       feeds,
       plugins,
     }),
-    [socials, lark, wecom, dingtalk, obsidianVault, apps, westock, danjuan, feeds, plugins],
+    [socials, lark, wecom, dingtalk, mijia, obsidianVault, apps, westock, danjuan, feeds, plugins],
   );
 
   const myConnections = useMemo(() => buildMyConnections(snapshot), [snapshot]);
@@ -396,6 +421,11 @@ export function ConnectionsPage() {
           case "dingtalk":
             await runDingTalk((h) => h.disconnectDingTalk());
             return;
+          case "mijia": {
+            const next = await call((remote) => remote.disconnectMijia());
+            if (next !== undefined) setMijia(next);
+            return;
+          }
           case "obsidian": {
             const status = await call((h) => h.updateSettings({ obsidianVault: "" }));
             if (status === undefined) return;
@@ -528,6 +558,8 @@ export function ConnectionsPage() {
           dingtalkBusy={dingtalkBusy}
           dingtalkProblem={dingtalkProblem}
           onDingTalkRun={(req) => void runDingTalk(req)}
+          mijia={mijia}
+          onMijiaView={setMijia}
           onOpenSocialModal={(s) => setModal({ kind: "social", platform: s.platform })}
           onOpenLarkModal={() => setModal({ kind: "lark" })}
           onGrantLark={(areas) => setModal({ kind: "lark", grant: areas })}
