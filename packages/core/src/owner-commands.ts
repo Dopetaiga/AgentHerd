@@ -15,7 +15,7 @@ import { HERD_UI_TARGET, herdUiChoices, herdUiPlain } from "@agentherd/protocol/
 import type { Timer } from "./clock.ts";
 import { parseCommand } from "./commands.ts";
 import { type HerdContext, openTasks, say, steerable, type TaskOps } from "./herd-context.ts";
-import type { OwnerImage } from "./herder-port.ts";
+import type { LiveOwnerTurn, OwnerImage } from "./herder-port.ts";
 import { HERDER_RETRY_TARGET } from "./herder-port.ts";
 import { DEFAULT_TIMEOUT_MINUTES, type OwnerInputSource } from "./inbox.ts";
 import { MAILBOX_TARGET } from "./mailbox.ts";
@@ -54,6 +54,12 @@ export class OwnerCommands {
     this.tasks = tasks;
   }
 
+  private readonly liveTurns = new WeakSet<LiveOwnerTurn>();
+
+  consumeLiveTurn(turn: LiveOwnerTurn | undefined): boolean {
+    return turn !== undefined && this.liveTurns.delete(turn);
+  }
+
   /** Owner input from the channel or desktop. Errors are recorded rather than thrown back. */
   async handle(inbound: Inbound, source: OwnerInputSource): Promise<void> {
     const { ctx } = this;
@@ -61,6 +67,16 @@ export class OwnerCommands {
       if (inbound.from !== ctx.opts.binding.ownerId) {
         // The inbox drops and audits everything that does not come from the owner.
         await ctx.inbox.handle(inbound, source);
+        return;
+      }
+      // Reserve the owner's message before the first await, including text that answers a card.
+      if (
+        inbound.kind === "message" &&
+        source === "channel" &&
+        inbound.ref?.id.trim() &&
+        !ctx.store.claimOwnerMessage(ctx.opts.binding.ownerId, inbound.ref, ctx.clock.now())
+      ) {
+        ctx.store.audit("inbound.dropped", { reason: "duplicate-message" });
         return;
       }
       if (inbound.kind === "action") {
@@ -92,17 +108,37 @@ export class OwnerCommands {
       ) {
         return;
       }
+      let text: string;
+      let images: OwnerImage[];
+      try {
+        text = [this.cutLong(inbound.text), ...this.saveFiles(inbound.files ?? [])]
+          .filter((line) => line !== "")
+          .join("\n");
+        images = this.saveImages(inbound.images ?? []);
+      } catch {
+        ctx.store.audit("inbound.error", { reason: "message-save-failed" });
+        await say(ctx, ctx.texts.messageSaveFailed, undefined, "error", undefined, inbound.ref);
+        return;
+      }
+      // A reply to a task's message goes to that task (ADR 0043).
+      const replyTask =
+        inbound.replyTo === undefined ? undefined : ctx.store.taskOfMessage(inbound.replyTo.id);
       // The task this message starts or continues acknowledges it with a reply (ADR 0049).
       if (inbound.ref !== undefined) {
         ctx.ownerMessage = { ref: inbound.ref, at: ctx.clock.now().getTime() };
       }
-      const text = [this.cutLong(inbound.text), ...this.saveFiles(inbound.files ?? [])]
-        .filter((t) => t !== "")
-        .join("\n");
-      // A reply to a task's message goes to that task (ADR 0043).
-      const replyTask =
-        inbound.replyTo === undefined ? undefined : ctx.store.taskOfMessage(inbound.replyTo.id);
-      await this.onOwnerMessage(text, this.saveImages(inbound.images ?? []), replyTask);
+      await this.onOwnerMessage(
+        text,
+        images,
+        replyTask,
+        source === "channel" &&
+          inbound.nativeText === true &&
+          inbound.replyTo === undefined &&
+          text.trim() !== "" &&
+          text === inbound.text &&
+          (inbound.files?.length ?? 0) === 0 &&
+          (inbound.images?.length ?? 0) === 0,
+      );
     } catch (error) {
       ctx.store.audit("inbound.error", { message: (error as Error).message });
     }
@@ -245,6 +281,7 @@ export class OwnerCommands {
     text: string,
     images: OwnerImage[] = [],
     replyTask?: string,
+    nativeText = false,
   ): Promise<void> {
     const { ctx } = this;
     const command = parseCommand(text);
@@ -288,7 +325,7 @@ export class OwnerCommands {
         void this.tasks.interruptTask(relay.taskId, command.text, images).catch(() => {});
         return;
       case "herder":
-        await this.toHerder(command.text, images);
+        await this.toHerder(command.text, images, nativeText);
         return;
       case "memory":
         await say(ctx, memoryListText(ctx.store.memory, command.query, ctx.texts));
@@ -303,11 +340,13 @@ export class OwnerCommands {
         const taskId =
           replyTask !== undefined && ctx.following.has(replyTask) ? replyTask : relay?.taskId;
         if (taskId === undefined) {
-          await this.toHerder(command.text, images);
+          await this.toHerder(command.text, images, nativeText);
           return;
         }
         const f = ctx.following.get(taskId);
         ctx.store.audit(taskId === relay?.taskId ? "relay.message" : "reply.message", { taskId });
+        // Revoke before sending the notice, which can wait on the channel.
+        f?.ownerAttempt?.abort();
         // An agent that takes it reads the message at its next step; others at the turn's end.
         if (f?.busy === true)
           await say(ctx, steerable(f, "owner") ? ctx.texts.steered : ctx.texts.queued);
@@ -317,7 +356,12 @@ export class OwnerCommands {
     }
   }
 
-  private async toHerder(text: string, images: OwnerImage[] = []): Promise<void> {
+  private async toHerder(
+    text: string,
+    images: OwnerImage[] = [],
+    nativeText = false,
+  ): Promise<void> {
+    const mayDelegate = nativeText && this.asks.size === 0 && text.trim() !== "";
     // The owner wrote instead of tapping: open questions close; the message may be the answer.
     for (const askId of [...this.asks.keys()]) {
       await this.closeAsk(askId, this.ctx.texts.answeredInChat, {
@@ -327,7 +371,20 @@ export class OwnerCommands {
     }
     const herder = this.ctx.herder();
     if (herder === undefined) await say(this.ctx, this.ctx.texts.noHerder);
-    else if (images.length === 0) herder.ownerMessage(text);
+    else if (mayDelegate) {
+      let fresh = true;
+      const turn: LiveOwnerTurn = Object.freeze({
+        begin: () => {
+          if (!fresh || this.ctx.herder() !== herder) return () => {};
+          fresh = false;
+          this.liveTurns.add(turn);
+          return () => {
+            this.liveTurns.delete(turn);
+          };
+        },
+      });
+      herder.ownerMessage(text, images, false, turn);
+    } else if (images.length === 0) herder.ownerMessage(text);
     else herder.ownerMessage(text, images);
   }
 

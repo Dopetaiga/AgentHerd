@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { type AgentConnection, type StdioMcpServer, startAgent } from "@agentherd/acp-client";
-import type { AgentProfile, MessageRef } from "@agentherd/protocol";
+import type { AgentProfile, MessageRef, ToolCallInfo } from "@agentherd/protocol";
 import { bridgeVersionError } from "@agentherd/protocol";
 import type { OutboundStep } from "@agentherd/rules";
 import {
@@ -22,6 +22,7 @@ import {
 } from "./herd-context.ts";
 import type { OwnerImage } from "./herder-port.ts";
 import { LESSON_JOB } from "./memory-store.ts";
+import { noteToolCall, type OutsideAction, unsureNote } from "./outside-actions.ts";
 import { ownerAgentName, requiresOwnerRequest } from "./owner-request.ts";
 import { ACK_WORDS_MAX, tooLong } from "./owner-text.ts";
 import { onPermission } from "./permission.ts";
@@ -105,6 +106,7 @@ export class TaskRunner {
     images: OwnerImage[] = [],
     allowed: readonly OutboundStep[] = [],
     from: PromptFrom = "owner",
+    delegatedByLiveOwner = false,
   ): Promise<{ taskId: string; turn: Promise<RunResult> }> {
     if (this.stopping) return Promise.reject(new Error("AgentHerd is stopping"));
     const abort = new AbortController();
@@ -118,6 +120,7 @@ export class TaskRunner {
       allowed,
       from,
       abort,
+      delegatedByLiveOwner,
     ).finally(() => {
       if (launch.task !== undefined) this.startingTasks.delete(launch.task);
       this.starting.delete(abort);
@@ -137,6 +140,7 @@ export class TaskRunner {
     allowed: readonly OutboundStep[],
     from: PromptFrom,
     abort: AbortController,
+    delegatedByLiveOwner: boolean,
   ): Promise<{ taskId: string; turn: Promise<RunResult> }> {
     const { signal } = abort;
     signal.throwIfAborted();
@@ -188,6 +192,7 @@ export class TaskRunner {
       offs: [],
       queue: [],
       busy: false,
+      ...(delegatedByLiveOwner && !this.stopping ? { ownerAttempt: new AbortController() } : {}),
       starting: true,
     };
     ctx.following.set(sessionId, f);
@@ -450,12 +455,18 @@ export class TaskRunner {
       const name = ownerAgentName(f.profile.id);
       return Promise.reject(new Error(`continuing a ${name} task requires the owner's message`));
     }
+    const ownerAttempt = first ? f.ownerAttempt : undefined;
+    if (!first) f.ownerAttempt?.abort();
     const forOwner = from !== "pull-request";
     const trigger = forOwner ? this.takeOwnerMessage() : undefined;
     if (forOwner) this.ctx.github()?.handed(taskId, text);
     // Pull request news that waited for the owner goes along with their message (ADR 0062).
     const held = forOwner ? this.ctx.github()?.ownerWrote(taskId) : undefined;
-    const prompt = held === undefined ? text : `${text}\n\n${held}`;
+    // Steps nobody saw end go along once, so the task checks before doing them again (ADR 0115).
+    const unsure = this.untoldUnsure(taskId);
+    const prompt = [text, held, unsure.length === 0 ? undefined : unsureNote(unsure)]
+      .filter((part) => part !== undefined)
+      .join("\n\n");
     // An ended task (also one from before a restart) is started again (ADR 0039).
     if (f.ended && f.reopening === undefined) {
       const abort = new AbortController();
@@ -469,6 +480,7 @@ export class TaskRunner {
     const queue = (): Promise<RunResult> => {
       if (this.stopping) return Promise.reject(new Error("AgentHerd is stopping"));
       if (f.ended) return Promise.reject(new Error(`task ${taskId} is not open`));
+      this.toldUnsure(taskId, unsure);
       return new Promise<RunResult>((resolve, reject) => {
         const entry: QueuedPrompt = {
           text: prompt,
@@ -477,6 +489,7 @@ export class TaskRunner {
           resolve,
           reject,
           ...(trigger === undefined ? {} : { trigger }),
+          ...(ownerAttempt === undefined ? {} : { ownerAttempt }),
         };
         // While a turn runs, an agent that takes it reads the message at its next step (ADR 0063).
         if (first) f.queue.unshift(entry);
@@ -824,6 +837,7 @@ export class TaskRunner {
   async cancelTurn(taskId: string): Promise<void> {
     const f = this.ctx.following.get(taskId);
     if (f === undefined || f.ended) throw new Error(`task ${taskId} is not open`);
+    f.ownerAttempt?.abort();
     if (f.busy && f.connection !== undefined && f.agentSessionId !== undefined) {
       await f.connection.cancel(f.agentSessionId);
     }
@@ -846,6 +860,7 @@ export class TaskRunner {
     if (f === undefined || f.ended) return;
     const connection = f.connection;
     f.ended = true;
+    f.ownerAttempt?.abort();
     f.endedWhy = why;
     f.endedAt = ctx.clock.now().toISOString();
     f.idleTimer?.cancel();
@@ -997,6 +1012,12 @@ export class TaskRunner {
         if (u.type === "tool_call_update" && u.toolCallId !== undefined && u.status !== undefined) {
           ctx.store.setToolStatus(sessionId, u.toolCallId, u.status);
         }
+        if (
+          (u.type === "tool_call" || u.type === "tool_call_update") &&
+          u.toolCallId !== undefined
+        ) {
+          this.noteOutside(f, u.toolCallId, u.toolCall, u.status);
+        }
         if (u.type === "tool_call" && u.toolCall !== undefined) {
           f.turn.toolCalls += 1;
           // The report itself arrives on mcp.sock (1 hop) while ACP `tool_call` travels 2 hops, so
@@ -1027,9 +1048,19 @@ export class TaskRunner {
         if (state !== "waiting-approval" && f.busy) ctx.registry.set(sessionId, "working");
       }),
       connection.on("exit", (e) => {
+        f.ownerAttempt?.abort();
         delete f.modeConfirmed;
         ctx.mcp.revoke(sessionId);
         ctx.store.audit("session.exited", { sessionId, code: e.code, signal: e.signal });
+        // A command still running when its agent is gone may or may not have happened (ADR 0115).
+        try {
+          ctx.store.actions.unsureStarted(ctx.clock.now().toISOString(), sessionId);
+        } catch (error) {
+          ctx.store.audit("actions.error", {
+            taskId: sessionId,
+            message: (error as Error).message,
+          });
+        }
         if (f.busy) {
           ctx.watchdog.exited(sessionId, ctx.texts.exited(String(e.code ?? e.signal)));
         }
@@ -1039,8 +1070,54 @@ export class TaskRunner {
     ];
   }
 
+  private untoldUnsure(taskId: string): OutsideAction[] {
+    try {
+      return this.ctx.store.actions.untold(taskId, "agent");
+    } catch (error) {
+      this.ctx.store.audit("actions.error", { taskId, message: (error as Error).message });
+      return [];
+    }
+  }
+
+  private toldUnsure(taskId: string, actions: readonly OutsideAction[]): void {
+    if (actions.length === 0) return;
+    try {
+      this.ctx.store.actions.told(
+        actions.map((a) => a.id),
+        "agent",
+      );
+    } catch (error) {
+      this.ctx.store.audit("actions.error", { taskId, message: (error as Error).message });
+    }
+  }
+
+  /** Records outside steps the agent reports (ADR 0115). Bookkeeping: a failure is only audited. */
+  private noteOutside(
+    f: Following,
+    toolCallId: string,
+    call: ToolCallInfo | undefined,
+    status: string | undefined,
+  ): void {
+    try {
+      noteToolCall(this.ctx.store.actions, {
+        taskId: f.task.id,
+        toolCallId,
+        ...(call === undefined ? {} : { call }),
+        ...(status === undefined ? {} : { status }),
+        inTaskCopy: f.workspace?.kind === "copy",
+        at: this.ctx.clock.now().toISOString(),
+      });
+    } catch (error) {
+      this.ctx.store.audit("actions.error", {
+        taskId: f.task.id,
+        message: (error as Error).message,
+      });
+    }
+  }
+
   stopDispatch(): void {
     this.stopping = true;
+    for (const following of this.ctx.following.values()) following.ownerAttempt?.abort();
     for (const abort of this.reopening.keys()) abort.abort(new Error("AgentHerd is stopping"));
     for (const abort of this.starting.keys()) abort.abort(new Error("AgentHerd is stopping"));
   }
@@ -1090,6 +1167,7 @@ export class TaskRunner {
       next.wake === true,
       next.trigger,
       next.from ?? "owner",
+      next.ownerAttempt,
     );
     this.turns.set(f, turn);
     try {
@@ -1329,6 +1407,7 @@ export class TaskRunner {
     wake = false,
     trigger?: MessageRef,
     from: PromptFrom = "owner",
+    ownerAttempt?: AbortController,
   ): Promise<RunResult> {
     const { ctx } = this;
     const sessionId = f.task.id;
@@ -1377,11 +1456,21 @@ export class TaskRunner {
     try {
       const blocked = this.sendError(f, connection, agentSessionId);
       if (blocked !== undefined) throw blocked;
-      const { stopReason } = await connection.prompt(
-        agentSessionId,
-        prompt,
-        images.map((i) => ({ data: i.data, mimeType: i.mimeType })),
-      );
+      const endAttempt =
+        ownerAttempt === undefined || ownerAttempt.signal.aborted || f.ended
+          ? undefined
+          : ctx.mcp.beginOwnerAttempt(sessionId, ownerAttempt);
+      let stopReason: RunResult["stopReason"];
+      try {
+        ({ stopReason } = await connection.prompt(
+          agentSessionId,
+          prompt,
+          images.map((i) => ({ data: i.data, mimeType: i.mimeType })),
+        ));
+      } finally {
+        endAttempt?.();
+        if (f.ownerAttempt === ownerAttempt) delete f.ownerAttempt;
+      }
       ctx.watchdog.turnEnded(sessionId);
       f.finished = stopReason === "end_turn";
       f.turnsEnded = (f.turnsEnded ?? 0) + 1;

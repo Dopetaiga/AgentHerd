@@ -265,6 +265,31 @@ export function Pet() {
   const resizing = useRef<{ grip: Grip; x: number; y: number; start: ChatSize } | undefined>(
     undefined,
   );
+  const closeFolds = useRef(false);
+  const closePanel = () => {
+    clearTimeout(clickTimer.current);
+    openRef.current = false;
+    setOpen(false);
+    if (!closeFolds.current) return;
+    closeFolds.current = false;
+    setCollapsed(true);
+    folded.current = true;
+    localStorage.setItem(COLLAPSED_KEY, "1");
+  };
+  const closePanelRef = useRef(closePanel);
+  closePanelRef.current = closePanel;
+  const toggleFromFigure = () => {
+    if (openRef.current) {
+      if (closeFolds.current) {
+        closeFolds.current = false;
+        localStorage.setItem(COLLAPSED_KEY, "0");
+      }
+      closePanel();
+    } else {
+      openRef.current = true;
+      setOpen(true);
+    }
+  };
 
   const mood: Mood = moodOf({
     view,
@@ -343,15 +368,14 @@ export function Pet() {
     // The menu and notifications open a page; only the talk shortcut toggles it.
     const offShow = bridge.pet?.onShow?.((next, toggle) => {
       if (toggle && openRef.current && !folded.current && tabRef.current === next) {
-        openRef.current = false;
-        setOpen(false);
+        closePanelRef.current();
         return;
       }
       openRef.current = true;
       tabRef.current = next;
       setCollapsed(false);
       folded.current = false;
-      localStorage.setItem(COLLAPSED_KEY, "0");
+      if (!closeFolds.current) localStorage.setItem(COLLAPSED_KEY, "0");
       setTabState(next);
       localStorage.setItem(TAB_KEY, next);
       if (next === "chat") setChatUnread(0);
@@ -441,7 +465,7 @@ export function Pet() {
 
   // Autonomous roaming only runs when awake, calm, free on the desktop and untouched.
   const roamAllowed =
-    settings?.roam !== false &&
+    settings?.roam === true &&
     !open &&
     !hover &&
     !dragging &&
@@ -733,8 +757,6 @@ export function Pet() {
     });
   };
 
-  const close = () => setOpen(false);
-
   // Pointed at, it waves; not again within six seconds.
   const onFigureEnter = () => {
     const t = Date.now();
@@ -758,7 +780,7 @@ export function Pet() {
       clearTimeout(clickTimer.current);
       clickTimer.current = setTimeout(() => {
         clickTimer.current = undefined;
-        setOpen((x) => !x);
+        toggleFromFigure();
       }, DOUBLE_CLICK_MS);
       return;
     }
@@ -816,12 +838,8 @@ export function Pet() {
     setCollapsed(value);
     folded.current = value;
     localStorage.setItem(COLLAPSED_KEY, value ? "1" : "0");
-    if (value) close();
-    else {
-      // Unfolding shows what came meanwhile.
-      if (unread > 0) setOpen(true);
-      setUnread(0);
-    }
+    if (value) closePanel();
+    else setUnread(0);
   };
 
   const send = async () => {
@@ -897,6 +915,22 @@ export function Pet() {
     if (next === "chat") setChatUnread(0);
   };
 
+  /**
+   * One click (or Enter/Space) on the folded pet: the whole pet on the conversation, ready to type
+   * in. The pet stays folded on restart unless the owner chooses the full figure (issue #134).
+   */
+  const openFromDot = () => {
+    closeFolds.current = true;
+    openRef.current = true;
+    tabRef.current = "chat";
+    setTab("chat");
+    setCollapsed(false);
+    folded.current = false;
+    setUnread(0);
+    setOpen(true);
+    setTimeout(() => inputEl.current?.focus(), 60);
+  };
+
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     // Tab takes the Herder's guess at what the owner says next; it is never sent by itself (ADR 0084).
     if (e.key === "Tab" && suggestion !== undefined && !e.shiftKey) {
@@ -908,7 +942,7 @@ export function Pet() {
       e.preventDefault();
       void send();
     }
-    if (e.key === "Escape") close();
+    if (e.key === "Escape") closePanel();
   };
 
   const figureInfo = figureOf(figure);
@@ -1004,16 +1038,22 @@ export function Pet() {
         <button
           type="button"
           className="pet-dot"
-          aria-label="展开桌宠"
+          aria-label="打开和主管的对话"
           onMouseEnter={() => setHover(true)}
           onMouseLeave={() => setHover(false)}
-          title={quiet === undefined ? "展开" : `展开（${quiet}）`}
+          title={quiet === undefined ? "打开对话" : `打开对话（${quiet}）`}
           onPointerDown={onPointerDown}
           onPointerEnter={onFigureEnter}
           onPointerMove={onPointerMove}
-          onPointerUp={() => finishDrag(() => fold(false))}
+          onPointerUp={() => finishDrag(openFromDot)}
           onPointerCancel={() => finishDrag()}
           onLostPointerCapture={() => finishDrag()}
+          onKeyDown={(e) => {
+            if ((e.key === "Enter" || e.key === " ") && !e.repeat) {
+              e.preventDefault();
+              openFromDot();
+            }
+          }}
           style={{
             width: DOT,
             height: DOT,
@@ -1262,7 +1302,7 @@ export function Pet() {
               className="pet-icon"
               aria-label="收起对话"
               title="收起"
-              onClick={close}
+              onClick={closePanel}
             >
               ✕
             </button>
@@ -1341,7 +1381,10 @@ export function Pet() {
           onPointerCancel={() => finishDrag()}
           onLostPointerCapture={() => finishDrag()}
           onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") setOpen((x) => !x);
+            if ((e.key === "Enter" || e.key === " ") && !e.repeat) {
+              e.preventDefault();
+              toggleFromFigure();
+            }
           }}
           data-art={edgeGrip ? (ownGrip ? "pose" : "frame") : undefined}
           data-tilt={edgeGrip && !ownGrip ? GRIP_TILT : undefined}

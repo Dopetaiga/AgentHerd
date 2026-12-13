@@ -7,7 +7,7 @@
 [![macOS | Windows](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-111)](docs/spec/02-architecture.md) [![Feishu / Lark](https://img.shields.io/badge/chat-Feishu%20%2F%20Lark-3370ff)](docs/spec/05-channels.md) [![ACP](https://img.shields.io/badge/protocol-ACP-6b5bd6)](https://agentclientprotocol.com) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)<br>
 [![agent: Pi](https://img.shields.io/badge/agent-Pi-444)](https://github.com/earendil-works/pi) [![agent: Codex](https://img.shields.io/badge/agent-Codex-444)](https://github.com/openai/codex) [![agent: Claude Code](https://img.shields.io/badge/agent-Claude%20Code-444)](https://github.com/anthropics/claude-code) [![agent: Antigravity](https://img.shields.io/badge/agent-Antigravity-444)](https://antigravity.google) [![agent: ZCode](https://img.shields.io/badge/agent-ZCode-444)](https://github.com/william0wang/zcode-acp)
 
-[一个例子](#一个例子) · [能做什么](#能做什么) · [支持的 Agent](#支持的-agent) · [开始使用](#开始使用) · [文档](#文档)
+[一个例子](#一个例子) · [能做什么](#能做什么) · [支持的 Agent](#支持的-agent) · [开始使用](#开始使用) · [文档](#文档) · [参与贡献](#参与贡献)
 
 </div>
 
@@ -52,7 +52,7 @@ AgentHerd 是一个桌面 App，让 Pi、Codex、Claude Code、Antigravity 和 Z
 - **信箱。** 比如「盯一下 openai/codex 的新 issue」。GitHub 仓库、RSS、Hacker News 搜索、你自己写的脚本，还有定时的事，都由代码按时去看，有新东西才交给主管。要紧的马上告诉你，其余的留到早上汇总。
 - **飞书文档和日程。** 用官方 lark-cli 登录一次，任务就能读你的文档、表格和日程，结果写成新文档；改已有的东西会先问你。
 - **插件。** 能装 Claude Code 插件和 Gemini CLI 扩展。装之前先给你看它会运行什么。
-- **记忆。** 主管记得怎么称呼你、你在做什么，也记得你纠正过它的地方。在「记忆」页能看能改。
+- **记忆。** 主管记得怎么称呼你、你是做什么的、你的项目，也记得你纠正过它的地方。在「记忆」页能看能改。
 
 ## 支持的 Agent
 
@@ -106,6 +106,12 @@ node packages/cli/bin/agentherd.ts start
 ## 文档
 
 [产品](docs/spec/01-product.md) · [架构](docs/spec/02-architecture.md) · [Agent](docs/spec/03-agents.md) · [主管](docs/spec/04-herder.md) · [渠道](docs/spec/05-channels.md) · [安全](docs/spec/06-security.md) · [ADR](docs/adr/README.md) · [参考项目](docs/references.md) · [AGENTS.md](AGENTS.md)
+
+## 参与贡献
+
+新增功能（`feat`）必须先提交 [Feature Issue](https://github.com/zszz3/AgentHerd/issues/new?template=feature.yml)，等维护者或项目协作者在 Issue 中明确同意后，才能开始开发或提交 PR。
+
+Bug 修复（`fix`）、文档完善（`docs`）等不涉及新增功能的改动不受此限制。详见[贡献指南](CONTRIBUTING.md)。
 
 ## 许可证
 

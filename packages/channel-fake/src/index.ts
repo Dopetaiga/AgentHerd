@@ -1,12 +1,14 @@
 // An in-memory Channel for tests. It records what AgentHerd sends and lets a test act as the
 // owner (or as someone else) through `tap` and `say`.
 
+import { randomUUID } from "node:crypto";
 import type {
   Channel,
   ChannelBinding,
   ChannelCapability,
   InboundSink,
   MessageRef,
+  SendOptions,
   SetupUI,
   View,
 } from "@agentherd/protocol";
@@ -17,17 +19,22 @@ export interface SentMessage {
   view: View;
   history: View[];
   pinned: boolean;
+  /** The key it was sent with (ADR 0115). */
+  key?: string;
 }
 
 export class FakeChannel implements Channel {
   readonly id = "fake";
+  readonly exactApproval = true;
   readonly capabilities: ChannelCapability[] = ["buttons", "free-text", "update-message", "pin"];
   readonly messages: SentMessage[] = [];
   /** References of the messages the test sent to AgentHerd, in order. */
   readonly received: MessageRef[] = [];
+  /** Keys that came again and sent nothing. */
+  readonly repeats: string[] = [];
+  private readonly keyed = new Map<string, MessageRef>();
   private sink: InboundSink | null = null;
   private next = 1;
-  private nextIn = 1;
   private waiters: { match: (m: SentMessage) => boolean; resolve: (m: SentMessage) => void }[] = [];
 
   private readonly ownerId: string;
@@ -49,10 +56,24 @@ export class FakeChannel implements Channel {
     this.sink = null;
   }
 
-  async send(view: View): Promise<MessageRef> {
+  /** A repeat of a key gets the first message back and sends nothing, like Feishu (ADR 0115). */
+  async send(view: View, opts?: SendOptions): Promise<MessageRef> {
+    const key = opts?.key;
+    const earlier = key === undefined ? undefined : this.keyed.get(key);
+    if (earlier !== undefined) {
+      this.repeats.push(key as string);
+      return earlier;
+    }
     const ref = { channelId: this.id, id: `m${this.next++}` };
-    const message: SentMessage = { ref, view, history: [view], pinned: false };
+    const message: SentMessage = {
+      ref,
+      view,
+      history: [view],
+      pinned: false,
+      ...(key === undefined ? {} : { key }),
+    };
     this.messages.push(message);
+    if (key !== undefined) this.keyed.set(key, ref);
     this.notify(message);
     return ref;
   }
@@ -70,21 +91,39 @@ export class FakeChannel implements Channel {
 
   /** Taps a button on an item card. */
   async tap(target: string, action: string, from = this.ownerId): Promise<void> {
-    await this.deliver({ kind: "action", target, action, from });
+    const cardRef = this.messages.find(
+      ({ view }) =>
+        view.kind === "item" && view.itemId === target && view.exactApproval !== undefined,
+    )?.ref;
+    await this.deliver({
+      kind: "action",
+      target,
+      action,
+      from,
+      ...(cardRef === undefined ? {} : { cardRef }),
+    });
   }
 
   /** Sends a text message to AgentHerd. Its reference is added to `received`. */
   async say(text: string, from = this.ownerId): Promise<void> {
-    await this.deliver({ kind: "message", text, from, ref: this.inboundRef() });
+    await this.deliver({ kind: "message", nativeText: true, text, from, ref: this.inboundRef() });
   }
 
   /** Sends a text message that replies to one AgentHerd sent. */
   async reply(to: MessageRef, text: string, from = this.ownerId): Promise<void> {
-    await this.deliver({ kind: "message", text, from, ref: this.inboundRef(), replyTo: to });
+    await this.deliver({
+      kind: "message",
+      nativeText: true,
+      text,
+      from,
+      ref: this.inboundRef(),
+      replyTo: to,
+    });
   }
 
   private inboundRef(): MessageRef {
-    const ref = { channelId: this.id, id: `in${this.nextIn++}` };
+    // A fresh channel after a restart still writes to the same history of received messages.
+    const ref = { channelId: this.id, id: randomUUID() };
     this.received.push(ref);
     return ref;
   }

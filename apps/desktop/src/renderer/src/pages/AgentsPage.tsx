@@ -1,11 +1,11 @@
-// Agent: the coding agents AgentHerd picks from (Codex for GPT models, Claude Code for hard coding
+// Agent: the coding agents AgentHerd picks from (Codex for supported GPT models, Claude Code for hard coding
 // work, Pi for the rest). Pi and Codex ship inside the app (ADR 0067). Claude Code uses the
 // owner's own `claude`; without one, 下载 fetches the version AgentHerd is adapted to (ADR 0069).
 // Antigravity is the owner's own `agy` with its own Google sign-in and models, used only when the
 // owner names it (ADR 0104); DeepSeek Harness is the owner's own DSH app, the same way (ADR 0106).
 // ZCode is the owner's own zcode-acp bridge with its own account and backend, also only on
 // request; AgentHerd verifies its session mode before work (ADR 0112).
-// Qwen Code is the owner's own `qwen`, started in its `default` approval mode (ADR 0117).
+// Qwen Code is the owner's own `qwen`, started in its `default` approval mode (ADR 0125).
 // Nothing is updated here. 验证 starts one once to prove it works.
 
 import type { AgentCheck, AgentView } from "@agentherd/host/api";
@@ -25,7 +25,7 @@ import { call, useApp } from "../store";
 
 const DESCRIPTIONS: Record<string, string> = {
   pi: "轻量的开源编程 Agent。简单的任务用它跑。",
-  codex: "OpenAI 的 Codex。GPT 模型用它跑；跑不起来就换 Pi。",
+  codex: "OpenAI 的 Codex。GPT 模型优先用它跑，跑不起来就换 Pi。订阅模型直接用 Pi。",
   claude:
     "Anthropic 的 Claude Code。复杂的编程任务用它，配你模型页里 Anthropic 接口的模型（不用登录 Claude 账号）；跑不起来就换 Pi。",
   antigravity:
@@ -281,8 +281,8 @@ export function AgentsPage() {
         title="编程 Agent"
         hint={
           ready === 0
-            ? "不用选 Agent：GPT 模型用 Codex，复杂的编程任务用 Claude Code，其余用 Pi。Pi 和 Codex 跟着 App 装好；Claude Code 用你电脑上的，没有再下载。Antigravity 用你自己装的 agy，DeepSeek Harness 用你装的 DSH 桌面版，ZCode 用你自己装的 zcode-acp 桥，Qwen Code 用你自己装的 qwen，都只在你点名时用。"
-            : `${ready} 个可以用。不用选：GPT 模型用 Codex，复杂的编程任务用 Claude Code，其余用 Pi。Pi 和 Codex 跟着 App 装好；Claude Code 用你电脑上的，没有再下载。Antigravity 用你自己装的 agy，DeepSeek Harness 用你装的 DSH 桌面版，ZCode 用你自己装的 zcode-acp 桥，Qwen Code 用你自己装的 qwen，都只在你点名时用。`
+            ? "不用选 Agent：订阅模型用 Pi，其他 GPT 模型优先用 Codex，复杂的编程任务用 Claude Code，其余用 Pi。Pi 和 Codex 跟着 App 装好；Claude Code 用你电脑上的，没有再下载。Antigravity 用你自己装的 agy，DeepSeek Harness 用你装的 DSH 桌面版，ZCode 用你自己装的 zcode-acp 桥，Qwen Code 用你自己装的 qwen，都只在你点名时用。"
+            : `${ready} 个可以用。不用选：订阅模型用 Pi，其他 GPT 模型优先用 Codex，复杂的编程任务用 Claude Code，其余用 Pi。Pi 和 Codex 跟着 App 装好；Claude Code 用你电脑上的，没有再下载。Antigravity 用你自己装的 agy，DeepSeek Harness 用你装的 DSH 桌面版，ZCode 用你自己装的 zcode-acp 桥，Qwen Code 用你自己装的 qwen，都只在你点名时用。`
         }
       >
         <Group>

@@ -133,6 +133,9 @@ export interface Bridge {
   onEvent(listener: (event: HostEvent) => void): () => void;
   /** Whether main is connected to the host process. */
   onConnection(listener: (connected: boolean) => void): () => void;
+  mijiaControl?: import("@agentherd/host/api").MijiaDesktopBridge;
+  /** A private desktop document or owned Host changed; discard earlier UI state. */
+  onMijiaControlChange?(listener: () => void): () => void;
   /**
    * The pet's global shortcuts (ADR 0080): which work, and a pause while the settings page records
    * a new one. Missing in older builds.

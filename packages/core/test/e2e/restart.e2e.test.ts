@@ -154,6 +154,8 @@ describe("E2E-RESTART", () => {
     { id: "qwen", name: "Qwen Code" },
   ])("offers direct owner continuation for a cut-off $name task", async (agent) => {
     const store = crashedStore(agent);
+    const title = "Gmail: Send email";
+    store.actions.start({ taskId: "busy-1", kind: "app", title, at: AT });
     const { channel, herd } = herdOn(store, {
       agent,
       script: 'agent_version: "0.95.1"\nset_mode: confirm\nturns:\n  - - message: continued\n',
@@ -163,6 +165,8 @@ describe("E2E-RESTART", () => {
       .ofKind("text")
       .find((message) => message.view.text.includes(`${agent.name} 任务「Fix the build」`));
     if (notice === undefined) throw new Error(`no ${agent.name} continuation notice`);
+    expect(notice.view.text).toContain(T.unsureLine(title));
+    expect(store.actions.untold("busy-1", "owner")).toEqual([]);
     expect(channel.ofKind("ask")[0]?.view.text).not.toContain("Fix the build");
     expect(herd.openTasks()).toEqual([]);
     await channel.reply(notice.ref, "Continue the build");

@@ -7,7 +7,7 @@ English · [简体中文](README.zh-CN.md)
 [![macOS | Windows](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-111)](docs/spec/02-architecture.md) [![Feishu / Lark](https://img.shields.io/badge/chat-Feishu%20%2F%20Lark-3370ff)](docs/spec/05-channels.md) [![ACP](https://img.shields.io/badge/protocol-ACP-6b5bd6)](https://agentclientprotocol.com) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)<br>
 [![agent: Pi](https://img.shields.io/badge/agent-Pi-444)](https://github.com/earendil-works/pi) [![agent: Codex](https://img.shields.io/badge/agent-Codex-444)](https://github.com/openai/codex) [![agent: Claude Code](https://img.shields.io/badge/agent-Claude%20Code-444)](https://github.com/anthropics/claude-code) [![agent: Antigravity](https://img.shields.io/badge/agent-Antigravity-444)](https://antigravity.google) [![agent: ZCode](https://img.shields.io/badge/agent-ZCode-444)](https://github.com/william0wang/zcode-acp)
 
-[An example](#an-example) · [What it does](#what-it-does) · [Agents](#agents) · [Get started](#get-started) · [Docs](#docs)
+[An example](#an-example) · [What it does](#what-it-does) · [Agents](#agents) · [Get started](#get-started) · [Docs](#docs) · [Contributing](#contributing)
 
 </div>
 
@@ -52,7 +52,7 @@ Click the pet in the corner of your screen to tell the Herder what you want. The
 - **A mailbox.** "Keep an eye on new issues in openai/codex." A GitHub repository, an RSS feed, a Hacker News search, your own script and timers are looked at by code on their own clock; only new things reach the Herder. What matters now reaches you now; the rest waits for a morning digest.
 - **Your Feishu docs and calendar.** Sign in once with the official lark-cli and tasks read your docs, sheets and calendar and write results as new docs. Changing existing things asks you.
 - **Plugins.** Install Claude Code plugins and Gemini CLI extensions. You see what they run before you install.
-- **Memory.** The Herder remembers what to call you, what you work on, and what you corrected. You can see and edit it on the Memory page.
+- **Memory.** The Herder remembers what to call you, who you are, your projects, and what you corrected. You can see and edit it on the Memory page.
 
 ## Agents
 
@@ -106,6 +106,12 @@ Run one task with `run --profile pi /tmp/demo "Create out.txt containing hello"`
 ## Docs
 
 [Product](docs/spec/01-product.md) · [Architecture](docs/spec/02-architecture.md) · [Agents](docs/spec/03-agents.md) · [Herder](docs/spec/04-herder.md) · [Channels](docs/spec/05-channels.md) · [Security](docs/spec/06-security.md) · [ADRs](docs/adr/README.md) · [References](docs/references.md) · [AGENTS.md](AGENTS.md)
+
+## Contributing
+
+For a new feature (`feat`), open a [Feature Issue](https://github.com/zszz3/AgentHerd/issues/new?template=feature.yml) first. Wait for a maintainer or project collaborator to explicitly approve it in the issue before you start development or open a PR.
+
+Bug fixes (`fix`), documentation (`docs`) and other changes that do not add a feature are exempt. See the [contribution guide](CONTRIBUTING.md).
 
 ## License
 

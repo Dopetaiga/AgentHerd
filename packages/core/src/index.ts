@@ -65,6 +65,7 @@ export type {
   HerderRequestRecord,
   HerderSuggestion,
   HerderTurnRole,
+  LiveOwnerTurn,
   OwnerImage,
   VoiceRequest,
 } from "./herder-port.ts";
@@ -131,7 +132,9 @@ export {
   SEEN_KEEP,
 } from "./mailbox-store.ts";
 export type {
+  AppToolAttempt,
   AppToolInfo,
+  AppToolPreflight,
   AppTools,
   GatewayOptions,
   HerdReport,
@@ -143,6 +146,14 @@ export {
   HERD_REPORT_TOOL,
   HIDDEN_META,
   McpGateway,
+  MIJIA_CAPABILITIES,
+  MIJIA_LIST,
+  MIJIA_RUN_ACTION,
+  MIJIA_RUN_SCENE,
+  MIJIA_SCENES,
+  MIJIA_SET_PROPERTY,
+  MIJIA_STATUS,
+  MIJIA_TOOLS,
   MULTI_EXECUTE,
   parseReport,
   REPORT_SUMMARY_MAX,
@@ -153,9 +164,14 @@ export {
   BODY_MAX_CHARS,
   CASE_JOB,
   type Completer,
+  cleanExamples,
   cosine,
   DREAM_JOB,
+  DROPPED_PROFILE_FIELDS,
+  deleteDroppedProfileFields,
   type Embedder,
+  EXAMPLE_MAX_CHARS,
+  EXAMPLES_MAX,
   JOB_RETRY_MS,
   LESSON_JOB,
   MEMORY_KINDS,
@@ -212,6 +228,13 @@ export {
   noticeLevels,
   setNoticeLevel,
 } from "./notices.ts";
+export {
+  ActionStore,
+  type OutsideAction,
+  type OutsideActionEnd,
+  type OutsideActionKind,
+  type OutsideActionState,
+} from "./outside-actions.ts";
 export { OWNER_TEXT_MAX } from "./owner-commands.ts";
 export {
   type OwnerAgent,

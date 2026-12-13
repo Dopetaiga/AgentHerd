@@ -15,6 +15,7 @@ import type {
   InboundSink,
   Locale,
   MessageRef,
+  SendOptions,
   SetupUI,
   View,
 } from "@agentherd/protocol";
@@ -85,7 +86,10 @@ class Drawing {
     this.view = view;
     this.locale = locale;
     this.images = images;
-    this.fallback = plainHerdUiView(view, CARD_TEXTS[locale]);
+    this.fallback =
+      view.kind === "item" && view.exactApproval !== undefined
+        ? null
+        : plainHerdUiView(view, CARD_TEXTS[locale]);
     this.plain = plain && this.fallback !== null;
   }
 
@@ -95,15 +99,29 @@ class Drawing {
     return renderCard(this.view, this.locale, this.images);
   }
 
-  async put<T>(put: (card: Card) => Promise<T>): Promise<T> {
+  /** `attempt` is 0, and 1 for the plain card after Feishu refused the first one. */
+  async put<T>(put: (card: Card, attempt: number) => Promise<T>): Promise<T> {
     try {
-      return await put(this.card());
+      return await put(this.card(), 0);
     } catch (error) {
       if (this.plain || this.fallback === null || !cardRefused(error)) throw error;
       this.plain = true;
-      return put(this.card());
+      return put(this.card(), 1);
     }
   }
+}
+
+/**
+ * The Feishu `uuid` for one try of a keyed message (ADR 0115): the reply, its fallback send and
+ * the plain-card retry each get their own, so a refused try cannot hide the next one. Feishu
+ * takes at most 50 characters.
+ */
+export function feishuUuid(
+  key: string | undefined,
+  how: "r" | "s",
+  attempt: number,
+): string | undefined {
+  return key === undefined ? undefined : `${key.slice(0, 40)}-${how}${attempt}`;
 }
 
 function openMessageId(payload: unknown): string | null {
@@ -141,6 +159,7 @@ export interface FeishuChannelOptions {
 
 export class FeishuChannel implements Channel {
   readonly id = CHANNEL_ID;
+  readonly exactApproval = true;
   readonly capabilities: ChannelCapability[] = [
     "buttons",
     "free-text",
@@ -225,7 +244,7 @@ export class FeishuChannel implements Channel {
     this.api = null;
   }
 
-  async send(view: View): Promise<MessageRef> {
+  async send(view: View, opts?: SendOptions): Promise<MessageRef> {
     const api = this.requireApi();
     const drawing = new Drawing(view, this.locale, false, await this.pictures(api, view));
     let id: string | undefined;
@@ -233,12 +252,16 @@ export class FeishuChannel implements Channel {
     if (view.kind === "text" && view.replyTo !== undefined && reply !== undefined) {
       const to = view.replyTo.id;
       try {
-        id = await drawing.put((card) => reply.call(api, to, card));
+        id = await drawing.put((card, attempt) =>
+          reply.call(api, to, card, feishuUuid(opts?.key, "r", attempt)),
+        );
       } catch {
         // The message is gone (recalled): send it on its own.
       }
     }
-    id ??= await drawing.put((card) => api.sendCard(this.ownerId, card));
+    id ??= await drawing.put((card, attempt) =>
+      api.sendCard(this.ownerId, card, feishuUuid(opts?.key, "s", attempt)),
+    );
     if (drawing.plain) this.rememberPlain(id);
     return { channelId: CHANNEL_ID, id };
   }
@@ -329,6 +352,7 @@ export class FeishuChannel implements Channel {
     const text = [m.text, ...notes].filter((t) => t !== "").join("\n");
     return {
       kind: "message",
+      ...(m.nativeText === true ? { nativeText: true } : {}),
       text,
       from: m.from,
       ...(m.messageId === "" ? {} : { ref: { channelId: CHANNEL_ID, id: m.messageId } }),
@@ -352,7 +376,9 @@ export class FeishuChannel implements Channel {
     this.callbacks.set(messageId, pending);
     try {
       // Feishu waits about 3 s for the answer; give the core most of it.
-      await Promise.race([deliver(parseCardAction(payload)), sleep(CALLBACK_WAIT_MS)]);
+      const inbound = parseCardAction(payload);
+      if (inbound?.kind === "action") inbound.cardRef = { channelId: CHANNEL_ID, id: messageId };
+      await Promise.race([deliver(inbound), sleep(CALLBACK_WAIT_MS)]);
     } finally {
       pending.answered = true;
       if (this.callbacks.get(messageId) === pending) this.callbacks.delete(messageId);

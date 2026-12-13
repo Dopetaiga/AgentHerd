@@ -6,6 +6,7 @@ import type { Decision, Item, ReportView, Rule } from "@agentherd/protocol";
 import { describe, expect, it } from "vitest";
 import type { SessionRow } from "../src/index.ts";
 import { HERDER_PROMPTS_KEEP, OWNER_CARDS_KEEP, Store } from "../src/index.ts";
+import { OWNER_MESSAGES_KEEP } from "../src/store.ts";
 import {
   HERDER_LOG_TABLE_SQL,
   HERDER_REQUESTS_V16_SQL,
@@ -34,6 +35,23 @@ function makeItem(over: Partial<Item> = {}): Item {
 }
 
 describe("Store (in-memory)", () => {
+  it("keeps recent message IDs scoped to the channel and owner in receipt order", () => {
+    const store = Store.open(":memory:");
+    const ref = { channelId: "chat", id: "first" };
+    expect(store.claimOwnerMessage("owner", ref)).toBe(true);
+    expect(store.claimOwnerMessage("owner", ref)).toBe(false);
+    expect(store.claimOwnerMessage("other", ref)).toBe(true);
+    expect(store.claimOwnerMessage("owner", { ...ref, channelId: "another" })).toBe(true);
+    for (let i = 3; i < OWNER_MESSAGES_KEEP; i++) {
+      store.claimOwnerMessage("owner", { ...ref, id: String(i) });
+    }
+    expect(store.claimOwnerMessage("owner", ref)).toBe(false);
+    store.claimOwnerMessage("owner", { ...ref, id: "next" });
+    expect(store.claimOwnerMessage("other", ref)).toBe(false);
+    expect(store.claimOwnerMessage("owner", ref)).toBe(true);
+    store.close();
+  });
+
   it("round-trips sessions", () => {
     const store = Store.open(":memory:");
     const session: SessionRow = {
@@ -911,5 +929,22 @@ describe("Store (watches and schedules move into the mailbox, ADR 0100)", () => 
     expect(tables).not.toContain("intake_watches");
     expect(tables).not.toContain("mail_watches");
     expect(readdirSync(dir).some((f) => f.startsWith("herd.db.v18-"))).toBe(true);
+  });
+});
+
+describe("Store (outside actions, ADR 0115)", () => {
+  it("adds the actions table to a version-19 database", () => {
+    const dir = mkdtempSync(join(tmpdir(), "agentherd-core-"));
+    const dbPath = join(dir, "herd.db");
+    Store.open(dbPath).close();
+    const raw = new DatabaseSync(dbPath);
+    raw.exec("DROP TABLE actions");
+    raw.exec("UPDATE schema_version SET version = 19");
+    raw.close();
+
+    const store = Store.open(dbPath);
+    store.actions.start({ taskId: "t", kind: "app", title: "Gmail: Send email", at: NOW });
+    expect(store.actions.forTask("t")).toMatchObject([{ state: "started" }]);
+    store.close();
   });
 });

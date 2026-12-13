@@ -8,7 +8,12 @@ import type { AgentProfile, Inbound, Item, Mode, Rule } from "@agentherd/protoco
 import { DEFAULT_LOCALE, normalizeZcodeProfile } from "@agentherd/protocol";
 import type { OutboundStep } from "@agentherd/rules";
 import { readActionChoices } from "./action-choices.ts";
-import { approveAppCalls, blockDeniedOfficePreflight } from "./app-calls.ts";
+import {
+  approveAppCalls,
+  approveExactAppCall,
+  blockDeniedOfficePreflight,
+  recordAppCalls,
+} from "./app-calls.ts";
 import { Board } from "./board.ts";
 import { type Clock, systemClock } from "./clock.ts";
 import { GitHubWatch } from "./github-watch.ts";
@@ -39,6 +44,7 @@ import { type LetterFate, Mailbox, type MailboxPatch, type MailboxSourceInput } 
 import { type JsonRpcMessage, McpGateway } from "./mcp-gateway.ts";
 import { noticeLevels, setNoticeLevel } from "./notices.ts";
 import { Outbox } from "./outbox.ts";
+import { type OutsideAction, shortTitle, UNSURE_SHOWN } from "./outside-actions.ts";
 import { OwnerCommands } from "./owner-commands.ts";
 import { ownerAgentName, requiresOwnerRequest } from "./owner-request.ts";
 import { Registry } from "./registry.ts";
@@ -114,6 +120,7 @@ export class Herd {
       ...(opts.remindMinutes === undefined ? {} : { remindMinutes: opts.remindMinutes }),
       ...(opts.timeoutMinutes === undefined ? {} : { timeoutMinutes: opts.timeoutMinutes }),
       ...(opts.secrets === undefined ? {} : { secrets: opts.secrets }),
+      ...(opts.exactApprovalEnv === undefined ? {} : { exactApprovalEnv: opts.exactApprovalEnv }),
       texts: this.texts,
       onAnswered: (item, answer, how) => this.toldApproval(item, answer, how),
     });
@@ -155,8 +162,11 @@ export class Herd {
           ...(opts.apps === undefined ? {} : { apps: opts.apps }),
           ...(opts.catalog === undefined ? {} : { catalog: opts.catalog }),
           approve: (taskId, calls) => approveAppCalls(this.ctx, taskId, calls),
+          approveExact: (taskId, call, preview, expiresAt, signal) =>
+            approveExactAppCall(this.ctx, taskId, call, preview, expiresAt, signal),
           checkPreflight: (taskId, call) => blockDeniedOfficePreflight(this.ctx, taskId, call),
           denied: (title) => this.texts.appDenied(title),
+          recordApps: (taskId, calls) => recordAppCalls(this.ctx, taskId, calls),
           ack: (taskId, text) => this.runner.ack(taskId, text),
         },
       ),
@@ -184,6 +194,15 @@ export class Herd {
     // `agentherd run` beside a running host must not end or ask about that host's tasks.
     const closeStale = opts.closeStaleTasks !== false;
     const crashed = this.runner.restore(undefined, closeStale);
+    if (closeStale) {
+      // Outside steps that were running when AgentHerd stopped: nobody saw them end (ADR 0115).
+      try {
+        const unsure = this.store.actions.unsureStarted(this.clock.now().toISOString());
+        if (unsure > 0) this.store.audit("actions.unsure", { count: unsure });
+      } catch (error) {
+        this.store.audit("actions.error", { message: (error as Error).message });
+      }
+    }
     const stopped = closeStale ? (this.store.getState<string[]>(INTERRUPTED_STATE) ?? []) : [];
     this.interrupted = [...new Set([...stopped, ...crashed])].filter((id) =>
       this.ctx.following.has(id),
@@ -322,8 +341,8 @@ export class Herd {
           }),
       sources: () => this.ctx.sources.list(),
       checkModel: async (ref) => this.opts.agentModels?.check?.(ref) ?? { ok: true },
-      startTask: async (profileId, cwd, title, prompt, model, images, allowed) => {
-        const { taskId, turn } = await this.startTask(
+      startTask: async (profileId, cwd, title, prompt, model, images, allowed, liveOwnerTurn) => {
+        const { taskId, turn } = await this.runner.startTask(
           profileId,
           cwd,
           title,
@@ -332,6 +351,7 @@ export class Herd {
           images,
           allowed,
           "herder",
+          this.started && this.owner.consumeLiveTurn(liveOwnerTurn),
         );
         turn.catch(() => {});
         return taskId;
@@ -509,7 +529,10 @@ export class Herd {
       const f = this.ctx.following.get(id);
       if (f === undefined) continue;
       if (requiresOwnerRequest(f.profile.id)) {
-        const notice = this.texts.interruptedAgent(ownerAgentName(f.profile.id), f.task.title);
+        const notice = [
+          this.texts.interruptedAgent(ownerAgentName(f.profile.id), f.task.title),
+          ...this.unsureLines(id),
+        ].join("\n");
         await say(this.ctx, notice, f.task.title, undefined, id);
       } else {
         tasks.push(f.task);
@@ -519,16 +542,49 @@ export class Herd {
     const t = this.texts;
     if (this.herder === undefined) {
       // Nobody could act on an answer, but the owner still learns what was cut off.
-      await say(this.ctx, t.interruptedTasks(tasks.map((task) => task.title)));
+      await say(
+        this.ctx,
+        t.interruptedTasks(
+          tasks.map((task) => [task.title, ...this.unsureLines(task.id)].join("\n")),
+        ),
+      );
       return;
     }
     const options =
       tasks.length === 1
         ? [t.resumeYes, t.resumeNo]
         : [t.resumeAll, t.resumeNo, ...tasks.slice(0, 2).map((task) => t.resumeOnly(task.title))];
-    const lines = tasks.map((task) => `- ${task.title}（${task.project} · ${task.agent}）`);
+    const lines = tasks.flatMap((task) => [
+      `- ${task.title}（${task.project} · ${task.agent}）`,
+      ...this.unsureLines(task.id),
+    ]);
     await this.owner.ask(t.resumeQuestion(lines.join("\n")), [...options, t.otherOption]);
     this.store.audit("tasks.resume-asked", { taskIds: tasks.map((task) => task.id) });
+  }
+
+  /** A task's outside actions nobody saw end, for the restart question; then marked told (ADR 0115). */
+  private unsureLines(taskId: string): string[] {
+    try {
+      const unsure = this.store.actions.untold(taskId, "owner");
+      this.store.actions.told(
+        unsure.map((a) => a.id),
+        "owner",
+      );
+      const lines = unsure
+        .slice(0, UNSURE_SHOWN)
+        .map((a) => this.texts.unsureLine(shortTitle(a.title)));
+      if (unsure.length > UNSURE_SHOWN)
+        lines.push(this.texts.unsureMore(unsure.length - UNSURE_SHOWN));
+      return lines;
+    } catch (error) {
+      this.store.audit("actions.error", { taskId, message: (error as Error).message });
+      return [];
+    }
+  }
+
+  /** The outside actions of a task, oldest first (ADR 0115). */
+  actions(taskId: string): OutsideAction[] {
+    return this.store.actions.forTask(taskId);
   }
 
   /** Direct injection does not establish channel provenance. */

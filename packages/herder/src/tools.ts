@@ -6,6 +6,7 @@ import { isAbsolute, join, posix, resolve, win32 } from "node:path";
 import {
   type HerderHost,
   headTail,
+  type LiveOwnerTurn,
   NOTICE_ABOUT,
   NOTICE_KINDS,
   NOTICE_LEVELS,
@@ -51,6 +52,8 @@ export interface TurnContext {
   typedText: string;
   /** The owner's images this turn; tasks started or messaged for the owner get them. */
   images: OwnerImage[];
+  /** This is never a model argument. */
+  liveOwnerTurn?: LiveOwnerTurn;
   asked: boolean;
   /** A held retry, recovered message, or handed-back task reply is not fresh owner work. */
   resumed?: boolean;
@@ -495,7 +498,7 @@ const sessionStartSchema = obj({
   hard: opt(
     bool({
       description:
-        "true for a hard coding task: a large change across files, design work, a bug nobody has found yet. It goes to Claude Code with an Anthropic-style model when there is one. Omit for simple tasks (small fixes, looking things up, writing text, running commands): Pi does those. GPT models always go to Codex.",
+        "true for a hard coding task: a large change across files, design work, a bug nobody has found yet. It goes to Claude Code with an Anthropic-style model when there is one. Omit for simple tasks (small fixes, looking things up, writing text, running commands): Pi does those. GPT models prefer Codex when the service supports it. Subscription models run in Pi.",
     }),
   ),
   model: opt(
@@ -583,7 +586,7 @@ export function herderTools(
           ...(open.length === 0 ? ["(none)"] : open.map(taskLine)),
           "Ended tasks, newest first (kept across restarts; session_prompt continues one in the same folder and model):",
           ...(ended.length === 0 ? ["(none)"] : ended.map(taskLine)),
-          `Agents: AgentHerd picks one (GPT models run in Codex; hard coding tasks, session_start hard, in Claude Code with an Anthropic-style model; the rest in Pi). Installed: ${host
+          `Agents: AgentHerd picks one (GPT models prefer Codex when supported; subscription models run in Pi; hard coding tasks, session_start hard, in Claude Code with an Anthropic-style model; the rest in Pi). Installed: ${host
             .profiles()
             .map(
               (p) =>
@@ -820,7 +823,7 @@ export function herderTools(
         });
         if (explicit) t.agentDispatched = true;
         const taskId =
-          allowed.length > 0
+          allowed.length > 0 || t.liveOwnerTurn !== undefined
             ? await host.startTask(
                 profile,
                 cwd,
@@ -828,7 +831,8 @@ export function herderTools(
                 prompt,
                 model,
                 t.images.length === 0 ? undefined : t.images,
-                allowed,
+                allowed.length === 0 ? undefined : allowed,
+                t.liveOwnerTurn,
               )
             : t.images.length === 0
               ? await host.startTask(profile, cwd, title, prompt, model)

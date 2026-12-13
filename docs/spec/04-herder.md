@@ -8,8 +8,9 @@ Applied ADRs: [0003](../adr/0003-herder-on-pi-agent-core.md), [0007](../adr/0007
 [0110](../adr/0110-one-tool-catalog-and-three-entry-tools.md),
 [0112](../adr/0112-zcode-the-owners-own-account-behind-zcode-acp.md),
 [0114](../adr/0114-the-owner-sets-each-connection-action.md),
+[0115](../adr/0115-outside-actions-are-recorded.md),
 [0116](../adr/0116-the-herders-answers-name-their-sources.md),
-[0117](../adr/0117-qwen-code-the-owners-own-install.md).
+[0125](../adr/0125-qwen-code-the-owners-own-install.md).
 
 AgentHerd has three roles:
 
@@ -78,7 +79,7 @@ Images in a message go the same way as its text; how the Herder and agents get t
    question with a suggested answer. An agent the owner must name (its own sign-in and models:
    Antigravity, [ADR 0104](../adr/0104-antigravity-the-owners-own-agy.md); ZCode,
    [ADR 0112](../adr/0112-zcode-the-owners-own-account-behind-zcode-acp.md); Qwen Code,
-   [ADR 0117](../adr/0117-qwen-code-the-owners-own-install.md)) runs only on the
+   [ADR 0125](../adr/0125-qwen-code-the-owners-own-install.md)) runs only on the
    owner's explicit selection. The Herder passes the owner's work and, if requested, the agent's
    own model name. Otherwise the Herder's configured model reads the request and the agent runs
    on its own default. The Herder never picks such an agent by itself, even if it is the only
@@ -149,7 +150,7 @@ The Herder may add, never rewrite.
 
 | Group | Tools |
 | --- | --- |
-| Sessions | `session_start(project, name, profile?, ownerText, addedContext, model?)` (GPT models run in Codex, the rest in Pi, [ADR 0031](../adr/0031-pick-the-agent-from-the-model.md); `hard?` sends a hard coding task to Claude Code when it is installed and an Anthropic-style model fits, [ADR 0069](../adr/0069-claude-code-the-owners-own-or-downloaded.md); an agent with its own sign-in and models runs only when the owner names it — Antigravity, [ADR 0104](../adr/0104-antigravity-the-owners-own-agy.md), ZCode, [ADR 0112](../adr/0112-zcode-the-owners-own-account-behind-zcode-acp.md)) (name: the task's short name, shown on the board and every report, [ADR 0034](../adr/0034-herder-names-tasks.md)) (model: `service/model` the agent can run, picked by the Herder, [ADR 0025](../adr/0025-herder-picks-model-per-task.md)), `session_prompt(sessionId, text, name?)` (name renames the task), `session_cancel(sessionId)` (stops the running turn), `session_end(sessionId)` (closes the task when the owner says it is finished), `session_list()` (also lists models, the agents that can run each, and the owner's model guide, [ADR 0026](../adr/0026-model-guide-for-the-herder.md)) |
+| Sessions | `session_start(project, name, profile?, ownerText, addedContext, model?)` (prefer Codex for GPT models it can run, otherwise use Pi, [ADR 0031](../adr/0031-pick-the-agent-from-the-model.md); subscription models always use Pi, [ADR 0068](../adr/0068-sign-in-to-model-subscriptions.md); `hard?` sends a hard coding task to Claude Code when it is installed and an Anthropic-style model fits, [ADR 0069](../adr/0069-claude-code-the-owners-own-or-downloaded.md); an agent with its own sign-in and models runs only when the owner names it — Antigravity, [ADR 0104](../adr/0104-antigravity-the-owners-own-agy.md), ZCode, [ADR 0112](../adr/0112-zcode-the-owners-own-account-behind-zcode-acp.md)) (name: the task's short name, shown on the board and every report, [ADR 0034](../adr/0034-herder-names-tasks.md)) (model: `service/model` the agent can run, picked by the Herder, [ADR 0025](../adr/0025-herder-picks-model-per-task.md)), `session_prompt(sessionId, text, name?)` (name renames the task), `session_cancel(sessionId)` (stops the running turn), `session_end(sessionId)` (closes the task when the owner says it is finished), `session_list()` (also lists models, the agents that can run each, and the owner's model guide, [ADR 0026](../adr/0026-model-guide-for-the-herder.md)) |
 | Owner | `ask(text, options)` (AgentHerd adds 「其他」), `project_find(name)`, `notify(text)`, `relay_start(sessionId)`, `relay_end()`, `task_search(query)` (earlier tasks by title, project and last report; up to 10, [ADR 0054](../adr/0054-say-what-matters.md)), `task_read(task, replies?)` (a task's latest reply, or its last 5, whole and quoted; at most 40,000 characters, [ADR 0062](../adr/0062-restarts-lose-nothing-and-wake-ups-stop-at-three.md)), `notice_level(kind, level)` (where one kind of small news goes: push, board or off, [ADR 0061](../adr/0061-small-news-on-the-board.md)) |
 | Read | `task_get`, `task_list`, `session_transcript`, `decisions_list`, `read`, `grep`, `list`, `git_log`, `git_diff` (read tools only inside known project directories) |
 | Mailbox | `mailbox_add`, `mailbox_change`, `mailbox_try`, `mailbox_list`, `mailbox_remove`, `letters_file`: sources code looks at (repositories, GitHub work, Gmail, 小红书/知乎, feeds, Hacker News, scripts) and timers, only when the owner asks ([ADR 0099](../adr/0099-a-mailbox-for-the-herder.md), [ADR 0100](../adr/0100-every-watch-and-schedule-is-a-mailbox-source.md)) |
@@ -223,7 +224,9 @@ later task gets and which counts as the owner allowing that step.
   ZCode and Qwen Code tasks get individual notices instead. The owner can reply to continue
   the task on the same agent.
   The first prompt a cut-off task gets tells it to look at the files, git and its pull requests
-  before it goes on and not to do again what is done (ADR 0062).
+  before it goes on and not to do again what is done (ADR 0062). Outside steps nobody saw end are
+  named in the question or individual notice and in that prompt
+  ([ADR 0115](../adr/0115-outside-actions-are-recorded.md)).
 - Long text given to a model keeps its start and its end with a note of how much is left out:
   a board-only result the Herder gets (1000 characters), pull request comments in a task's prompt
   (1500), saved transcript entries (20,000), the earlier conversation of a reopened task (newest
@@ -351,8 +354,28 @@ board (`task-ack`, see Notices).
 Messages for the owner (texts, reports, alarms, relay views) go through an outbox in herd.db
 (table `outbox`): stored first, deleted once the channel took them. A failed send is retried
 after 2 s, doubling up to 60 s; after 24 h it is dropped and audited (`send.dropped`). What a
-crash or stop left unsent goes out right after the next start. The board, approval cards and
+crash or stop left unsent goes out right after the next start. Each try carries the row's id as
+a key, and 飞书 sends a key it has seen within an hour only once, so a message that arrived just
+before a crash or a lost answer is not sent twice ([ADR 0115](../adr/0115-outside-actions-are-recorded.md)). The board, approval cards and
 Herder questions are sent on their own paths.
+
+### Outside actions
+
+A task's steps that leave the Mac or change something outside it are recorded in herd.db
+(table `actions`, [ADR 0115](../adr/0115-outside-actions-are-recorded.md)): app tools that are not read-only, called through
+AgentHerd; commands the agent reports over ACP that leave the Mac or make or change a 飞书 file;
+and task branches AgentHerd publishes. A step is recorded before it runs and settled after, as
+`done` or `failed`. A step still running when AgentHerd stops, when its agent exits, or an app
+call that times out or loses its connection becomes `unsure`: nobody saw it end.
+
+- The restart question (ADR 0040) names a task's unsure steps under it, at most three.
+- The next prompt the task gets carries them once, as a labeled part: check whether each one
+  already happened before doing it again.
+- The next report names them in one line when the owner was not told yet.
+- 任务 shows every step of a task under 对外操作, the unsure ones first.
+
+The record is bookkeeping: it never allows or blocks a step, and a failure to write it is only
+audited (`actions.error`).
 
 ### Notices
 

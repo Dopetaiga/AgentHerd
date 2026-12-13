@@ -77,6 +77,7 @@ export interface CoreTexts {
   fileAttached(name: string, path: string): string;
   /** A message longer than OWNER_TEXT_MAX: how much was left out and where the whole is (ADR 0083). */
   longMessage(more: number, path: string): string;
+  messageSaveFailed: string;
   runAccepted: (title: string) => string;
   herderFailed: (message: string) => string;
   /** The Herder now runs on another model (ADR 0037). */
@@ -250,6 +251,11 @@ export interface CoreTexts {
   /** Transcript note when an ended task is started again (ADR 0039). */
   taskReopened(agent: string, loaded: boolean): string;
   resumeQuestion(tasks: string): string;
+  /** Under a task in the restart question: an outside action nobody saw end (ADR 0115). */
+  unsureLine(title: string): string;
+  unsureMore(count: number): string;
+  /** The report line when a task has outside actions nobody saw end (ADR 0115). */
+  unsureInReport(titles: string[]): string;
   resumeYes: string;
   resumeAll: string;
   resumeNo: string;
@@ -326,6 +332,7 @@ const zh: CoreTexts = {
   imageAttached: (path) => `[主人发来一张图片，已保存在 ${path}]`,
   fileAttached: (name, path) => `[主人发来一个文件「${name}」，已保存在 ${path}]`,
   longMessage: (more, path) => `[消息太长，后面 ${more} 个字没有放进来；整段存在 ${path}]`,
+  messageSaveFailed: "消息保存失败，任务未启动。请重新发送。",
   noProject: "无项目",
   workspaceConflict: (f) =>
     `这些文件你和任务都改了，保留了你的版本，任务的改动没有放进去：\n${f.map((x) => `· ${x}`).join("\n")}`,
@@ -472,6 +479,10 @@ const zh: CoreTexts = {
   runFinished: "任务已运行结束",
   endedByOwner: "你说这个任务结束了",
   resumeQuestion: (tasks) => `AgentHerd 重启前，这些任务还没做完：\n${tasks}\n要接着做吗？`,
+  unsureLine: (title) => `  不确定做没做成：${title}`,
+  unsureMore: (count) => `  还有 ${count} 项，任务页里能看到`,
+  unsureInReport: (titles) =>
+    `有 ${titles.length} 个对外操作不确定做没做成：${titles.join("；")}。任务页里能看到。`,
   resumeYes: "接着做",
   resumeAll: "全部接着做",
   resumeNo: "不用了",
@@ -545,6 +556,7 @@ const en: CoreTexts = {
   fileAttached: (name, path) => `[The owner sent a file "${name}", saved at ${path}]`,
   longMessage: (more, path) =>
     `[The message is too long: ${more} more characters were left out; the whole of it is saved at ${path}]`,
+  messageSaveFailed: "Could not save your message. No task was started. Please send it again.",
   noProject: "no project",
   workspaceConflict: (f) =>
     `You and the task both changed these files. Your version was kept; the task's changes were not put in:\n${f.map((x) => `- ${x}`).join("\n")}`,
@@ -703,6 +715,10 @@ const en: CoreTexts = {
   endedByOwner: "the owner said it is finished",
   resumeQuestion: (tasks) =>
     `These tasks were not finished when AgentHerd restarted:\n${tasks}\nContinue them?`,
+  unsureLine: (title) => `  may or may not have happened: ${title}`,
+  unsureMore: (count) => `  ${count} more on the task page`,
+  unsureInReport: (titles) =>
+    `${titles.length} outside step${titles.length === 1 ? "" : "s"} may or may not have happened: ${titles.join("; ")}. The task page lists them.`,
   resumeYes: "Continue",
   resumeAll: "Continue all",
   resumeNo: "No",

@@ -62,6 +62,7 @@ import {
   PLACEHOLDER_QR,
   providers,
   SAMPLE_SUBSCRIPTIONS,
+  sampleActions,
   sampleDoc,
   sampleDocs,
   sampleFeeds,
@@ -852,6 +853,7 @@ function installFakeBridge(): void {
       return delay({ image: PLACEHOLDER_QR, url: "https://open.feishu.cn/example" }, 800);
     },
     connectionActions: (ref) => {
+      if (ref.kind === "mijia") return delay([]);
       const on =
         ref.kind === "lark"
           ? lark.state === "ready"
@@ -943,6 +945,12 @@ function installFakeBridge(): void {
     },
     cancelDingTalkLogin: clearDingTalk,
     disconnectDingTalk: clearDingTalk,
+    mijia: () => delay({ state: "unavailable" }),
+    startMijiaLogin: () => delay({ state: "unavailable" }),
+    pollMijiaLogin: () => delay({ state: "unavailable" }),
+    cancelMijiaLogin: () => delay({ state: "unavailable" }),
+    disconnectMijia: () => delay({ state: "unavailable" }),
+    mijiaDevices: () => delay([]),
     pet: () => delay(pet),
     petSay: (text, paths = []) => {
       if (!pet.connected)
@@ -1451,6 +1459,7 @@ function installFakeBridge(): void {
     },
     tasks: () => delay(tasks),
     transcript: (taskId) => delay(sampleTranscript(taskId)),
+    taskActions: (taskId) => delay(sampleActions(taskId)),
     herderActivity: () => delay(sampleHerderActivity()),
     herderContext: (known?: string) =>
       delay(

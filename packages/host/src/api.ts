@@ -46,6 +46,20 @@ export type {
   MailboxSource,
   ScheduleWhen,
 } from "@agentherd/core";
+export type {
+  ControlInventory,
+  ControlProposal,
+  ControlRequest,
+  DeviceControls,
+  PropertyControl,
+  Scalar,
+} from "./mijia-control-types.ts";
+// Type-only declarations for Electron's separate owned-process transport.
+export type {
+  DesktopControlCall,
+  DesktopControlOutcome,
+  MijiaDesktopBridge,
+} from "./mijia-desktop-bridge.ts";
 
 export const API_VERSION = 1;
 
@@ -161,6 +175,19 @@ export interface TranscriptView {
   entries: TranscriptEntry[];
   /** Reply text the agent is still writing. */
   live: string;
+}
+
+/**
+ * A step of a task that left the Mac or changed something outside it (ADR 0115). `unsure`: it
+ * started and nobody saw it end (AgentHerd or the agent stopped, or the call timed out).
+ */
+export interface OutsideActionView {
+  id: string;
+  kind: "app" | "command" | "publish";
+  title: string;
+  state: "started" | "done" | "failed" | "unsure";
+  startedAt: string;
+  endedAt?: string;
 }
 
 /** One tool call the Herder made in a turn (主管 › 行动记录). */
@@ -398,18 +425,11 @@ export interface HerderActivityView {
 }
 
 /**
- * Fields of the owner's profile card (ADR 0091), in the order the app shows them. The same list as
- * PROFILE_FIELDS in @agentherd/core; kept here because this file has no runtime imports.
+ * Fields of the owner's profile card (ADR 0091, three since ADR 0118), in the order the app shows
+ * them. The same list as PROFILE_FIELDS in @agentherd/core; kept here because this file has no
+ * runtime imports.
  */
-export const PROFILE_FIELD_NAMES = [
-  "称呼",
-  "身份",
-  "在做",
-  "作息",
-  "回答方式",
-  "喜好",
-  "在意",
-] as const;
+export const PROFILE_FIELD_NAMES = ["称呼", "身份", "回答方式"] as const;
 export type ProfileFieldName = (typeof PROFILE_FIELD_NAMES)[number];
 /** The owner's profile card: the value of each field it has. */
 export type OwnerProfile = Partial<Record<ProfileFieldName, string>>;
@@ -655,7 +675,7 @@ export const DEFAULT_PET: PetSettings = {
   onTop: "always",
   overFullscreen: false,
   suggest: true,
-  roam: true,
+  roam: false,
 };
 
 /** `HH:MM-HH:MM`, both in 00:00–23:59; the hours may cross midnight (ADR 0079). */
@@ -775,6 +795,7 @@ export type ConnectionRef =
   | { kind: "danjuan" }
   | { kind: "wecom" }
   | { kind: "dingtalk" }
+  | { kind: "mijia" }
   | { kind: "plugin"; id: string }
   | { kind: "composio"; slug: string };
 
@@ -1210,6 +1231,8 @@ export interface HostApi {
   tasks(): TasksView;
   /** The conversation of one task: prompts, replies and tool calls. */
   transcript(taskId: string): TranscriptView;
+  /** The task's outside actions, oldest first (ADR 0115). */
+  taskActions(taskId: string): OutsideActionView[];
   /** What the Herder did, newest turn first: at most `limit` turns (default 200). */
   herderActivity(limit?: number): HerderActivityView;
   /**
@@ -1368,6 +1391,12 @@ export interface HostApi {
   startDingTalkLogin(): Promise<DingTalkView>;
   cancelDingTalkLogin(): Promise<DingTalkView>;
   disconnectDingTalk(): Promise<DingTalkView>;
+  mijia(): Promise<MijiaView>;
+  startMijiaLogin(): Promise<MijiaView>;
+  pollMijiaLogin(): Promise<MijiaView>;
+  cancelMijiaLogin(): Promise<MijiaView>;
+  disconnectMijia(): Promise<MijiaView>;
+  mijiaDevices(): Promise<MijiaDevice[]>;
   /** 信箱 (ADR 0099): the sources and the newest letters with what the Herder made of them. */
   mailbox(): MailboxView;
   mailboxAdd(draft: MailboxDraft): Promise<MailboxView>;
@@ -1408,10 +1437,25 @@ export interface DingTalkView {
   capabilities: { id: string; name: string; toolCount: number }[];
 }
 
+export interface MijiaView {
+  state: "unavailable" | "disconnected" | "waiting" | "connected" | "error" | "cleanup-required";
+  qrDataUrl?: string;
+  message?: string;
+}
+
+export interface MijiaDevice {
+  id: string;
+  name: string;
+  home?: string;
+  room?: string;
+  online?: boolean;
+}
+
 export const HOST_METHODS: readonly HostMethod[] = [
   "status",
   "tasks",
   "transcript",
+  "taskActions",
   "herderActivity",
   "herderContext",
   "herderMessages",
@@ -1503,6 +1547,12 @@ export const HOST_METHODS: readonly HostMethod[] = [
   "startDingTalkLogin",
   "cancelDingTalkLogin",
   "disconnectDingTalk",
+  "mijia",
+  "startMijiaLogin",
+  "pollMijiaLogin",
+  "cancelMijiaLogin",
+  "disconnectMijia",
+  "mijiaDevices",
   "mailbox",
   "mailboxAdd",
   "mailboxSet",
