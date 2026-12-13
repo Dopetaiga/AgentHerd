@@ -309,7 +309,11 @@ its opaque pixels and the visible task dots and pending badge. A task dot opens
 Tasks. The badge opens pending cards, or chat when it only counts unread messages.
 Opening the panel shows the full figure. Restoring a saved grip places the window
 at the edge before the page loads and shows the resting pose immediately.
-A folded pet keeps the edge strip described in ADR 0080. On macOS the window
+A folded pet keeps the edge strip described in ADR 0080. A click or Enter/Space on the circle
+opens the conversation and focuses the input. Dragging the circle only moves it. Closing with
+✕, Escape or the talk shortcut restores the previous shape. Clicking the figure or pressing
+Enter/Space on it closes the panel and keeps the full figure, even after a restart. The − button
+folds the pet back into a circle. On macOS the window
 ignores clicks on transparent pixels only while it grips an edge; elsewhere it
 takes every click, as before.
 
