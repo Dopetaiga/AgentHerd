@@ -8,7 +8,8 @@ Applied ADRs: [0035](../adr/0035-herder-finds-projects-owner-picks.md),
 [0036](../adr/0036-message-cards-by-kind.md), [0037](../adr/0037-herder-retries-and-never-drops.md),
 [0038](../adr/0038-herder-memory.md), [0043](../adr/0043-tasks-work-on-hidden-copies.md),
 [0117](../adr/0117-memory-comes-back-by-example-requests.md),
-[0118](../adr/0118-the-profile-card-keeps-three-fields.md).
+[0118](../adr/0118-the-profile-card-keeps-three-fields.md),
+[0121](../adr/0121-the-desktop-pet-stays-in-place-by-default.md).
 
 ## 1. Finding the project
 
@@ -322,12 +323,14 @@ takes every click, as before.
 ADR 0109. A single click on the figure opens or closes the conversation after 260 ms. A double
 click, a third and fourth quick click, or rubbing the pointer left and right over its head give a
 short reaction (a cheer, a small jump, a line in a bubble) and leave the conversation alone; five
-clicks within 2.8 s make it crouch and pout. A calm pet (resting, conversation closed, not under
-the pointer, not dragged, not tucked) sometimes strolls 96 to 220 px sideways instead of a small
-move. Main moves the window, keeps it 16 px inside the left and right edges of the work area and
-saves its corner when the stroll ends. 设置 → 桌宠 → 「自由走动」 (`pet.roam`, on by default) turns
-strolls off; 「减少动态效果」 in the system stops them too. Waiting for the owner always shows over
-a reaction.
+clicks within 2.8 s make it crouch and pout. Waiting for the owner always shows over a reaction.
+
+The pet stays in place by default (ADR 0121). It can still wave, jump, read and be dragged.
+设置 → 桌宠 → 「自由走动」 (`pet.roam`) is off unless the saved setting is `true`. The pet does
+not stroll while settings load. With roaming on, a calm pet (resting, conversation closed, not
+under the pointer, not dragged, not tucked) sometimes strolls 96 to 220 px sideways instead of a
+small move. Main keeps the window 16 px inside the left and right edges of the work area and
+saves its corner when the stroll ends. The system's 「减少动态效果」 setting stops strolls too.
 
 If a stored approval card, approval line or report has a missing or non-string body, the pet
 shows its title with an empty body. The task reply stays visible in the conversation.

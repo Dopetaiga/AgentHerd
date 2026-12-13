@@ -465,7 +465,7 @@ export function Pet() {
 
   // Autonomous roaming only runs when awake, calm, free on the desktop and untouched.
   const roamAllowed =
-    settings?.roam !== false &&
+    settings?.roam === true &&
     !open &&
     !hover &&
     !dragging &&

@@ -661,7 +661,7 @@ export const DEFAULT_PET: PetSettings = {
   onTop: "always",
   overFullscreen: false,
   suggest: true,
-  roam: true,
+  roam: false,
 };
 
 /** `HH:MM-HH:MM`, both in 00:00–23:59; the hours may cross midnight (ADR 0079). */
