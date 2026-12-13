@@ -102,17 +102,26 @@ export class OwnerCommands {
       ) {
         return;
       }
+      let text: string;
+      let images: OwnerImage[];
+      try {
+        text = [this.cutLong(inbound.text), ...this.saveFiles(inbound.files ?? [])]
+          .filter((line) => line !== "")
+          .join("\n");
+        images = this.saveImages(inbound.images ?? []);
+      } catch {
+        ctx.store.audit("inbound.error", { reason: "message-save-failed" });
+        await say(ctx, ctx.texts.messageSaveFailed, undefined, "error", undefined, inbound.ref);
+        return;
+      }
+      // A reply to a task's message goes to that task (ADR 0043).
+      const replyTask =
+        inbound.replyTo === undefined ? undefined : ctx.store.taskOfMessage(inbound.replyTo.id);
       // The task this message starts or continues acknowledges it with a reply (ADR 0049).
       if (inbound.ref !== undefined) {
         ctx.ownerMessage = { ref: inbound.ref, at: ctx.clock.now().getTime() };
       }
-      const text = [this.cutLong(inbound.text), ...this.saveFiles(inbound.files ?? [])]
-        .filter((t) => t !== "")
-        .join("\n");
-      // A reply to a task's message goes to that task (ADR 0043).
-      const replyTask =
-        inbound.replyTo === undefined ? undefined : ctx.store.taskOfMessage(inbound.replyTo.id);
-      await this.onOwnerMessage(text, this.saveImages(inbound.images ?? []), replyTask);
+      await this.onOwnerMessage(text, images, replyTask);
     } catch (error) {
       ctx.store.audit("inbound.error", { message: (error as Error).message });
     }

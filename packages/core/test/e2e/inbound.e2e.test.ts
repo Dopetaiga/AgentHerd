@@ -1,5 +1,5 @@
 // Replay real Feishu message shapes through the channel, Herd and a mock ACP agent.
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +17,7 @@ async function boot(
   writeFileSync(script, turns);
   let onMessage: FeishuHandlers["onMessage"] | undefined;
   let sent = 0;
+  const replies: { id: string; card: string }[] = [];
   const channel = new FeishuChannel({
     getSecret: async () => "",
     saveSecret: async () => {},
@@ -26,6 +27,10 @@ async function boot(
       },
       close: async () => {},
       sendCard: async () => `om_sent_${++sent}`,
+      replyCard: async (id, card) => {
+        replies.push({ id, card: JSON.stringify(card) });
+        return `om_sent_${++sent}`;
+      },
       patchCard: async () => {},
       pin: async () => {},
       downloadImage: async () => ({ data: new Uint8Array() }),
@@ -57,21 +62,27 @@ async function boot(
     }),
   });
   await herd.start();
-  function deliver(id: string, text: string, sender = "owner") {
+  function deliver(
+    id: string,
+    message: string | { type: string; content: Record<string, string> },
+    sender = "owner",
+  ) {
     if (!onMessage) throw new Error("Feishu did not connect");
+    const { type, content } =
+      typeof message === "string" ? { type: "text", content: { text: message } } : message;
     return onMessage({
       event: {
         sender: { sender_type: "user", sender_id: { open_id: sender } },
         message: {
           message_id: id,
-          message_type: "text",
+          message_type: type,
           chat_type: "p2p",
-          content: JSON.stringify({ text }),
+          content: JSON.stringify(content),
         },
       },
     });
   }
-  return { herd, deliver, messages };
+  return { herd, deliver, messages, replies };
 }
 
 describe("E2E-DUPLICATE-MESSAGE", () => {
@@ -119,6 +130,60 @@ describe("E2E-DUPLICATE-MESSAGE", () => {
       expect(herd.store.auditRows("inbound.dropped").map((r) => r.data.reason)).toEqual([
         "duplicate-message",
       ]);
+    } finally {
+      await herd.stop();
+    }
+  });
+
+  it.each([
+    { type: "text", content: { text: "x".repeat(8001) } },
+    { type: "file", content: { file_key: "file_1", file_name: "notes.txt" } },
+    { type: "image", content: { image_key: "img_1" } },
+  ])("reports $type save failure once and accepts only a fresh ID", async (message) => {
+    const home = mkdtempSync(join(tmpdir(), "agentherd-inbound-"));
+    const attachments = join(home, "attachments");
+    writeFileSync(attachments, "not a directory");
+    const { herd, deliver, messages, replies } = await boot(home);
+    try {
+      await Promise.all([deliver("om_failed", message), deliver("om_failed", message)]);
+      expect(messages).toEqual([]);
+      expect(herd.tasks()).toEqual([]);
+      expect(replies).toEqual([{ id: "om_failed", card: expect.stringContaining("请重新发送") }]);
+      expect(replies[0]?.card).not.toContain("attachments");
+      expect(herd.store.auditRows("inbound.error")).toHaveLength(1);
+
+      unlinkSync(attachments);
+      await deliver("om_failed", message);
+      expect(messages).toEqual([]);
+      await deliver("om_fresh", message);
+      expect(messages).toHaveLength(1);
+      expect(readdirSync(attachments)).toHaveLength(1);
+      expect(replies).toHaveLength(1);
+    } finally {
+      await herd.stop();
+    }
+  });
+
+  it("does not suggest resending or repeat work after dispatch throws", async () => {
+    const { herd, deliver, replies } = await boot(
+      mkdtempSync(join(tmpdir(), "agentherd-inbound-")),
+    );
+    try {
+      const received: string[] = [];
+      await herd.setHerder(() => ({
+        ownerMessage: (text) => {
+          received.push(text);
+          throw new Error("already dispatched");
+        },
+        ownerAnswer: () => {},
+        event: () => {},
+        stop: async () => {},
+      }));
+      await deliver("om_dispatched", "hello");
+      await deliver("om_dispatched", "hello");
+      expect(received).toEqual(["hello"]);
+      expect(replies).toEqual([]);
+      expect(herd.store.auditRows("inbound.error")).toHaveLength(1);
     } finally {
       await herd.stop();
     }
