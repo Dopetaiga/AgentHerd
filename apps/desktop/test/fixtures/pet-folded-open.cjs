@@ -73,13 +73,15 @@ app.whenReady().then(async () => {
       "the cards tab",
       `${panel} && document.querySelector(".pet-tab.on")?.textContent === "卡片"`,
     );
-    // The fold button shows while the cursor is on the pet.
-    await js(
-      'document.querySelector(".pet-stage").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }))',
-    );
-    await until("the fold button", 'document.querySelector(".pet-fold")');
-    await click(".pet-fold");
-    await until("the folded pet", dot);
+    const fold = async () => {
+      await js(
+        'document.querySelector(".pet-stage").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }))',
+      );
+      await until("the fold button", 'document.querySelector(".pet-fold")');
+      await click(".pet-fold");
+      await until("the folded pet", `${dot} && !${panel}`);
+    };
+    await fold();
 
     // Dragging the circle does not open the panel or unfold it (main-process movement is covered
     // by pet-grip.test.ts; synthetic pointer events here do not move the OS cursor).
@@ -109,14 +111,20 @@ app.whenReady().then(async () => {
     if (closed.figure) throw new Error("Closing the conversation left the whole pet standing");
     if (closed.kept !== "1") throw new Error("The folded pet was not remembered");
 
-    // Closing by clicking the figure also folds back and does not leak closeFolds.
     await js(press(".pet-dot"));
     await until("the conversation before figure close", conversation);
     await js(press(".pet-figure"));
-    await until("the folded pet after figure click", `${dot} && !${panel}`);
+    await until("the panel to close after a figure click", `!${panel}`);
     const closedByFigure = await state();
+    if (!closedByFigure.figure) throw new Error("Clicking the figure folded the pet");
 
-    // Closing via keyboard Enter on the figure also folds back.
+    await js(press(".pet-figure"));
+    await until("the conversation reopened from the figure", conversation);
+    await click('[aria-label="收起对话"]');
+    await until("the figure after closing the reopened panel", `${figure} && !${panel}`);
+    const reopenedClose = await state();
+
+    await fold();
     await js(press(".pet-dot"));
     await until("the conversation before figure Enter", conversation);
     await js(`(() => {
@@ -124,10 +132,11 @@ app.whenReady().then(async () => {
       el.focus();
       el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     })()`);
-    await until("the folded pet after figure Enter", `${dot} && !${panel}`);
+    await until("the figure after Enter", `${figure} && !${panel}`);
     const closedByFigureKey = await state();
 
     // Keyboard Enter on the dot opens the conversation, and Escape folds back.
+    await fold();
     await js(`(() => {
       const el = document.querySelector(".pet-dot");
       el.focus();
@@ -161,6 +170,7 @@ app.whenReady().then(async () => {
         opened,
         closed,
         closedByFigure,
+        reopenedClose,
         closedByFigureKey,
         closedByEscape,
         closedByShortcut,

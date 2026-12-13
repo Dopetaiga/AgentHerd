@@ -265,13 +265,9 @@ export function Pet() {
   const resizing = useRef<{ grip: Grip; x: number; y: number; start: ChatSize } | undefined>(
     undefined,
   );
-  /** The panel was opened by a click on the folded pet: closing it folds the pet back. */
   const closeFolds = useRef(false);
-  /**
-   * Closing the panel. A panel opened from the folded pet leaves the pet folded, so one click on
-   * the circle and one close keep it as small as the owner left it (issue #134).
-   */
   const closePanel = () => {
+    clearTimeout(clickTimer.current);
     openRef.current = false;
     setOpen(false);
     if (!closeFolds.current) return;
@@ -282,9 +278,14 @@ export function Pet() {
   };
   const closePanelRef = useRef(closePanel);
   closePanelRef.current = closePanel;
-  const togglePanel = () => {
-    if (openRef.current) closePanel();
-    else {
+  const toggleFromFigure = () => {
+    if (openRef.current) {
+      if (closeFolds.current) {
+        closeFolds.current = false;
+        localStorage.setItem(COLLAPSED_KEY, "0");
+      }
+      closePanel();
+    } else {
       openRef.current = true;
       setOpen(true);
     }
@@ -374,7 +375,7 @@ export function Pet() {
       tabRef.current = next;
       setCollapsed(false);
       folded.current = false;
-      localStorage.setItem(COLLAPSED_KEY, "0");
+      if (!closeFolds.current) localStorage.setItem(COLLAPSED_KEY, "0");
       setTabState(next);
       localStorage.setItem(TAB_KEY, next);
       if (next === "chat") setChatUnread(0);
@@ -779,7 +780,7 @@ export function Pet() {
       clearTimeout(clickTimer.current);
       clickTimer.current = setTimeout(() => {
         clickTimer.current = undefined;
-        togglePanel();
+        toggleFromFigure();
       }, DOUBLE_CLICK_MS);
       return;
     }
@@ -916,8 +917,7 @@ export function Pet() {
 
   /**
    * One click (or Enter/Space) on the folded pet: the whole pet on the conversation, ready to type
-   * in. Leaves the persisted folded preference untouched so closing or restarting returns to the
-   * circle, and a drag still only moves it (issue #134).
+   * in. The pet stays folded on restart unless the owner chooses the full figure (issue #134).
    */
   const openFromDot = () => {
     closeFolds.current = true;
@@ -1383,7 +1383,7 @@ export function Pet() {
           onKeyDown={(e) => {
             if ((e.key === "Enter" || e.key === " ") && !e.repeat) {
               e.preventDefault();
-              togglePanel();
+              toggleFromFigure();
             }
           }}
           data-art={edgeGrip ? (ownGrip ? "pose" : "frame") : undefined}

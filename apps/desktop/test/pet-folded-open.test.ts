@@ -7,7 +7,7 @@ import { build } from "vite";
 import { expect, it } from "vitest";
 import { removeFixtureDir, runSearchFixture, SearchFixtureStillRunning } from "./search-fixture.js";
 
-it("opens the conversation from the folded pet in one click and folds back on close", async () => {
+it("opens chat from the dot and keeps the full pet when its figure closes chat", async () => {
   const out = mkdtempSync(join(tmpdir(), "agentherd-pet-folded-open-"));
   const src = join(import.meta.dirname, "../src");
   const renderer = join(src, "renderer");
@@ -56,8 +56,9 @@ it("opens the conversation from the folded pet in one click and folds back on cl
       afterDrag: { panel: false, dot: true },
       opened: { dot: false, figure: true, kept: "1" },
       closed: { dot: true, figure: false, kept: "1" },
-      closedByFigure: { dot: true, figure: false, kept: "1" },
-      closedByFigureKey: { dot: true, figure: false, kept: "1" },
+      closedByFigure: { dot: false, figure: true, kept: "0" },
+      reopenedClose: { dot: false, figure: true, kept: "0" },
+      closedByFigureKey: { dot: false, figure: true, kept: "0" },
       closedByEscape: { dot: true, figure: false, kept: "1" },
       closedByShortcut: { dot: true, figure: false, kept: "1" },
       normalClose: { dot: false, figure: true, kept: "0" },
