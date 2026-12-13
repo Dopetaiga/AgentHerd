@@ -6,17 +6,21 @@ body:
   - type: markdown
     attributes:
       value: |
-        先说清要解决的问题，再说想要的做法。中文或英文都可以，一屏写完最好。
+        新增功能（`feat`）必须先提 Issue，等维护者或项目协作者在 Issue 中明确同意后，才能开始开发或提交 PR。未经事先同意的功能 PR 可能会被直接关闭。
+
+        中文或英文都可以，一屏写完最好。
         AgentHerd 不是 Coding Agent 本身，也不替代 Agent 的界面，范围见 [产品说明](https://github.com/zszz3/AgentHerd/blob/main/docs/spec/01-product.md)。
 
-        State the problem first, then the idea. Chinese or English; one screen is enough.
+        For a new feature (`feat`), open an issue first. Wait for a maintainer or project collaborator to explicitly approve it here before you start development or open a PR. We may close a feature PR if development began before approval.
+
+        Chinese or English; one screen is enough.
         AgentHerd is not a coding agent and does not replace the agents' own UIs; see the [product spec](https://github.com/zszz3/AgentHerd/blob/main/docs/spec/01-product.md) for scope.
 
   - type: textarea
     id: problem
     attributes:
-      label: 现在卡在哪 / The problem
-      description: 你想做什么，现在只能怎么绕 / What you want to do and how you work around it now
+      label: 需求背景和使用场景 / Problem and use case
+      description: 在什么场景下，你想做什么，遇到了什么困难？ / What are you trying to do, in what situation, and what gets in the way?
       placeholder: 我想 …，但现在只能 … / I want to …, but now I have to …
     validations:
       required: true
@@ -24,10 +28,10 @@ body:
   - type: textarea
     id: idea
     attributes:
-      label: 想要的做法（可选）/ Proposed behavior (optional)
+      label: 预期行为 / Expected behavior
       description: 用户看到的行为，不用写实现 / What the owner would see, not the implementation
     validations:
-      required: false
+      required: true
 
   - type: input
     id: spec
@@ -43,6 +47,6 @@ body:
       label: 你愿意自己实现吗 / Will you implement it?
       options:
         - 不 / No
-        - 愿意，先等维护者确认 / Yes, after a maintainer agrees
+        - 愿意，先等维护者或项目协作者明确同意 / Yes, after a maintainer or project collaborator approves
     validations:
       required: true
