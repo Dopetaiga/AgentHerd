@@ -161,3 +161,11 @@ remains pending.
 
 The host pet conversation test loads approval cards, approval lines and reports with missing,
 null, numeric or object bodies. Each keeps its title. Owner messages and task replies stay visible.
+
+### Subscription GPT task routing
+
+With Pi and Codex installed and only a ChatGPT subscription configured, start a task by model
+name, then start one without naming a model. Both use Pi with the subscription. Naming Codex
+for that subscription fails. Add the same GPT model through a compatible API key service and
+select each service in turn. The subscription still uses Pi and the API key service uses Codex.
+Covered by `packages/herder/test/tools.test.ts`.

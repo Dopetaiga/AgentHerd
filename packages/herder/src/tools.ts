@@ -483,7 +483,7 @@ const sessionStartSchema = obj({
   hard: opt(
     bool({
       description:
-        "true for a hard coding task: a large change across files, design work, a bug nobody has found yet. It goes to Claude Code with an Anthropic-style model when there is one. Omit for simple tasks (small fixes, looking things up, writing text, running commands): Pi does those. GPT models always go to Codex.",
+        "true for a hard coding task: a large change across files, design work, a bug nobody has found yet. It goes to Claude Code with an Anthropic-style model when there is one. Omit for simple tasks (small fixes, looking things up, writing text, running commands): Pi does those. GPT models prefer Codex when the service supports it. Subscription models run in Pi.",
     }),
   ),
   model: opt(
@@ -565,7 +565,7 @@ export function herderTools(
           ...(open.length === 0 ? ["(none)"] : open.map(taskLine)),
           "Ended tasks, newest first (kept across restarts; session_prompt continues one in the same folder and model):",
           ...(ended.length === 0 ? ["(none)"] : ended.map(taskLine)),
-          `Agents: AgentHerd picks one (GPT models run in Codex; hard coding tasks, session_start hard, in Claude Code with an Anthropic-style model; the rest in Pi). Installed: ${host
+          `Agents: AgentHerd picks one (GPT models prefer Codex when supported; subscription models run in Pi; hard coding tasks, session_start hard, in Claude Code with an Anthropic-style model; the rest in Pi). Installed: ${host
             .profiles()
             .map(
               (p) =>

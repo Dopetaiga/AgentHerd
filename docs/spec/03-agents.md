@@ -126,8 +126,9 @@ Pi has no native ACP or MCP client and never asks before a tool call. AgentHerd'
 
 ### Agents inside the app
 
-The owner does not choose an agent ([ADR 0031](../adr/0031-pick-the-agent-from-the-model.md)):
-GPT models run in Codex; a hard coding task (`session_start` `hard`) runs in Claude Code when it
+When the owner does not name an agent, AgentHerd prefers Codex for GPT models it can run
+([ADR 0031](../adr/0031-pick-the-agent-from-the-model.md)). Subscription models run in Pi
+([ADR 0068](../adr/0068-sign-in-to-model-subscriptions.md)). A hard coding task (`session_start` `hard`) runs in Claude Code when it
 is installed and the model has an Anthropic-style API with a key
 ([ADR 0069](../adr/0069-claude-code-the-owners-own-or-downloaded.md)); every other task runs in Pi.
 
