@@ -1,12 +1,94 @@
 import type { ToolCallInfo } from "@agentherd/protocol";
 import { describe, expect, it } from "vitest";
-import { appOutbound, outboundCheck, pushPlans, stepsSaidIn } from "../src/outbound.ts";
+import {
+  appOutbound,
+  callActions,
+  outboundCheck,
+  pushPlans,
+  stepsSaidIn,
+  taskPushPlan,
+} from "../src/outbound.ts";
 
 const run = (command: string): ToolCallInfo => ({
   kind: "execute",
   title: command,
   command,
   paths: [],
+});
+
+describe("callActions (ADR 0114)", () => {
+  it.each([
+    ["lark-cli docs +fetch --doc abc", ["lark:docs:read"]],
+    ["lark-cli markdown +fetch --file f", ["lark:docs:read"]],
+    ["lark-cli docs +create --title 周报", ["lark:docs:create"]],
+    ["lark-cli docs +update --doc abc --markdown hi", ["lark:docs:write"]],
+    ["lark-cli im +messages-search --query 周报", ["lark:im:read"]],
+    ["lark-cli im +send --chat x --text hi", ["lark:im:write"]],
+    ["lark-cli calendar events create --data '{}'", ["lark:calendar:write"]],
+    ["lark-cli api GET /open-apis/x", ["lark:api:read"]],
+    ["lark-cli api POST /open-apis/x", ["lark:api:write"]],
+    [
+      "lark-cli docs +fetch --doc a && lark-cli im +send --text b",
+      ["lark:docs:read", "lark:im:write"],
+    ],
+  ])("%s takes %j", (command, keys) => {
+    const found = callActions(run(command));
+    expect(found.actions.map((a) => a.key)).toEqual(keys);
+    expect(found.uncovered).toBe(false);
+  });
+
+  it("marks the actions that leave the Mac with their step", () => {
+    expect(callActions(run("lark-cli im +send --text hi")).actions).toEqual([
+      { key: "lark:im:write", step: "send" },
+    ]);
+    expect(callActions(run("lark-cli docs +fetch --doc a")).actions).toEqual([
+      { key: "lark:docs:read" },
+    ]);
+  });
+
+  it("takes no action for sign-in, help and dry runs", () => {
+    for (const command of [
+      "lark-cli auth status",
+      "lark-cli im +send --help",
+      "lark-cli --version",
+    ]) {
+      expect(callActions(run(command)).actions).toEqual([]);
+    }
+  });
+
+  it("says when the call also leaves the Mac in a way no action names", () => {
+    const found = callActions(run("lark-cli docs +fetch --doc a && git push"));
+    expect(found.actions.map((a) => a.key)).toEqual(["lark:docs:read"]);
+    expect(found.uncovered).toBe(true);
+  });
+
+  it("flags lark-cli it cannot read, inside another shell or an unread command", () => {
+    const wrapped = callActions(run(`bash -c "lark-cli im +send --text hi"`));
+    expect(wrapped).toMatchObject({ actions: [], unreadLark: true, uncovered: true });
+    const unread = callActions(run("lark-cli im +send --text $(cat <<EOF\nhi\nEOF\n)"));
+    expect(unread.uncovered).toBe(true);
+  });
+
+  it("names an app tool by its slug, with the step it leaves the Mac by", () => {
+    const send: ToolCallInfo = {
+      kind: "app",
+      title: "Gmail",
+      command: "GMAIL_SEND_EMAIL",
+      paths: [],
+    };
+    expect(callActions(send)).toEqual({
+      actions: [{ key: "app:GMAIL_SEND_EMAIL", step: "send" }],
+      uncovered: false,
+      unreadLark: false,
+    });
+    const read: ToolCallInfo = {
+      kind: "app",
+      title: "Gmail",
+      command: "GMAIL_FETCH_EMAILS",
+      paths: [],
+    };
+    expect(callActions(read).actions).toEqual([{ key: "app:GMAIL_FETCH_EMAILS" }]);
+  });
 });
 
 describe("outboundCheck (ADR 0056)", () => {
@@ -129,11 +211,17 @@ describe("pushPlans (ADR 0064)", () => {
 
   it("reads where a push goes", () => {
     expect(one("git push")).toEqual({ dir: "/p/app", branches: [], current: true });
-    expect(one("git push -u origin HEAD")).toEqual({ dir: "/p/app", branches: [], current: true });
+    expect(one("git push -u origin HEAD")).toMatchObject({
+      dir: "/p/app",
+      branches: [],
+      current: true,
+    });
     expect(one("git push origin fix/login")).toEqual({
       dir: "/p/app",
       branches: ["fix/login"],
       current: false,
+      remote: "origin",
+      source: "fix/login",
     });
     expect(one("git push --force-with-lease origin HEAD:refs/heads/fix/login")?.branches).toEqual([
       "fix/login",
@@ -143,6 +231,7 @@ describe("pushPlans (ADR 0064)", () => {
       dir: "/p/other",
       branches: ["a", "b"],
       current: false,
+      remote: "origin",
     });
     expect(one("git -C /work/x push")?.dir).toBe("/work/x");
     expect(one("git --git-dir=/x/.git push")?.dir).toBeNull();
@@ -157,10 +246,16 @@ describe("pushPlans (ADR 0064)", () => {
       { dir: "C:\\p\\app", branches: [], current: true },
     ]);
     expect(pushPlans("cd /d ..\\other && git.exe push origin a b", winCtx)).toEqual([
-      { dir: "C:\\p\\other", branches: ["a", "b"], current: false },
+      { dir: "C:\\p\\other", branches: ["a", "b"], current: false, remote: "origin" },
     ]);
     expect(pushPlans('git -C "C:\\Users\\Alice Smith\\proj" push origin fix', winCtx)).toEqual([
-      { dir: "C:\\Users\\Alice Smith\\proj", branches: ["fix"], current: false },
+      {
+        dir: "C:\\Users\\Alice Smith\\proj",
+        branches: ["fix"],
+        current: false,
+        remote: "origin",
+        source: "fix",
+      },
     ]);
     expect(pushPlans("git -C ~\\repo push", winCtx)).toEqual([
       { dir: "C:\\Users\\me\\repo", branches: [], current: true },
@@ -183,6 +278,42 @@ describe("pushPlans (ADR 0064)", () => {
     ]) {
       expect(one(command)?.wide, command).toBeDefined();
     }
+  });
+});
+
+describe("taskPushPlan", () => {
+  const ctx = { cwd: "/project", home: "/Users/me" };
+  it("reads explicit pushes", () => {
+    expect(taskPushPlan("git push origin task", ctx)).toEqual({
+      dir: "/project",
+      remote: "origin",
+      source: "task",
+      branches: ["task"],
+      current: false,
+    });
+    expect(taskPushPlan("git -C sub push origin task", ctx)).toMatchObject({
+      dir: "/project/sub",
+      remote: "origin",
+      source: "task",
+      branches: ["task"],
+    });
+  });
+
+  it.each([
+    "git push",
+    "git push origin",
+    "git push --all",
+    "git push --force",
+    "git push -f origin task",
+    "git push --force-with-lease origin task",
+    "git push origin +task",
+    "git push origin :task",
+    "git push origin HEAD:task",
+    "git push origin task other",
+    "git push origin task && git push origin other",
+    "git push $(git remote)",
+  ])("holds unsupported form %s", (command) => {
+    expect(taskPushPlan(command, ctx)).toBeUndefined();
   });
 });
 

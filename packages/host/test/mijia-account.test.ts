@@ -14,6 +14,7 @@ import {
   MIJIA_STATUS,
   MIJIA_TOOLS,
 } from "@agentherd/core";
+import { catalogTools } from "@agentherd/herder";
 import { afterEach, expect, it, vi } from "vitest";
 import { Apps } from "../src/apps.ts";
 import { writeConfig } from "../src/config.ts";
@@ -451,12 +452,13 @@ it("E2E-MIJIA: the production Host connects, exposes only reads, and reserves co
     call: vi.fn(async () => text("fixture alternate result")),
   };
   writeConfig(f.root, { channel: { channelId: "fake", ownerId: "owner", data: {} } });
+  const channel = new FakeChannel();
   const host = new Host({
     home: f.root,
     userHome: f.root,
     env: {},
     secrets: { get: () => undefined, set: () => {}, delete: () => {} },
-    createChannel: () => new FakeChannel(),
+    createChannel: () => channel,
     profiles: () => [],
     mcpSocket: socketPath(f.root),
     mijiaRuntime: f.runtime,
@@ -478,11 +480,6 @@ it("E2E-MIJIA: the production Host connects, exposes only reads, and reserves co
       });
     const call = async (name: string, args: Record<string, unknown>) =>
       (await request("tools/call", { name, arguments: args }))?.result;
-    const discover = async () => {
-      const reply = await request("tools/list");
-      if (!reply?.result) throw new Error("Missing tools/list result");
-      return (reply.result as { tools: { name: string }[] }).tools.map(({ name }) => name);
-    };
     let port: HerderHost | undefined;
     await herd.setHerder((h) => {
       port = h;
@@ -494,6 +491,11 @@ it("E2E-MIJIA: the production Host connects, exposes only reads, and reserves co
       };
     });
     expect(port?.apps?.()).not.toContain("米家");
+    const discover = async () => {
+      const catalog = port?.catalog?.();
+      if (catalog === undefined) throw new Error("Missing task catalog");
+      return (await catalog.entries()).map(({ name }) => name);
+    };
     const server = await serveApi(host, socketPath(f.root));
     try {
       const client = await connectHost(server.path);
@@ -505,6 +507,12 @@ it("E2E-MIJIA: the production Host connects, exposes only reads, and reserves co
         const disconnected = await discover();
         expect(disconnected).toContain("fixture_other_read");
         expect(disconnected.filter((name) => MIJIA_TOOLS.includes(name))).toEqual([]);
+        const hint = JSON.stringify(await call("tool_search", { query: "米家" }));
+        expect(hint).toContain("应用连接 → 发现与扩展 → 米家");
+        expect(hint).not.toContain("connection_open");
+        const off = await call("tool_call", { name: MIJIA_LIST, args: {} });
+        expect(off).toMatchObject({ isError: true });
+        expect(JSON.stringify(off)).toContain("应用连接 → 发现与扩展 → 米家");
         expect(await remote.startMijiaLogin()).toEqual({ state: "waiting", qrDataUrl: png });
         expect(await remote.cancelMijiaLogin()).toEqual({ state: "disconnected" });
         expect(await remote.startMijiaLogin()).toEqual({ state: "waiting", qrDataUrl: png });
@@ -516,10 +524,34 @@ it("E2E-MIJIA: the production Host connects, exposes only reads, and reserves co
           MIJIA_LIST,
           MIJIA_STATUS,
         ]);
+        const search = await call("tool_search", { query: "mijia" });
+        expect(JSON.stringify(search)).toContain(MIJIA_LIST);
+        expect(JSON.stringify(search)).not.toContain(MIJIA_SET_PROPERTY);
+        expect(await call("tool_call", { name: MIJIA_LIST, args: {} })).toEqual(
+          text(JSON.stringify(devices)),
+        );
+        expect(
+          (await remote.connectionActions({ kind: "mijia" })).map((action) => action.key),
+        ).toEqual([`app:${MIJIA_LIST}`, `app:${MIJIA_STATUS}`]);
         expect(await call(MIJIA_LIST, {})).toEqual(text(JSON.stringify(devices)));
         expect(
           await call(MIJIA_STATUS, { id: "lamp-1", properties: ["on", "brightness"] }),
         ).toEqual(text(JSON.stringify({ values: { on: true }, unavailable: ["brightness"] })));
+
+        if (!port) throw new Error("Missing Herder port");
+        const direct = catalogTools(port).find((tool) => tool.name === "tool_call");
+        if (!direct) throw new Error("Missing Herder tool_call");
+        const read = { name: MIJIA_LIST, args: {} };
+        expect(await direct.execute("default", read)).toEqual(text(JSON.stringify(devices)));
+        await remote.setActionChoice(`app:${MIJIA_LIST}`, "ask");
+        f.list.mockClear();
+        expect(await direct.execute("ask", read)).toMatchObject({ isError: true });
+        const pending = call("tool_call", read);
+        const { view } = await channel.waitFor(({ view }) => view.kind === "item");
+        if (view.kind !== "item") throw new Error("Missing approval card");
+        await channel.tap(view.itemId, "deny");
+        expect(await pending).toMatchObject({ isError: true });
+        expect(f.list).not.toHaveBeenCalled();
 
         const endAttempt = mcp.beginOwnerAttempt(taskId, new AbortController());
         try {
@@ -529,6 +561,7 @@ it("E2E-MIJIA: the production Host connects, exposes only reads, and reserves co
             [MIJIA_RUN_ACTION, { ...target, aiid: 1, inputs: [] }],
             [MIJIA_RUN_SCENE, { homeId: target.homeId, sceneId: "fixture-scene" }],
           ] as const) {
+            expect(await call("tool_call", { name, args })).toMatchObject({ isError: true });
             expect(await call(name, args)).toEqual({
               ...text(JSON.stringify({ state: "not-sent", reason: "blocked" })),
               isError: true,
@@ -546,6 +579,11 @@ it("E2E-MIJIA: the production Host connects, exposes only reads, and reserves co
 
         writeFileSync(f.path(), "fixture-secret");
         expect(await remote.disconnectMijia()).toEqual({ state: "disconnected" });
+        expect((await discover()).filter((name) => MIJIA_TOOLS.includes(name))).toEqual([]);
+        expect(await call("tool_call", { name: MIJIA_LIST, args: {} })).toMatchObject({
+          isError: true,
+        });
+        expect(alternate.call).not.toHaveBeenCalled();
         expect(existsSync(f.path())).toBe(false);
         await expect(remote.mijiaDevices()).rejects.toThrow("无法读取米家设备");
       } finally {

@@ -22,12 +22,15 @@
 // `&arm=1` with `?pet=waiting` shows the approve shortcut's first press (ADR 0080).
 
 import type {
+  ActionChoice,
   AgentView,
   AppsView,
   DanjuanTest,
   DanjuanView,
   DingTalkView,
+  DocsTree,
   FeedView,
+  FoundServicesView,
   HostEvent,
   HostStatus,
   LarkView,
@@ -54,10 +57,14 @@ import { DEFAULT_HERDER_WINDOW, DEFAULT_PET } from "@agentherd/host/api";
 import { HERD_UI_TARGET, herdUiChoices, herdUiFence } from "@agentherd/protocol/herd-ui";
 import type { Bridge } from "../../shared/bridge";
 import type { Theme } from "../../shared/theme";
+import { sampleConnectionActions } from "./dev-actions";
 import {
   PLACEHOLDER_QR,
   providers,
   SAMPLE_SUBSCRIPTIONS,
+  sampleActions,
+  sampleDoc,
+  sampleDocs,
   sampleFeeds,
   sampleHerderActivity,
   sampleHerderContext,
@@ -422,6 +429,51 @@ function installFakeBridge(): void {
     roles: herderChosen ? { herder: { serviceId: "deepseek", model: "deepseek-chat" } } : {},
   };
 
+  // 这台电脑上已有的服务 (ADR 0107): three found, the DeepSeek one already in the list.
+  let found: FoundServicesView = {
+    at: new Date().toISOString(),
+    services: [
+      {
+        id: "f1",
+        name: "杰哥",
+        sources: ["dsh"],
+        kind: "openai-compatible",
+        baseUrl: "https://ai-gw.example",
+        api: "anthropic-messages",
+        models: ["claude-opus-5-5"],
+        keyHint: "sk-7…3fec",
+      },
+      {
+        id: "f2",
+        name: "OpenAI",
+        sources: ["codex", "env"],
+        kind: "builtin",
+        provider: "openai",
+        models: ["gpt-5.5"],
+        keyHint: "sk-2…c487",
+      },
+      {
+        id: "f3",
+        name: "DeepSeek",
+        sources: ["dsh", "pi"],
+        kind: "builtin",
+        provider: "deepseek",
+        models: ["deepseek-flash", "deepseek-v4-pro"],
+        keyHint: "sk-4…0d40",
+        added: { id: "deepseek", name: "DeepSeek" },
+      },
+    ],
+    problems: [
+      { source: "codex", message: "「Relay」只能用 OpenAI Responses 格式，AgentHerd 用不了" },
+    ],
+    hidden: 0,
+  };
+  const foundMarks = new Set<string>();
+  const foundShown = (): FoundServicesView => {
+    const services = found.services.filter((s) => !foundMarks.has(s.id));
+    return structuredClone({ ...found, services, hidden: found.services.length - services.length });
+  };
+
   let setup: SetupState = { phase: "idle" };
   let memory: MemoryView = sampleMemory();
   let apps: AppsView =
@@ -446,6 +498,8 @@ function installFakeBridge(): void {
   );
   let watches: WatchView[] = sampleWatches(sim === "empty" || sim === "no-agent");
   let lark: LarkView = sampleLark(sim === "empty" || sim === "no-agent");
+  // The owner's 问我 / 不问 choices; one is preset so the preview shows a row off its standard.
+  const actionChoices = new Map<string, ActionChoice>([["app:XIAOHONGSHU_LIKE_FEED", "allow"]]);
   const wecomDisconnected: WecomView = { state: "disconnected", capabilities: [] };
   let wecom = wecomDisconnected;
   let wecomTimer: ReturnType<typeof setTimeout> | undefined;
@@ -483,6 +537,7 @@ function installFakeBridge(): void {
     emit({ topic: "danjuan", data: structuredClone(danjuan) });
   };
   // 插件 (ADR 0094): one installed plugin and a small library.
+  const docs: DocsTree = sampleDocs();
   const pluginCatalog: PluginCatalogEntry[] = [
     {
       name: "context7",
@@ -785,6 +840,54 @@ function installFakeBridge(): void {
       );
       return delay({ image: PLACEHOLDER_QR, url: "https://open.feishu.cn/example" }, wait);
     },
+    grantLark: (domains) => {
+      // The preview adds the areas by itself a few seconds after the QR shows, without a sign-out.
+      setTimeout(() => {
+        if (lark.state !== "ready") return;
+        const granted = [...new Set([...(lark.granted ?? []), ...domains])].sort();
+        setLark({ ...lark, granted, checkedAt: new Date().toISOString() });
+      }, 4000);
+      return delay({ image: PLACEHOLDER_QR, url: "https://open.feishu.cn/example" }, 800);
+    },
+    connectionActions: (ref) => {
+      if (ref.kind === "mijia") return delay([]);
+      const on =
+        ref.kind === "lark"
+          ? lark.state === "ready"
+          : ref.kind === "social"
+            ? socials.some((s) => s.platform === ref.platform && s.state === "ready")
+            : ref.kind === "feeds"
+              ? feeds.some((f) => f.on)
+              : ref.kind === "westock"
+                ? westock.enabled
+                : ref.kind === "danjuan"
+                  ? danjuan.state === "ready"
+                  : ref.kind === "wecom"
+                    ? wecom.state === "connected"
+                    : ref.kind === "dingtalk"
+                      ? dingtalk.state === "connected"
+                      : ref.kind === "plugin"
+                        ? plugins.some((p) => p.id === ref.id && p.enabled)
+                        : apps.apps.some((a) => a.slug === ref.slug && a.connected);
+      const rows = on
+        ? sampleConnectionActions(ref, {
+            larkGranted: lark.granted ?? [],
+            feedsOn: feeds.filter((f) => f.on).map((f) => f.source),
+          })
+        : [];
+      return delay(
+        rows.map((row) => {
+          const choice = actionChoices.get(row.key);
+          return choice === undefined ? row : { ...row, choice };
+        }),
+        300,
+      );
+    },
+    setActionChoice: (key, choice) => {
+      if (choice === null) actionChoices.delete(key);
+      else actionChoices.set(key, choice);
+      return delay(undefined, 50);
+    },
     testLark: () =>
       delay({
         ok: lark.state === "ready",
@@ -1018,6 +1121,7 @@ function installFakeBridge(): void {
                 ...(patch.act === undefined
                   ? {}
                   : { act: patch.act === "auto" ? ("trial" as const) : patch.act }),
+                ...(patch.trial === false && s.act === "trial" ? { act: "auto" as const } : {}),
                 ...(patch.fields === undefined
                   ? {}
                   : {
@@ -1067,6 +1171,55 @@ function installFakeBridge(): void {
         ];
       }
       return [];
+    },
+    docs: () => delay(structuredClone(docs)),
+    doc: (id) => delay(sampleDoc(docs, id)),
+    checkDoc: (id) => delay(sampleDoc(docs, id).problems),
+    createDoc: async (folder, title) => {
+      const id = folder === "" ? title : `${folder}/${title}`;
+      docs.docs.unshift({
+        id,
+        folder,
+        title,
+        by: "你",
+        updated: new Date().toISOString(),
+        draft: false,
+        pinned: false,
+      });
+      return delay({ id, tree: structuredClone(docs) });
+    },
+    createDocFolder: async (parent, name) => {
+      const id = parent === "" ? name : `${parent}/${name}`;
+      docs.folders.push({ path: id, name, count: 0 });
+      return delay({ id, tree: structuredClone(docs) });
+    },
+    renameDoc: async (id, name) => {
+      const d = docs.docs.find((x) => x.id === id);
+      if (d !== undefined) d.title = name;
+      return delay({ id, tree: structuredClone(docs) });
+    },
+    moveDoc: async (id) => delay({ id, tree: structuredClone(docs) }),
+    saveDoc: async (id, change) => {
+      const d = docs.docs.find((x) => x.id === id);
+      if (d !== undefined) {
+        d.title = change.title;
+        if (change.summary.trim() === "") delete d.summary;
+        else d.summary = change.summary;
+        d.updated = new Date().toISOString();
+      }
+      return delay({ ...sampleDoc(docs, id), body: change.body });
+    },
+    removeDoc: async (id) => {
+      docs.docs = docs.docs.filter((d) => d.id !== id && !d.id.startsWith(`${id}/`));
+      docs.folders = docs.folders.filter((f) => f.path !== id && !f.path.startsWith(`${id}/`));
+      return delay(structuredClone(docs));
+    },
+    pinDoc: async (id, on) => {
+      docs.pinned = on
+        ? [...docs.pinned.filter((p) => p !== id), id]
+        : docs.pinned.filter((p) => p !== id);
+      for (const d of docs.docs) d.pinned = docs.pinned.includes(d.id);
+      return delay(structuredClone(docs));
     },
     pluginCatalog: () => delay(structuredClone(pluginCatalog)),
     plugins: () => delay(structuredClone(plugins)),
@@ -1303,6 +1456,7 @@ function installFakeBridge(): void {
     },
     tasks: () => delay(tasks),
     transcript: (taskId) => delay(sampleTranscript(taskId)),
+    taskActions: (taskId) => delay(sampleActions(taskId)),
     herderActivity: () => delay(sampleHerderActivity()),
     herderContext: (known?: string) =>
       delay(
@@ -1315,6 +1469,17 @@ function installFakeBridge(): void {
       delay(
         `${blockId} 原文\n\n[Owner's message]\n帮我看看别人的搜索方案\n\n主管：Codex 和 Claude Code 都只有一个 web_search……`,
       ),
+    herderContextText: (target) => {
+      if (target.kind === "message") {
+        const msg = sampleHerderMessages(target.seq, target.seq)[0];
+        return delay(msg?.text ?? `消息 #${target.seq}`);
+      }
+      const now = sampleHerderContext(status.herderWindow).now;
+      const hit = now?.items.find(
+        (i) => i.part === target.part && (target.label === undefined || i.label === target.label),
+      );
+      return delay(hit?.text ?? "");
+    },
     memories: () => delay(memory),
     editMemory: (id, text) => {
       memory = {
@@ -1380,6 +1545,45 @@ function installFakeBridge(): void {
         services: [...others, { ...service, hasKey: keys.has(service.id) }],
       };
       return delay(modelsChanged());
+    },
+    foundServices: () => delay(foundShown()),
+    findServices: () => delay({ ...foundShown(), at: new Date().toISOString() }, 400),
+    hideFoundService: (id) => {
+      foundMarks.add(id);
+      return delay(foundShown());
+    },
+    showFoundServices: () => {
+      foundMarks.clear();
+      return delay(foundShown());
+    },
+    addFoundService: (id) => {
+      const f = found.services.find((s) => s.id === id);
+      if (f === undefined)
+        return Promise.reject(new Error("this service is no longer in the list; look again"));
+      const sid =
+        f.name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "") || `found-${id}`;
+      keys.set(sid, "found");
+      const added = {
+        id: sid,
+        name: f.name,
+        kind: f.kind,
+        models: f.models,
+        hasKey: true,
+        ...(f.provider ? { provider: f.provider } : {}),
+        ...(f.baseUrl ? { baseUrl: f.baseUrl } : {}),
+        ...(f.api ? { api: f.api } : {}),
+      };
+      models = { ...models, services: [...models.services.filter((s) => s.id !== sid), added] };
+      found = {
+        ...found,
+        services: found.services.map((s) =>
+          s.id === id ? { ...s, added: { id: sid, name: f.name } } : s,
+        ),
+      };
+      return delay(modelsChanged(), 600);
     },
     removeService: (serviceId) => {
       keys.delete(serviceId);
@@ -1505,7 +1709,7 @@ function installFakeBridge(): void {
       return delay(tiersView());
     },
     updateSettings: (patch) => {
-      const { obsidianVault, ...rest } = patch;
+      const { obsidianVault, mailboxDigestHour, ...rest } = patch;
       if (obsidianVault !== undefined) {
         // The preview has no file system: paths with "missing" in them do not exist.
         if (obsidianVault.includes("missing")) {
@@ -1513,6 +1717,10 @@ function installFakeBridge(): void {
         }
         const { obsidianVault: _, ...kept } = status;
         status = obsidianVault === "" ? kept : { ...kept, obsidianVault };
+      }
+      if (mailboxDigestHour !== undefined) {
+        mailbox = { ...mailbox, digestHour: mailboxDigestHour };
+        emit({ topic: "mailbox", data: structuredClone(mailbox) });
       }
       const { pet: petPatch, ...others } = rest;
       status = { ...status, ...others, pet: { ...status.pet, ...petPatch } };
@@ -1529,11 +1737,16 @@ function installFakeBridge(): void {
       dragStart: () => {},
       dragMove: () => {},
       dragEnd: async () => false,
+      roamStep: async (dx) => ({ moved: Math.round(dx), blocked: false }),
+      roamEnd: () => {},
       resize: () => {},
       interacting: () => {},
       onMouseLeave: () => () => {},
       openApp: () => {},
-      openFile: (path) => console.info("[AgentHerd] open", path),
+      openFile: async (path) => {
+        console.info("[AgentHerd] open", path);
+        return path.includes("missing") ? "missing" : "opened";
+      },
       readImage: async (path) => (path.includes("missing") ? undefined : fakePicture()),
       pathOf: (file) => `/Users/me/Desktop/${file.name}`,
       onArm: (listener) => {
@@ -1563,6 +1776,12 @@ function installFakeBridge(): void {
       state: async () => ({ talk: "ok", approve: "ok" }),
       onState: () => () => {},
       pause: () => {},
+    },
+    docs: {
+      readImage: async (path) => (path.includes("missing") ? undefined : fakePicture()),
+      readHtml: async () => undefined,
+      reveal: () => {},
+      open: () => {},
     },
     // The browser cannot change prefers-color-scheme; the choice is only kept here.
     theme: {

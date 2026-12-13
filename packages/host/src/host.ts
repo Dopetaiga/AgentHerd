@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, posix, win32 } from "node:path";
 import {
+  type CatalogSource,
   chooseModel,
   DIGEST_HOUR,
   emptyModelSettings,
@@ -30,10 +31,14 @@ import {
   profileField,
   putService,
   RESIDENT_CAPS,
+  type ReportFile,
+  readActionChoices,
   removeService,
   runGh,
   type SecretStore,
+  ToolCatalog,
   UnknownTokenError,
+  writeActionChoice,
 } from "@agentherd/core";
 import {
   actFrom,
@@ -71,16 +76,27 @@ import QRCode from "qrcode";
 import { Agents } from "./agents.ts";
 import { writeAntigravitySettings } from "./antigravity-home.ts";
 import type {
+  ActionChoice,
   AgentCheck,
   AgentView,
   AppsView,
+  ConnectionActionView,
+  ConnectionRef,
   DanjuanTest,
   DanjuanView,
   DingTalkView,
+  DocChange,
+  DocEdit,
+  DocEntry,
+  DocProblem,
+  DocsTree,
+  DocView,
   FeedSource,
   FeedView,
+  FoundServicesView,
   HerderActivityView,
   HerderContextSame,
+  HerderContextTextTarget,
   HerderContextView,
   HerderMessageView,
   HostApi,
@@ -104,6 +120,7 @@ import type {
   ModelsView,
   ModelTest,
   ModelTiersView,
+  OutsideActionView,
   OwnerProfile,
   PetFigure,
   PetOnTop,
@@ -148,13 +165,29 @@ import type { AgentDef, Fetchers } from "./catalog.ts";
 import { withClaudeHome } from "./claude-home.ts";
 import { withCodexHome } from "./codex-home.ts";
 import { type CliConfig, readConfig, secretFile, writeConfig } from "./config.ts";
+import { larkActions, toolActions } from "./connection-actions.ts";
 import { Danjuan, type DanjuanBrowser } from "./danjuan.ts";
 import { DingTalkAccount } from "./dingtalk-account.ts";
 import { type DingTalkCliPort, dingtalkCli } from "./dingtalk-cli.ts";
 import { dingtalkCapabilities, dingtalkTools } from "./dingtalk-tools.ts";
+import { DocHold } from "./doc-hold.ts";
+import { DOC_FILE_DESC, Docs, docReadyText } from "./docs.ts";
 import { LocalEmbedder } from "./embedder.ts";
 import { FEED_NAMES, Feeds } from "./feeds.ts";
-import { foldText, herderContextView, herderMessages } from "./herder-context-view.ts";
+import {
+  foldText,
+  herderContextText,
+  herderContextView,
+  herderMessages,
+} from "./herder-context-view.ts";
+import {
+  alreadyAdded,
+  type FoundScan,
+  findServices,
+  foundMark,
+  keyHint,
+  serviceIdFor,
+} from "./key-finder.ts";
 import { Lark } from "./lark.ts";
 import { mailboxCheck, type ScriptRun } from "./mailbox-sources.ts";
 import { mcpServerFor } from "./mcp-socket.ts";
@@ -243,6 +276,22 @@ export interface HostOptions {
 }
 
 /** Turns 主管 › 行动记录 shows by default. */
+/** The catalog source behind each connection a drawer asks about (ADR 0114). */
+const CONNECTION_SOURCES: Readonly<
+  Record<Exclude<ConnectionRef["kind"], "lark" | "social"> | SocialPlatform, string>
+> = {
+  xiaohongshu: "小红书",
+  zhihu: "知乎",
+  feeds: "资讯",
+  westock: "自选股",
+  danjuan: "雪球",
+  plugin: "插件",
+  wecom: "企业微信",
+  dingtalk: "钉钉",
+  mijia: "米家",
+  composio: "Composio",
+};
+
 const HERDER_ACTIVITY_TURNS = 200;
 /** Herder audit rows looked at for incidents. */
 const HERDER_INCIDENTS_MAX = 2000;
@@ -258,6 +307,7 @@ export class Host implements HostApi {
   private readonly opts: HostOptions;
   private readonly listeners = new Set<(event: HostEvent) => void>();
   private herd: Herd | undefined;
+  private toolCatalog: ToolCatalog | undefined;
   /** The 上下文 tab as last built, by its key (ADR 0095). */
   private contextView: HerderContextView | undefined;
   /** Background memory jobs of the running herd (ADR 0038). */
@@ -270,6 +320,8 @@ export class Host implements HostApi {
   private herderRef: string | undefined;
   /** The running or last subscription sign-in (ADR 0068). */
   private loginRun: LoginRun | undefined;
+  /** What other apps on this computer hold (ADR 0107); read on first ask and by the 探测 button. */
+  private found: { scan: FoundScan; at: string } | undefined;
   /** Socket tokens Pi uses to ask for a subscription token, by the service they may ask for. */
   private readonly modelGrants = new Map<string, string>();
   private readonly modelChecks = new Map<
@@ -298,6 +350,13 @@ export class Host implements HostApi {
   private readonly petFeed: PetFeed;
   /** Installed plugins (ADR 0094). */
   private readonly pluginList: PluginStore;
+  /** Articles in ~/.agentherd/docs (ADR 0108). */
+  private readonly docList: Docs;
+  /** Finished articles waiting for the report of the task that may have written them (ADR 0108). */
+  private readonly docHold = new DocHold({
+    busy: () => this.herd?.busy() === true,
+    tell: (docs) => void this.tellDocs(docs),
+  });
   private readonly wecomApps: WecomAccount;
   private readonly dingTalkAccount: DingTalkAccount | undefined;
   private readonly mijiaAccount: MijiaAccount;
@@ -365,6 +424,14 @@ export class Host implements HostApi {
       ...(opts.pluginClient === undefined ? {} : { client: opts.pluginClient }),
       log: (line) => this.log(line),
     });
+    this.docList = new Docs({
+      home: opts.home,
+      pinned: () => this.config().docsPinned ?? [],
+      setPinned: (ids) => writeConfig(this.opts.home, { ...this.config(), docsPinned: ids }),
+      changed: () => this.emit({ topic: "docs", data: this.docList.tree() }),
+      finished: (docs) => this.docHold.finished(docs),
+      log: (line) => this.log(line),
+    });
     this.wecomApps = new WecomAccount(opts.wecomCli ?? new WecomCli(join(opts.home, "wecom-cli")));
     const dws = opts.env?.AGENTHERD_DWS ?? process.env.AGENTHERD_DWS;
     const cli =
@@ -377,7 +444,10 @@ export class Host implements HostApi {
       undefined,
       opts.mijiaRuntime ??
         mijiaRuntime(opts.env?.AGENTHERD_MIJIA_PYTHON ?? process.env.AGENTHERD_MIJIA_PYTHON),
-      () => this.mijiaControl.revoke(),
+      () => {
+        this.toolCatalog = undefined;
+        this.mijiaControl.revoke();
+      },
     );
     this.mijiaControl = new MijiaControl({
       current: () => this.mijiaAccount.controlSession(),
@@ -433,6 +503,53 @@ export class Host implements HostApi {
 
   logoutLark(): Promise<LarkView> {
     return this.larkCli.logout().then(() => this.larkCli.current());
+  }
+
+  grantLark(domains: string[]): Promise<LarkLogin> {
+    return this.larkCli.grant(domains);
+  }
+
+  /** A connection's actions and whether each asks first (ADR 0114); empty when it is off. */
+  async connectionActions(ref: ConnectionRef): Promise<ConnectionActionView[]> {
+    const choices = this.actionChoicesShown();
+    if (ref.kind === "lark") {
+      const view = this.larkCli.current();
+      return view.state === "ready" ? larkActions(view.granted ?? [], choices) : [];
+    }
+    const name = CONNECTION_SOURCES[ref.kind === "social" ? ref.platform : ref.kind];
+    const apps = this.catalogSources()
+      .find((s) => s.connection === name)
+      ?.tools?.();
+    if (ref.kind === "plugin") {
+      return toolActions(apps, choices, (toolkit) => toolkit === `plugin:${ref.id}`);
+    }
+    if (ref.kind === "composio") {
+      const slug = ref.slug.toLowerCase();
+      return toolActions(apps, choices, (toolkit) => toolkit.toLowerCase() === slug);
+    }
+    return toolActions(apps, choices);
+  }
+
+  /** Sets one action to ask or run; null goes back to the standard (ADR 0114). */
+  setActionChoice(key: string, choice: ActionChoice | null): void {
+    const store = this.herd?.store;
+    if (store === undefined) throw new Error("AgentHerd has not started yet");
+    writeActionChoice(store, key, choice);
+    this.log(`[connections] ${key} → ${choice ?? "standard"}`);
+  }
+
+  /**
+   * The owner's choices for a drawer. A record that cannot be read shows as no choices; the
+   * pipeline asks about every connection action until the owner sets one again.
+   */
+  private actionChoicesShown(): Record<string, ActionChoice> {
+    const store = this.herd?.store;
+    if (store === undefined) return {};
+    try {
+      return readActionChoices(store);
+    } catch {
+      return {};
+    }
   }
 
   feeds(): FeedView[] {
@@ -493,6 +610,79 @@ export class Host implements HostApi {
     return this.danjuanCli.logout();
   }
 
+  // ------------------------------------------------------------ documents (ADR 0108)
+
+  /**
+   * An agent finished an article: the owner hears it in the Herder's conversation (ADR 0108).
+   * While a task may still report it, it waits: the report shows it, so it is told once.
+   */
+  private async tellDocs(docs: DocEntry[]): Promise<void> {
+    for (const doc of docs) {
+      try {
+        await this.herd?.tell(docReadyText(doc, this.docList.pathOf(doc.id)));
+      } catch (err) {
+        this.log(`[docs] could not tell about ${doc.id}: ${(err as Error).message}`);
+      }
+    }
+  }
+
+  /** The finished articles a task's report names: shown on the report, not told apart (ADR 0108). */
+  private reportFiles(text: string): ReportFile[] {
+    const docs = this.docList.named(text);
+    this.docHold.shown(docs.map((d) => d.id));
+    return docs.map((doc) => ({
+      path: this.docList.pathOf(doc.id),
+      title: doc.title,
+      desc: DOC_FILE_DESC,
+    }));
+  }
+
+  docs(): DocsTree {
+    return this.docList.tree();
+  }
+
+  doc(id: string): DocView {
+    return this.docList.doc(id);
+  }
+
+  checkDoc(id: string): DocProblem[] {
+    return this.docList.check(id);
+  }
+
+  createDoc(folder: string, title: string): DocChange {
+    const id = this.docList.createDoc(folder, title);
+    return { id, tree: this.docList.tree() };
+  }
+
+  createDocFolder(parent: string, name: string): DocChange {
+    const id = this.docList.createFolder(parent, name);
+    return { id, tree: this.docList.tree() };
+  }
+
+  renameDoc(id: string, name: string): DocChange {
+    const next = this.docList.rename(id, name);
+    return { id: next, tree: this.docList.tree() };
+  }
+
+  moveDoc(id: string, folder: string): DocChange {
+    const next = this.docList.move(id, folder);
+    return { id: next, tree: this.docList.tree() };
+  }
+
+  saveDoc(id: string, change: DocEdit): DocView {
+    return this.docList.save(id, change);
+  }
+
+  removeDoc(id: string): DocsTree {
+    this.docList.remove(id);
+    return this.docList.tree();
+  }
+
+  pinDoc(id: string, on: boolean): DocsTree {
+    this.docList.pin(id, on);
+    return this.docList.tree();
+  }
+
   /** What every new task is told about this Mac's tools (ADR 0059). */
   private toolNotes(): string[] {
     const notes: string[] = [];
@@ -504,6 +694,7 @@ export class Host implements HostApi {
     if (danjuan !== undefined) notes.push(danjuan);
     const plugins = this.pluginList.note();
     if (plugins !== undefined) notes.push(plugins);
+    notes.push(this.docList.note());
     const vault = this.config().obsidianVault;
     if (vault !== undefined && vault !== "") {
       notes.push(
@@ -511,6 +702,115 @@ export class Host implements HostApi {
       );
     }
     return notes;
+  }
+
+  /**
+   * The connections the owner can turn on, each with the tools it publishes now
+   * (docs/spec/09-agent-tools.md §1b, ADR 0110). A connection that is off answers undefined, so
+   * the catalog holds only what is open.
+   */
+  private catalogSources(): CatalogSource[] {
+    return [
+      { connection: "小红书", tools: () => this.socialList.toolsOf("xiaohongshu") },
+      { connection: "知乎", tools: () => this.socialList.toolsOf("zhihu") },
+      { connection: "资讯", tools: () => this.feedList.tools() },
+      {
+        connection: "自选股",
+        tools: () => (this.westockCli.current().enabled ? this.westockCli.tools() : undefined),
+      },
+      {
+        connection: "雪球",
+        tools: () =>
+          this.danjuanCli.enabled() && this.danjuanCli.ready()
+            ? this.danjuanCli.tools()
+            : undefined,
+      },
+      {
+        connection: "插件",
+        tools: () => this.pluginList.tools(),
+        skills: () =>
+          this.pluginList.skills().map((s) => ({
+            name: s.name,
+            description: s.description,
+            toolkit: `plugin:${s.plugin}`,
+            path: s.path,
+          })),
+      },
+      { connection: "企业微信", tools: () => this.wecomApps.apps() },
+      {
+        connection: "米家",
+        reservedNames: MIJIA_TOOLS,
+        tools: () =>
+          this.mijiaAccount.view().state === "connected"
+            ? mijiaTools(this.mijiaAccount)
+            : undefined,
+      },
+      ...(this.dingTalkAccount === undefined
+        ? []
+        : [
+            {
+              connection: "钉钉",
+              tools: () => dingtalkTools(this.dingTalkAccount as DingTalkAccount),
+            },
+          ]),
+      { connection: "Composio", tools: () => this.appList.appTools() },
+      { tools: () => this.docList.tools() },
+    ];
+  }
+
+  /** The one catalog of every tool, read by the task gateway and the Herder alike (ADR 0110). */
+  private catalog(): ToolCatalog {
+    this.toolCatalog ??= new ToolCatalog(this.catalogSources(), {
+      notes: () => this.toolNotes(),
+    });
+    return this.toolCatalog;
+  }
+
+  /**
+   * Turns one connection on, as 应用连接 does (ADR 0110). Resolves with a line for the owner; the
+   * sign-in step (a QR code, a pasted key) stays theirs.
+   */
+  async openConnection(name: string, app?: string): Promise<string> {
+    switch (name) {
+      case "资讯":
+        for (const source of FEED_SOURCES) this.setFeed(source, true);
+        return "资讯 已打开";
+      case "自选股":
+        await this.installWestock();
+        await this.setWestockEnabled(true);
+        return "自选股 已打开";
+      case "雪球": {
+        const view = await this.connectDanjuan(true);
+        return `雪球基金: ${view.state}`;
+      }
+      case "小红书":
+      case "知乎": {
+        const platform: SocialPlatform = name === "小红书" ? "xiaohongshu" : "zhihu";
+        await this.enableSocial(platform, true);
+        const code = await this.socialLoginCode(platform);
+        return code.signedIn
+          ? `${name} 已连接`
+          : `${name} 已打开，还要扫码：在「应用连接 → ${name}」里扫码完成登录`;
+      }
+      case "企业微信":
+        await this.startWecomLogin();
+        return "企业微信：已开始登录，请到「应用连接 → 企业微信」扫码";
+      case "钉钉":
+        await this.startDingTalkLogin();
+        return "钉钉：已开始登录，请到「应用连接 → 钉钉」扫码";
+      case "飞书":
+        await this.connectLark();
+        return "飞书：已开始登录，请到「应用连接 → 飞书」扫码";
+      case "Composio": {
+        if (app === undefined || app === "") {
+          throw new Error("Composio 要先说清是哪个应用（app），例如 gmail");
+        }
+        const { url } = await this.connectApp(app);
+        return `Composio 的 ${app}：请打开这个链接完成授权 ${url}`;
+      }
+      default:
+        throw new Error(`没有叫「${name}」的连接`);
+    }
   }
 
   private socialsChanged(): void {
@@ -629,8 +929,10 @@ export class Host implements HostApi {
     return this.mijiaAccount.start();
   }
 
-  pollMijiaLogin(): Promise<MijiaView> {
-    return this.mijiaAccount.poll();
+  async pollMijiaLogin(): Promise<MijiaView> {
+    const view = await this.mijiaAccount.poll();
+    if (view.state === "connected") this.toolCatalog = undefined;
+    return view;
   }
 
   cancelMijiaLogin(): Promise<MijiaView> {
@@ -646,7 +948,7 @@ export class Host implements HostApi {
   }
 
   mailbox(): MailboxView {
-    return mailboxView(this.herd?.mailbox);
+    return mailboxView(this.herd?.mailbox, this.mailboxDigestHour());
   }
 
   async mailboxAdd(draft: MailboxDraft): Promise<MailboxView> {
@@ -824,6 +1126,11 @@ export class Host implements HostApi {
     void this.appList.load();
     if (this.opts.mcpSocket !== undefined) void this.wecomApps.restore();
     this.socialList.start();
+    try {
+      this.docList.start();
+    } catch (err) {
+      this.log(`[docs] could not start: ${(err as Error).message}`);
+    }
     void this.westockCli.check();
     if (this.danjuanCli.enabled()) void this.danjuanCli.check();
     await this.restartHerd();
@@ -871,6 +1178,8 @@ export class Host implements HostApi {
     this.westockCli.stop();
     this.danjuanCli.stop();
     this.pluginList.stopAll();
+    this.docList.stop();
+    this.docHold.stop();
     this.wecomApps.close();
     this.setupRun++;
     await Promise.all([this.dingTalkAccount?.stop(), this.mijiaAccount.disconnect()]);
@@ -906,9 +1215,9 @@ export class Host implements HostApi {
     const herd = new Herd({
       home: this.opts.home,
       userHome: this.opts.userHome ?? homedir(),
-      exactApprovalEnv: this.toolEnv(),
       channel: this.petFeed.wrap(this.opts.createChannel(locale)),
       binding: config.channel,
+      exactApprovalEnv: this.toolEnv(),
       mode: config.mode ?? "assist",
       locale,
       profiles: this.herdProfiles(),
@@ -934,6 +1243,14 @@ export class Host implements HostApi {
         holdings: (query) => this.danjuanCli.holdings(query),
       },
       toolNotes: () => this.toolNotes(),
+      catalog: () => this.catalog(),
+      openConnection: (name: string, app?: string) => this.openConnection(name, app),
+      plugins: {
+        list: () => this.pluginList.herderList(),
+        call: (name: string, args: unknown) => this.pluginList.herderCall(name, args),
+        skill: (name: string) => this.pluginList.skillText(name),
+      },
+      reportFiles: (text: string) => this.reportFiles(text),
       herderTurnAdded: () => {
         // Anything said makes the last guess stale (ADR 0084).
         this.petSuggestion = undefined;
@@ -959,21 +1276,16 @@ export class Host implements HostApi {
           ...(this.opts.fetch === undefined ? {} : { fetchFn: this.opts.fetch }),
           ...(this.opts.mailboxScript === undefined ? {} : { script: this.opts.mailboxScript }),
         }),
+        digestHour: () => this.mailboxDigestHour(),
         ...(this.opts.mailboxTickMs === undefined ? {} : { tickMs: this.opts.mailboxTickMs }),
       },
       mailboxChanged: () => this.emit({ topic: "mailbox", data: this.mailbox() }),
-      plugins: {
-        list: () => this.pluginList.herderList(),
-        call: (name, args) => this.pluginList.herderCall(name, args),
-        skill: (name) => this.pluginList.skillText(name),
-      },
       ...(herder === undefined ? {} : { herder }),
       ...(this.opts.mcpSocket === undefined
         ? {}
         : {
             mcpServer: (token: string) => mcpServerFor(this.opts.mcpSocket as string, token),
             apps: () => {
-              // Keep controls off until device and scene effects are verified (ADR 0108).
               const mijia = mijiaTools(this.mijiaAccount);
               return combineApps(
                 [
@@ -982,6 +1294,7 @@ export class Host implements HostApi {
                   this.westockCli.tools(),
                   this.danjuanCli.tools(),
                   this.pluginList.tools(),
+                  this.docList.tools(),
                   this.wecomApps.apps(),
                   this.dingTalkAccount === undefined
                     ? undefined
@@ -1277,6 +1590,12 @@ export class Host implements HostApi {
       : DEFAULT_HERDER_WINDOW;
   }
 
+  /** Local hour (0–23) when the daily mailbox digest goes out; defaults to DIGEST_HOUR (9). */
+  private mailboxDigestHour(): number {
+    const h = this.config().mailboxDigestHour;
+    return typeof h === "number" && Number.isInteger(h) && h >= 0 && h <= 23 ? h : DIGEST_HOUR;
+  }
+
   /** The Herder's model's own context window, 0 when unknown. */
   private herderModelWindow(): number {
     const choice = modelFor(this.settings(), "herder");
@@ -1364,6 +1683,17 @@ export class Host implements HostApi {
     return this.herd?.transcript(taskId) ?? { entries: [], live: "" };
   }
 
+  taskActions(taskId: string): OutsideActionView[] {
+    return (this.herd?.actions(taskId) ?? []).map((a) => ({
+      id: a.id,
+      kind: a.kind,
+      title: a.title,
+      state: a.state,
+      startedAt: a.startedAt,
+      ...(a.endedAt === undefined ? {} : { endedAt: a.endedAt }),
+    }));
+  }
+
   herderActivity(limit = HERDER_ACTIVITY_TURNS): HerderActivityView {
     const store = this.herd?.store;
     if (store === undefined) return { turns: [], incidents: [], total: 0 };
@@ -1402,6 +1732,12 @@ export class Host implements HostApi {
     const store = this.herd?.store;
     if (store === undefined) throw new Error("AgentHerd is not running yet");
     return foldText(store, blockId);
+  }
+
+  herderContextText(target: HerderContextTextTarget): string {
+    const store = this.herd?.store;
+    if (store === undefined) throw new Error("AgentHerd is not running yet");
+    return herderContextText(store, target);
   }
 
   memories(): MemoryView {
@@ -1705,6 +2041,102 @@ export class Host implements HostApi {
     });
   }
 
+  foundServices(): FoundServicesView {
+    if (this.found === undefined) return this.findServices();
+    return this.foundView();
+  }
+
+  findServices(): FoundServicesView {
+    const env = this.opts.env ?? process.env;
+    this.found = {
+      scan: findServices(this.opts.userHome ?? homedir(), env),
+      at: new Date().toISOString(),
+    };
+    return this.foundView();
+  }
+
+  async addFoundService(id: string): Promise<ModelsView> {
+    const found = this.found?.scan.services.find((s) => s.id === id);
+    if (found === undefined) throw new Error("this service is no longer in the list; look again");
+    const settings = this.settings();
+    const have = alreadyAdded(found, settings.services, this.opts.secrets, this.opts.env);
+    if (have !== undefined) throw new Error(`already added as "${have.name}"`);
+    let models = found.models;
+    if (models.length === 0 && found.kind === "openai-compatible" && found.baseUrl !== undefined) {
+      const probe = await probeModels({
+        baseUrl: found.baseUrl,
+        key: found.key,
+        ...(found.api === undefined ? {} : { api: found.api }),
+        ...(this.opts.fetch === undefined ? {} : { fetch: this.opts.fetch }),
+      });
+      if (!probe.ok) throw new Error(`could not list its models: ${probe.message}`);
+      // A gateway listing hundreds of models gets one ticked; the owner ticks the rest on its card.
+      const ids = probe.models.map((m) => m.id);
+      models = ids.length <= FOUND_PROBE_KEEP ? ids : ids.slice(0, 1);
+    }
+    if (models.length === 0 && found.provider !== undefined) {
+      // A provider pi-ai knows, found without a model: its first listed one, as Pi would pick.
+      const first = builtinProviders().find((p) => p.provider === found.provider)?.models[0]?.id;
+      if (first !== undefined) models = [first];
+    }
+    if (models.length === 0) throw new Error("no models found for this service");
+    const service: ModelService = {
+      id: serviceIdFor(found, new Set(settings.services.map((s) => s.id))),
+      name: found.name,
+      kind: found.kind,
+      models,
+    };
+    if (found.provider !== undefined) service.provider = found.provider;
+    if (found.baseUrl !== undefined) service.baseUrl = found.baseUrl;
+    if (found.api !== undefined) service.api = found.api;
+    this.log(`[models] added ${service.id} found in ${found.sources.join(", ")}`);
+    return this.putService(service, found.key);
+  }
+
+  hideFoundService(id: string): FoundServicesView {
+    const found = this.found?.scan.services.find((s) => s.id === id);
+    if (found === undefined) throw new Error("this service is no longer in the list; look again");
+    const config = this.config();
+    const hidden = new Set(config.foundHidden ?? []);
+    hidden.add(foundMark(found));
+    writeConfig(this.opts.home, { ...config, foundHidden: [...hidden] });
+    return this.foundView();
+  }
+
+  showFoundServices(): FoundServicesView {
+    const { foundHidden: _, ...config } = this.config();
+    writeConfig(this.opts.home, config);
+    return this.foundView();
+  }
+
+  private foundView(): FoundServicesView {
+    const found = this.found;
+    const hiddenMarks = new Set(this.config().foundHidden ?? []);
+    if (found === undefined) return { services: [], problems: [], hidden: 0 };
+    const services = this.settings().services;
+    const shown = found.scan.services.filter((s) => !hiddenMarks.has(foundMark(s)));
+    return {
+      at: found.at,
+      hidden: found.scan.services.length - shown.length,
+      services: shown.map((s) => {
+        const have = alreadyAdded(s, services, this.opts.secrets, this.opts.env);
+        return {
+          id: s.id,
+          name: s.name,
+          sources: s.sources,
+          kind: s.kind,
+          ...(s.provider === undefined ? {} : { provider: s.provider }),
+          ...(s.baseUrl === undefined ? {} : { baseUrl: s.baseUrl }),
+          ...(s.api === undefined ? {} : { api: s.api }),
+          models: s.models,
+          keyHint: keyHint(s.key),
+          ...(have === undefined ? {} : { added: { id: have.id, name: have.name } }),
+        };
+      }),
+      problems: found.scan.problems,
+    };
+  }
+
   private writeKey(serviceId: string, key: string): void {
     const account = modelKeyAccount(serviceId);
     if (key.trim() === "") this.opts.secrets.delete(account);
@@ -1783,9 +2215,20 @@ export class Host implements HostApi {
       }
       next.herderWindow = patch.herderWindow;
     }
+    if (patch.mailboxDigestHour !== undefined) {
+      if (
+        typeof patch.mailboxDigestHour !== "number" ||
+        !Number.isInteger(patch.mailboxDigestHour) ||
+        patch.mailboxDigestHour < 0 ||
+        patch.mailboxDigestHour > 23
+      ) {
+        throw new Error("mailboxDigestHour must be an integer between 0 and 23");
+      }
+      next.mailboxDigestHour = patch.mailboxDigestHour;
+    }
     if (patch.pet !== undefined) {
       const pet: PetSettings = { ...petSettings(config), ...patch.pet };
-      for (const key of ["on", "notify", "sound", "overFullscreen", "suggest"] as const) {
+      for (const key of ["on", "notify", "sound", "overFullscreen", "suggest", "roam"] as const) {
         if (typeof pet[key] !== "boolean") throw new Error(`pet.${key} must be true or false`);
       }
       if (!PET_FIGURES.includes(pet.figure)) {
@@ -1825,6 +2268,9 @@ export class Host implements HostApi {
     }
     writeConfig(this.opts.home, next);
     this.emitStatus();
+    if (patch.mailboxDigestHour !== undefined) {
+      this.emit({ topic: "mailbox", data: this.mailbox() });
+    }
     return this.status();
   }
 
@@ -1929,6 +2375,9 @@ export class Host implements HostApi {
   }
 }
 
+/** A found gateway listing more models than this gets none ticked; the owner picks. */
+const FOUND_PROBE_KEEP = 30;
+
 function cleanService(s: ModelService): ModelService {
   const base: ModelService = {
     id: s.id.trim(),
@@ -1977,7 +2426,7 @@ function petSettings(config: CliConfig): PetSettings {
   const figure: PetFigure = PET_FIGURES.includes(saved.figure as PetFigure)
     ? (saved.figure as PetFigure)
     : DEFAULT_PET.figure;
-  const flag = (key: "on" | "notify" | "sound" | "overFullscreen" | "suggest") =>
+  const flag = (key: "on" | "notify" | "sound" | "overFullscreen" | "suggest" | "roam") =>
     typeof saved[key] === "boolean" ? (saved[key] as boolean) : DEFAULT_PET[key];
   const quietHours =
     typeof saved.quietHours === "string" && QUIET_HOURS.test(saved.quietHours)
@@ -2007,6 +2456,7 @@ function petSettings(config: CliConfig): PetSettings {
       : DEFAULT_PET.onTop,
     overFullscreen: flag("overFullscreen"),
     suggest: flag("suggest"),
+    roam: flag("roam"),
   };
 }
 
@@ -2014,12 +2464,11 @@ function petSettings(config: CliConfig): PetSettings {
 export const MAILBOX_LETTERS_SHOWN = 300;
 
 /** The 信箱 page: sources and the newest letters, each with its source's name (ADR 0099). */
-export function mailboxView(box: Mailbox | undefined): MailboxView {
+export function mailboxView(box: Mailbox | undefined, digestHour = DIGEST_HOUR): MailboxView {
   const every = Object.fromEntries(
     MAILBOX_KINDS.map((k) => [k, { min: MAILBOX_EVERY_MIN[k], default: MAILBOX_EVERY_DEFAULT[k] }]),
   ) as Record<MailboxKind, { min: number; default: number }>;
-  if (box === undefined)
-    return { on: false, sources: [], letters: [], every, digestHour: DIGEST_HOUR };
+  if (box === undefined) return { on: false, sources: [], letters: [], every, digestHour };
   const sources: MailboxSourceView[] = box.list().map((s) => {
     const nextAt = s.kind === "timer" ? box.nextAt(s) : undefined;
     return nextAt === undefined ? s : { ...s, nextAt };
@@ -2031,5 +2480,5 @@ export function mailboxView(box: Mailbox | undefined): MailboxView {
     if (s === undefined) continue;
     letters.push({ ...l, source: s.name, kind: s.kind });
   }
-  return { on: true, sources, letters, every, digestHour: DIGEST_HOUR };
+  return { on: true, sources, letters, every, digestHour };
 }

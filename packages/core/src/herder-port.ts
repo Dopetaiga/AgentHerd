@@ -3,7 +3,7 @@ import type { SourceState } from "./source-health.ts";
 // What the Herd and the Herder know about each other (docs/spec/04-herder.md §1). The core does
 // not import the Herder or any model library: the CLI or the app passes a factory.
 
-import type { Locale, ReportResult } from "@agentherd/protocol";
+import type { Locale, ReportResult, View } from "@agentherd/protocol";
 import type { OutboundStep } from "@agentherd/rules";
 import type {
   Letter,
@@ -16,10 +16,12 @@ import type {
 import type { HerdReport } from "./mcp-gateway.ts";
 import type { Completer, Embedder, MemoryStore } from "./memory-store.ts";
 import type { NoticeKind, NoticeLevel } from "./notices.ts";
+import type { ActionChoice } from "./pipeline.ts";
 import type { Schedule } from "./schedules.ts";
 import type { DecisionRow, TranscriptEntry } from "./store.ts";
 import type { Task } from "./tasks.ts";
 import type { CoreTexts } from "./texts.ts";
+import type { ToolCatalog } from "./tool-catalog.ts";
 
 /** Public news sources the host reads (ADR 0059). */
 export const FEED_SOURCES = ["github-trending", "hacker-news", "arxiv"] as const;
@@ -131,6 +133,8 @@ export interface HerderHost {
   /** ownModels: the agent brings its own sign-in and models (ADR 0104). */
   profiles(): { id: string; name: string; ownModels?: boolean }[];
   tasks(): Task[];
+  /** The profile id that owns the task, including saved tasks. */
+  taskProfileId?(taskId: string): string | undefined;
   openTasks(): Task[];
   /** A task's conversation with its agent, oldest first: for reading its replies whole (ADR 0062). */
   transcript?(taskId: string): readonly TranscriptEntry[];
@@ -156,7 +160,7 @@ export interface HerderHost {
     allowed?: readonly OutboundStep[],
     liveOwnerTurn?: LiveOwnerTurn,
   ): Promise<string>;
-  promptTask(taskId: string, text: string, images?: OwnerImage[]): void;
+  promptTask(taskId: string, text: string, images?: OwnerImage[], ownerAuthorized?: boolean): void;
   /** A new short name for a task, when its work changed. */
   renameTask(taskId: string, name: string): void;
   cancelTurn(taskId: string): Promise<void>;
@@ -167,7 +171,12 @@ export interface HerderHost {
   say(text: string): Promise<void>;
   /** A red card from the Herder (ADR 0037); `retry` adds a 「重试」 button that calls {@link HerderPort.retry}. */
   alert(text: string, retry: boolean): Promise<void>;
-  ask(text: string, options: string[]): Promise<void>;
+  /**
+   * Closes the 「重试」 cards (ADR 0037): `done` when what they held ran after all, `stale` when
+   * nothing waits on them. Unsent ones are dropped; sent ones lose their button.
+   */
+  closeAlerts?(why: "done" | "stale"): Promise<void>;
+  ask(text: string, options: string[]): Promise<string | undefined>;
   /** Names of the owner's connected apps; agents use them (docs/spec/09-agent-tools.md §3). */
   apps?(): string[];
   /** The owner's mailbox sources (ADR 0099). */
@@ -203,6 +212,22 @@ export interface HerderHost {
   fundHoldings?(query?: { days?: number; account?: string }): Promise<string>;
   /** Lines every new task gets: tools on this computer the agent can use (ADR 0059, ADR 0076, ADR 0077). */
   toolNotes?(): string[];
+  /**
+   * Every tool of every source, and the same object the task gateway reads
+   * (docs/spec/09-agent-tools.md §1b, ADR 0110). Absent → no `tool_search` and friends.
+   */
+  catalog?(): ToolCatalog | undefined;
+  /**
+   * What the owner chose for each connection action (ADR 0114). A read the owner wants to be
+   * asked about is a task's job. Throws when the choices cannot be read; the Herder then calls
+   * nothing.
+   */
+  actionChoices?(): Readonly<Record<string, ActionChoice>>;
+  /**
+   * Turns one connection on, as the 应用连接 page does (ADR 0110). Resolves with a line for the
+   * owner, in Chinese; throws with a reason the Herder can tell them. Never closes anything.
+   */
+  openConnection?(name: string, app?: string): Promise<string>;
   /** Watched sources that are failing now (ADR 0050). */
   sources?(): SourceState[];
   /** How each informational notice reaches the owner (ADR 0061). */
@@ -369,11 +394,23 @@ export interface HerderEventRecord {
 /** Card action target of the 「重试」 button on a held Herder message. */
 export const HERDER_RETRY_TARGET = "herder";
 
+/** A card with the Herder's 「重试」 button that still works (ADR 0037). */
+export function isHerderAlert(view: View): boolean {
+  return (
+    view.kind === "text" && view.target === HERDER_RETRY_TARGET && (view.options?.length ?? 0) > 0
+  );
+}
+
 /** Calls return at once; the Herder works through them one at a time. */
 export interface HerderPort {
   /** `text` may be empty when the owner sent only images. */
-  ownerMessage(text: string, images?: OwnerImage[], liveOwnerTurn?: LiveOwnerTurn): void;
-  ownerAnswer(question: string, answer: string): void;
+  ownerMessage(
+    text: string,
+    images?: OwnerImage[],
+    handedBack?: boolean,
+    liveOwnerTurn?: LiveOwnerTurn,
+  ): void;
+  ownerAnswer(question: string, answer: string, questionId?: string): void;
   event(event: HerderEvent): void;
   /**
    * New work the owner tapped 「开任务」 on, or a watch they made automatic found (ADR 0052): a

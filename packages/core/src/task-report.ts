@@ -1,6 +1,5 @@
 // Task reports: the completion report, watchdog alarms, and the stage on the board.
 
-import type { AgentConnection } from "@agentherd/acp-client";
 import type { MessageRef, TextTone } from "@agentherd/protocol";
 import type { Timer } from "./clock.ts";
 import { headTail } from "./cut-text.ts";
@@ -8,14 +7,17 @@ import { type Following, firstLine, type HerdContext, say } from "./herd-context
 import type { VoiceRequest } from "./herder-port.ts";
 import type { HerdReport } from "./mcp-gateway.ts";
 import { type NoticeKind, type NoticeLevel, noticeLevel } from "./notices.ts";
+import { shortTitle, UNSURE_SHOWN } from "./outside-actions.ts";
 import {
   REPORT_MAX_WORDS,
   type ReportBody,
+  type ReportFile,
   reportBody,
   reportResult,
   reportView,
   type SummaryAnswer,
   summaryPrompt,
+  withFiles,
 } from "./report.ts";
 import { stageOf } from "./tasks.ts";
 import type { Alarm } from "./watchdog.ts";
@@ -143,8 +145,7 @@ export function restage(ctx: HerdContext, f: Following): void {
 /** Asks the session for its own short summary (docs/spec/04-herder.md "Completion report"). */
 export async function askSummary(
   ctx: HerdContext,
-  connection: AgentConnection,
-  agentSessionId: string,
+  sendPrompt: (prompt: string) => Promise<unknown>,
   f: Following,
 ): Promise<SummaryAnswer> {
   f.turn = { text: "", toolCalls: 0 };
@@ -152,7 +153,7 @@ export async function askSummary(
   const prompt = summaryPrompt(ctx.opts.reportMaxWords ?? REPORT_MAX_WORDS, ctx.texts);
   ctx.store.addTranscript(f.task.id, "prompt", prompt);
   try {
-    await connection.prompt(agentSessionId, prompt);
+    await sendPrompt(prompt);
   } finally {
     flushReply(ctx, f);
   }
@@ -171,6 +172,23 @@ export async function sendReport(
   reply: string,
   ask: (() => Promise<SummaryAnswer>) | null,
   toOwner = true,
+): Promise<void> {
+  // Marked while it runs: the stage may already say done, and the host holds the documents the
+  // task wrote for this report until it is sent (ADR 0108).
+  f.reporting = true;
+  try {
+    await writeReport(ctx, f, reply, ask, toOwner);
+  } finally {
+    f.reporting = false;
+  }
+}
+
+async function writeReport(
+  ctx: HerdContext,
+  f: Following,
+  reply: string,
+  ask: (() => Promise<SummaryAnswer>) | null,
+  toOwner: boolean,
 ): Promise<void> {
   restage(ctx, f);
   // The agent's own report of a turn that ended normally speaks first (ADR 0049).
@@ -228,6 +246,7 @@ export async function sendReport(
     restage(ctx, f);
   }
   if (stopped) body = { ...body, result: "stopped" };
+  if (toOwner) body = withUnsure(ctx, f.task.id, withDocuments(ctx, body, reply));
   const view = reportView(f.task, body, ctx.clock.now(), ctx.texts);
   if (toOwner) {
     // Kept and retried until the channel takes it; a reply to it goes to the task (ADR 0043).
@@ -248,6 +267,38 @@ export async function sendReport(
     title: f.task.title,
     text: body.body,
   });
+}
+
+/**
+ * One line naming the task's outside actions nobody saw end, when the owner was not told yet
+ * (ADR 0115). A failure to read them leaves the body as it is.
+ */
+function withUnsure(ctx: HerdContext, taskId: string, body: ReportBody): ReportBody {
+  try {
+    const unsure = ctx.store.actions.untold(taskId, "owner");
+    if (unsure.length === 0) return body;
+    ctx.store.actions.told(
+      unsure.map((a) => a.id),
+      "owner",
+    );
+    const titles = unsure.slice(0, UNSURE_SHOWN).map((a) => shortTitle(a.title));
+    if (unsure.length > UNSURE_SHOWN) titles.push("…");
+    return { ...body, body: `${body.body}\n\n${ctx.texts.unsureInReport(titles)}` };
+  } catch (error) {
+    ctx.store.audit("actions.error", { taskId, message: (error as Error).message });
+    return body;
+  }
+}
+
+/** The documents the task finished and named, as 打开 items at the end of the body (ADR 0108). */
+function withDocuments(ctx: HerdContext, body: ReportBody, reply: string): ReportBody {
+  let files: ReportFile[] = [];
+  try {
+    files = ctx.opts.reportFiles?.(`${reply}\n${body.body}`) ?? [];
+  } catch (err) {
+    ctx.store.audit("report.files-failed", { error: (err as Error).message });
+  }
+  return files.length === 0 ? body : { ...body, body: withFiles(body.body, files) };
 }
 
 export async function onAlarm(ctx: HerdContext, alarm: Alarm): Promise<void> {

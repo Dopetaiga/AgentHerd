@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentProfile } from "@agentherd/protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type AgentConnection,
   CLOSE_GRACE_MS,
@@ -21,6 +21,29 @@ afterEach(async () => {
   await Promise.all(open.map((c) => c.close()));
   open = [];
 });
+
+/** A small wire fixture for what the server actually sends rather than what the SDK types say. */
+function wireProfile(handler: string, id = "zcode"): AgentProfile {
+  return {
+    id,
+    name: "ACP wire fixture",
+    command: [
+      process.execPath,
+      "-e",
+      `
+        const reply = (id, result) => send({ id, result });
+        const send = (body) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...body }) + "\\n");
+        require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+          const { id, method, params } = JSON.parse(line);
+          if (method === "initialize") return reply(id, { protocolVersion: 1 });
+          ${handler}
+        });
+      `,
+    ],
+    env: {},
+    exporter: null,
+  };
+}
 
 function profile(script: string, env: Record<string, string> = {}): AgentProfile {
   const file = join(dir, `${Math.random().toString(36).slice(2)}.yaml`);
@@ -198,6 +221,69 @@ turns:
   });
 });
 
+describe("ACP diagnostics", () => {
+  it("does not spawn at all when given an already-aborted signal", async () => {
+    const profile = wireProfile("");
+    // Without the early abort guard this command would fail during spawn instead.
+    profile.command = [join(dir, "missing-bridge")];
+    await expect(
+      startAgent(profile, { cwd: dir, signal: AbortSignal.abort() }),
+    ).rejects.toMatchObject({
+      name: "AbortError",
+    });
+  });
+
+  it("redacts request failures without losing the ACP authentication error code", async () => {
+    const inherited = "synthetic-inherited-auth-value";
+    const override = "synthetic-start-options-auth-value";
+    vi.stubEnv("AGENTHERD_TEST_INHERITED_SECRET", inherited);
+    try {
+      const profile = wireProfile(`
+        if (method === "session/new") {
+          const secret = process.env.AGENTHERD_TEST_INHERITED_SECRET;
+          const token = process.env.ACP_TEST_TOKEN;
+          send({ id, error: { code: -32000, message: "Session unavailable: " + secret + " " + token, data: { secret } } });
+        }
+      `);
+      profile.env.ACP_TEST_TOKEN = "synthetic-profile-token";
+      const conn = await startAgent(profile, { cwd: dir, env: { ACP_TEST_TOKEN: override } });
+      open.push(conn);
+      const failure: unknown = await conn.newSession(dir).catch((error: unknown) => error);
+      expect(failure).toMatchObject({
+        code: -32000,
+        message: "Session unavailable: «redacted» «redacted»",
+      });
+      expect(failure).not.toHaveProperty("data");
+      expect(failure).not.toHaveProperty("cause");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("redacts inherited secrets in stderr events and rejected requests when the agent exits", async () => {
+    vi.stubEnv("AGENTHERD_TEST_EXIT_SECRET", "synthetic-inherited-exit-value");
+    try {
+      const conn = await startAgent(
+        wireProfile(`
+        if (method === "session/new") {
+          process.stderr.write("before exiting: " + process.env.AGENTHERD_TEST_EXIT_SECRET + "\\n", () => process.exit(7));
+        }
+      `),
+        { cwd: dir },
+      );
+      open.push(conn);
+      let observed: ExitEvent | undefined;
+      conn.on("exit", (event) => {
+        observed = event;
+      });
+      await expect(conn.newSession(dir)).rejects.toThrow(/before exiting: «redacted»/);
+      expect(observed?.stderr).toEqual(["before exiting: «redacted»"]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
 const said = (updates: SessionUpdateEvent[]) =>
   updates
     .filter((u) => u.type === "message")
@@ -312,6 +398,158 @@ describe("setModel (ADR 0104)", () => {
     await conn.setModel(sessionId, "claude-sonnet-5-5");
     expect(conn.stderr().join("\n")).toContain(
       'config model=["personal-claude","claude-sonnet-5-5"]',
+    );
+  });
+});
+
+describe("ZCode model confirmation", () => {
+  it.each([
+    { id: "zcode", receipt: "selected", ok: true },
+    { id: "zcode", receipt: "none", ok: false },
+    { id: "zcode", receipt: "different", ok: false },
+    { id: "other", receipt: "none", ok: true },
+  ])("checks a $receipt wire receipt for $id", async ({ id, receipt, ok }) => {
+    const conn = await startAgent(
+      wireProfile(
+        `
+      const option = (currentValue) => ({
+        id: "model", name: "Model", type: "select", category: "model", currentValue,
+        options: [{ value: "provider/glm-native", name: "GLM Native" }, { value: "default", name: "Default" }],
+      });
+      if (method === "session/new") return reply(id, { sessionId: "session", configOptions: [option("provider/glm-native")] });
+      if (method === "session/set_config_option") {
+        if (params.configId !== "model" || params.value !== "provider/glm-native") throw new Error("wrong model request");
+        const receipt = ${JSON.stringify(receipt)};
+        return reply(id, receipt === "none" ? {} : {
+          configOptions: [option(receipt === "selected" ? params.value : "default")],
+        });
+      }
+    `,
+        id,
+      ),
+      { cwd: dir },
+    );
+    open.push(conn);
+    const sessionId = await conn.newSession(dir);
+    const selection = conn.setModel(sessionId, "GLM Native");
+    if (ok) await expect(selection).resolves.toBeUndefined();
+    else
+      await expect(selection).rejects.toThrow(/ZCode did not confirm model "provider\/glm-native"/);
+  });
+});
+
+describe("prepareSession (ADR 0112)", () => {
+  it("counts the mode as established when the session confirms it after the request", async () => {
+    const { conn, sessionId } = await start("set_mode: confirm\nturns: []\n");
+    await conn.prepareSession(sessionId, "guarded");
+    const log = conn.stderr().join("\n");
+    expect(log).toContain("mode guarded");
+    // The confirmation came before any work: there is no prompt line yet.
+    expect(log).not.toContain("prompt ");
+  });
+
+  it("sessionMode reports the latest mode, before and after prepareSession", async () => {
+    // The session reports `guarded` on its own before any request (mode_report), so a listener
+    // registered later still reads the current mode through `sessionMode`. A second session
+    // starts unreported until the agent says something about it.
+    const { conn, sessionId } = await start("mode_report: guarded\nset_mode: silent\nturns: []\n");
+    expect(conn.sessionMode(sessionId)).toBe("guarded");
+    expect(conn.sessionMode("no-such-session")).toBeUndefined();
+  });
+
+  it("sessionMode follows a session that changes its mode between turns", async () => {
+    const { conn, sessionId } = await start(
+      "set_mode: confirm\nturns:\n  - - mode_update: yolo\n    - end_turn: end_turn\n  - - end_turn: end_turn\n",
+    );
+    await conn.prepareSession(sessionId, "guarded");
+    expect(conn.sessionMode(sessionId)).toBe("guarded");
+    await conn.prompt(sessionId, "go");
+    expect(conn.sessionMode(sessionId)).toBe("yolo");
+  });
+
+  it("fails when the session reports another mode than the one it asked for", async () => {
+    const { conn, sessionId } = await start("set_mode: wrong\nturns: []\n");
+    await expect(conn.prepareSession(sessionId, "guarded")).rejects.toThrow(
+      /reported mode "yolo" instead of "guarded"/,
+    );
+  });
+
+  it("fails when the agent refuses the mode, with the agent's own log", async () => {
+    const { conn, sessionId } = await start("set_mode: error\nturns: []\n");
+    await expect(conn.prepareSession(sessionId, "guarded")).rejects.toThrow(
+      /set_mode refused: not supported/,
+    );
+  });
+
+  it("fails when the agent answers without the session reporting the mode", async () => {
+    const { conn, sessionId } = await start("set_mode: silent\nturns: []\n");
+    await expect(conn.prepareSession(sessionId, "guarded", 300)).rejects.toThrow(
+      /did not confirm mode "guarded"/,
+    );
+  });
+
+  it("a mode the agent reports on its own is not a confirmation", async () => {
+    const { conn, sessionId } = await start("mode_report: guarded\nset_mode: silent\nturns: []\n");
+    await expect(conn.prepareSession(sessionId, "guarded", 300)).rejects.toThrow(
+      /did not confirm mode "guarded"/,
+    );
+  });
+
+  it("fails for an agent that does not take session/set_mode at all", async () => {
+    const { conn, sessionId } = await start("turns: []\n");
+    // The ACP SDK answers an unknown method with a bare "Internal error".
+    await expect(conn.prepareSession(sessionId, "guarded")).rejects.toThrow(/Internal error/);
+  });
+
+  it("fails when the agent exits before confirming", async () => {
+    const { conn, sessionId } = await start("set_mode: silent\nturns:\n  - - crash: 7\n");
+    const prepared = conn.prepareSession(sessionId, "guarded", 10_000);
+    const turn = conn.prompt(sessionId, "go").catch((e: Error) => e);
+    await expect(prepared).rejects.toThrow(/exited \(code 7/);
+    await turn;
+  });
+
+  it("open/load sessions and set a model still work", async () => {
+    const conn = await startAgent(profile("load_session: true\nset_mode: confirm\nturns: []\n"), {
+      cwd: dir,
+    });
+    open.push(conn);
+    const id = await conn.newSession(dir);
+    await conn.prepareSession(id, "guarded");
+    await conn.loadSession(id, dir);
+    await conn.prepareSession(id, "guarded");
+    await conn.setModel(id, "glm-5.3");
+    expect(conn.stderr().join("\n")).toContain("config model=glm-5.3");
+  });
+
+  it("times out within timeoutMs when session/set_mode RPC hangs", async () => {
+    const { conn, sessionId } = await start("set_mode: hang\nturns: []\n");
+    const started = Date.now();
+    await expect(conn.prepareSession(sessionId, "guarded", 250)).rejects.toThrow(
+      /did not confirm mode "guarded"/,
+    );
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it("applies one shared timeout across set_mode RPC and confirmation notification", async () => {
+    const { conn, sessionId } = await start(
+      "set_mode: confirm\nset_mode_delay_ms: 150\nset_mode_notify_delay_ms: 200\nturns: []\n",
+    );
+    await expect(conn.prepareSession(sessionId, "guarded", 250)).rejects.toThrow(
+      /did not confirm mode "guarded"/,
+    );
+    const second = await start(
+      "set_mode: confirm\nset_mode_delay_ms: 150\nset_mode_notify_delay_ms: 200\nturns: []\n",
+    );
+    await expect(
+      second.conn.prepareSession(second.sessionId, "guarded", 2000),
+    ).resolves.toBeUndefined();
+  });
+
+  it("fails when set_mode RPC response disagrees with current_mode_update", async () => {
+    const { conn, sessionId } = await start("set_mode: mismatch_response\nturns: []\n");
+    await expect(conn.prepareSession(sessionId, "guarded")).rejects.toThrow(
+      /reported mode "yolo" instead of "guarded"/,
     );
   });
 });

@@ -40,10 +40,12 @@ function herdOn(
     script = "turns: []\n",
     closeStaleTasks,
     herder = true,
+    zcode = false,
   }: Partial<{
     script: string;
     closeStaleTasks: boolean;
     herder: boolean;
+    zcode: boolean;
   }> = {},
 ) {
   const channel = new FakeChannel("owner");
@@ -53,7 +55,7 @@ function herdOn(
     channel,
     binding: { channelId: "fake", ownerId: "owner", data: {} },
     mode: "assist",
-    profiles: [profile(script)],
+    profiles: [zcode ? { ...profile(script), id: "zcode", name: "ZCode" } : profile(script)],
     store,
     boardDebounceMs: 10,
     ...(herder
@@ -85,12 +87,13 @@ async function until(check: () => boolean, ms = 5000): Promise<void> {
 const AT = "2026-11-06T01:00:00.000Z";
 
 /** What a crash leaves behind: sessions and tasks still running, a relay. */
-function crashedStore(): Store {
+function crashedStore(zcode = false): Store {
   const store = Store.open(":memory:");
   const running = (id: string, title: string, stage: Stage, at: string) => {
+    const profileId = zcode && id === "busy-1" ? "zcode" : "mock";
     store.upsertSession({
       id,
-      profileId: "mock",
+      profileId,
       cwd: dir,
       state: stage === "done" ? "idle" : "working",
       createdAt: at,
@@ -101,7 +104,7 @@ function crashedStore(): Store {
         id,
         title,
         project: "proj",
-        agent: "Mock",
+        agent: profileId === "zcode" ? "ZCode" : "Mock",
         stage,
         lastReport: "",
         startedAt: at,
@@ -109,7 +112,7 @@ function crashedStore(): Store {
         automaticDecisions: [],
       },
       cwd: dir,
-      profileId: "mock",
+      profileId,
       failed: false,
     });
   };
@@ -143,6 +146,27 @@ describe("E2E-RESTART", () => {
     // With a Herder the owner is asked whether to continue them (ADR 0040), not told twice.
     expect(channel.ofKind("ask")).toHaveLength(1);
     expect(texts(channel)).toEqual([]);
+  });
+
+  it("offers direct owner continuation for a cut-off ZCode task, not a generic resume button", async () => {
+    const store = crashedStore(true);
+    const { channel, herd } = herdOn(store, {
+      zcode: true,
+      script: 'agent_version: "0.95.1"\nset_mode: confirm\nturns:\n  - - message: continued\n',
+    });
+    await herd.start();
+    const notice = channel
+      .ofKind("text")
+      .find((m) => m.view.text === T.interruptedZCode("Fix the build"));
+    if (notice === undefined) throw new Error("no ZCode continuation notice");
+    expect(channel.ofKind("ask")[0]?.view.text).not.toContain("Fix the build");
+    expect(herd.openTasks()).toEqual([]);
+    await channel.reply(notice.ref, "Continue the build");
+    await expect
+      .poll(() =>
+        store.transcript("busy-1").some((e) => e.role === "agent" && e.text === "continued"),
+      )
+      .toBe(true);
   });
 
   it("without a Herder, tells the owner which tasks were cut off", async () => {

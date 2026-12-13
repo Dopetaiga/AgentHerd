@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FakeChannel } from "@agentherd/channel-fake";
@@ -206,6 +206,56 @@ describe("Host", () => {
     expect(t.events.some((e) => e.topic === "models")).toBe(true);
   });
 
+  it("finds services other apps hold and adds one with its key, never showing the key (ADR 0107)", async () => {
+    const userHome = mkdtempSync(join(tmpdir(), "ah-"));
+    mkdirSync(join(userHome, ".claude"));
+    writeFileSync(
+      join(userHome, ".claude", "settings.json"),
+      JSON.stringify({
+        env: {
+          ANTHROPIC_AUTH_TOKEN: "sk-relay-0123456789",
+          ANTHROPIC_BASE_URL: "https://relay.example",
+        },
+      }),
+    );
+    const secrets = memorySecrets();
+    const home = mkdtempSync(join(tmpdir(), "ah-"));
+    const host = new Host({
+      home,
+      userHome,
+      secrets,
+      env: {},
+      profiles: () => [],
+      createChannel: () => new FakeChannel(),
+      fetch: (async () =>
+        new Response(JSON.stringify({ data: [{ id: "m1" }, { id: "m2" }] }))) as typeof fetch,
+    });
+    cleanups.push(() => host.stop());
+    const found = host.foundServices();
+    expect(found.services.map((s) => [s.name, s.sources, s.keyHint, s.added])).toEqual([
+      ["relay.example", ["claude-code"], "sk-r…6789", undefined],
+    ]);
+    expect(JSON.stringify(found)).not.toContain("sk-relay-0123456789");
+    const id = found.services[0]?.id ?? "";
+    const models = await host.addFoundService(id);
+    expect(models.services.map((s) => [s.id, s.baseUrl, s.api, s.models, s.hasKey])).toEqual([
+      ["relay-example", "https://relay.example", "anthropic-messages", ["m1", "m2"], true],
+    ]);
+    expect(secrets.get("model:relay-example")).toBe("sk-relay-0123456789");
+    expect(host.foundServices().services[0]?.added).toEqual({
+      id: "relay-example",
+      name: "relay.example",
+    });
+    await expect(host.addFoundService(id)).rejects.toThrow('already added as "relay.example"');
+    await expect(host.addFoundService("nope")).rejects.toThrow("no longer in the list");
+    // ×: put away, stays away after another look, and comes back on request.
+    const hiddenView = host.hideFoundService(id);
+    expect([hiddenView.services.length, hiddenView.hidden]).toEqual([0, 1]);
+    expect([host.findServices().services.length, host.findServices().hidden]).toEqual([0, 1]);
+    expect(readFileSync(join(home, "config.json"), "utf8")).not.toContain("sk-relay");
+    expect(host.showFoundServices().services.map((s) => s.name)).toEqual(["relay.example"]);
+  });
+
   it("probes a saved service's models with its saved key unless a new key is typed", async () => {
     const seen: string[] = [];
     const host = new Host({
@@ -375,11 +425,35 @@ describe("Host", () => {
     expect(() => t.host.updateSettings({ herderWindow: 100 })).toThrow(
       "herderWindow must be one of 64000, 128000, 256000, 0",
     );
-    expect(() => t.host.updateSettings({ pet: { figure: "cat" as never } })).toThrow(
-      /deepseek, claude, frieren/,
+    // Daily mailbox digest hour persisted in config.json and exposed via mailbox().
+    expect(t.host.mailbox().digestHour).toBe(9);
+    t.host.updateSettings({ mailboxDigestHour: 11 });
+    expect(readConfig(t.home).mailboxDigestHour).toBe(11);
+    expect(t.host.mailbox().digestHour).toBe(11);
+    t.host.updateSettings({ mailboxDigestHour: 0 });
+    expect(t.host.mailbox().digestHour).toBe(0);
+    expect(() => t.host.updateSettings({ mailboxDigestHour: -1 })).toThrow(
+      /mailboxDigestHour must be an integer between 0 and 23/,
     );
-    // The anime figures of ADR 0092 are kept like the others.
+    expect(() => t.host.updateSettings({ mailboxDigestHour: 24 })).toThrow(
+      /mailboxDigestHour must be an integer between 0 and 23/,
+    );
+    expect(() => t.host.updateSettings({ mailboxDigestHour: 9.5 })).toThrow(
+      /mailboxDigestHour must be an integer between 0 and 23/,
+    );
+    t.host.updateSettings({ mailboxDigestHour: 9 });
+    expect(() => t.host.updateSettings({ pet: { figure: "cat" as never } })).toThrow(
+      /deepseek, claude, clawd, frieren/,
+    );
+    expect(() => t.host.updateSettings({ pet: { figure: "toothless" as never } })).toThrow(
+      /pet\.figure must be one of/,
+    );
+    // Clawd and the anime figures of ADR 0092 are kept like the others.
+    expect(t.host.updateSettings({ pet: { figure: "clawd" } }).pet.figure).toBe("clawd");
     expect(t.host.updateSettings({ pet: { figure: "frieren" } }).pet.figure).toBe("frieren");
+    expect(t.host.updateSettings({ pet: { figure: "tomori" } }).pet.figure).toBe("tomori");
+    expect(t.host.updateSettings({ pet: { figure: "sakiko" } }).pet.figure).toBe("sakiko");
+    expect(t.host.updateSettings({ pet: { figure: "mutsumi" } }).pet.figure).toBe("mutsumi");
     t.host.updateSettings({ pet: { figure: "claude" } });
     // Notifications and quiet hours (ADR 0079).
     expect(
@@ -414,14 +488,21 @@ describe("Host", () => {
       pet: { talkKey: "CommandOrControl+Shift+Space", approveKey: "CommandOrControl+Shift+Y" },
     });
     // Where it floats (ADR 0080).
-    expect(t.host.status().pet).toMatchObject({ onTop: "always", overFullscreen: false });
+    expect(t.host.status().pet).toMatchObject({
+      onTop: "always",
+      overFullscreen: false,
+      roam: true,
+    });
     expect(
-      t.host.updateSettings({ pet: { onTop: "busy", overFullscreen: true } }).pet,
-    ).toMatchObject({ onTop: "busy", overFullscreen: true });
+      t.host.updateSettings({ pet: { onTop: "busy", overFullscreen: true, roam: false } }).pet,
+    ).toMatchObject({ onTop: "busy", overFullscreen: true, roam: false });
     expect(() => t.host.updateSettings({ pet: { onTop: "never" as never } })).toThrow(
       /pet.onTop must be one of always, busy/,
     );
-    t.host.updateSettings({ pet: { onTop: "always", overFullscreen: false } });
+    expect(() => t.host.updateSettings({ pet: { roam: "yes" as never } })).toThrow(
+      /pet.roam must be true or false/,
+    );
+    t.host.updateSettings({ pet: { onTop: "always", overFullscreen: false, roam: true } });
 
     await t.host.petSay("在吗");
     const chat = t.channels[0];
@@ -743,7 +824,8 @@ describe("the owner's profile card (ADR 0091)", () => {
     expect(t.host.setProfile("称呼", "  火哥 ")).toEqual({ 称呼: "火哥" });
     expect(readConfig(t.home).profileWaiting).toEqual({ 称呼: "火哥" });
     expect(() => t.host.setProfile("爱好" as "称呼", "爬山")).toThrow(/field must be one of/);
-    expect(() => t.host.setProfile("在做", "很".repeat(61))).toThrow(/at most 60/);
+    expect(() => t.host.setProfile("在做" as "称呼", "AgentHerd")).toThrow(/field must be one of/);
+    expect(() => t.host.setProfile("身份", "很".repeat(61))).toThrow(/at most 60/);
 
     expect(t.host.setupFeishu().phase).toBe("starting");
     await until(() => t.host.status().channel.connected);
@@ -752,8 +834,8 @@ describe("the owner's profile card (ADR 0091)", () => {
     expect(card.map((e) => [e.abstract, e.source])).toEqual([["称呼：火哥", "owner_edit"]]);
     expect(t.host.memories().used.profile).toBe(5);
 
-    expect(t.host.setProfile("在做", "AgentHerd")).toEqual({ 称呼: "火哥", 在做: "AgentHerd" });
-    expect(t.host.setProfile("称呼", "")).toEqual({ 在做: "AgentHerd" });
+    expect(t.host.setProfile("身份", "agent 开发")).toEqual({ 称呼: "火哥", 身份: "agent 开发" });
+    expect(t.host.setProfile("称呼", "")).toEqual({ 身份: "agent 开发" });
     expect(t.host.memories().deleted.map((e) => e.abstract)).toContain("称呼：火哥");
   });
 });

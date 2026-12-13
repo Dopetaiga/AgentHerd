@@ -4,7 +4,21 @@
 import { randomBytes } from "node:crypto";
 import type { AppHints, ReportState } from "@agentherd/protocol";
 import type { AppCall } from "./app-calls.ts";
+import { appCallEnd, type OutsideActionEnd } from "./outside-actions.ts";
 import { ACK_WORDS_MAX, OWNER_WORDS_MAX, tooLong } from "./owner-text.ts";
+import {
+  connectionHint,
+  fileText,
+  searchAnswer,
+  showAnswer,
+  TOOL_CALL,
+  TOOL_CALL_TOOL,
+  TOOL_SEARCH,
+  TOOL_SEARCH_TOOL,
+  TOOL_SHOW,
+  TOOL_SHOW_TOOL,
+  type ToolCatalog,
+} from "./tool-catalog.ts";
 
 export interface JsonRpcMessage {
   jsonrpc: "2.0";
@@ -180,9 +194,14 @@ export interface AppTools {
   call(name: string, args: unknown): Promise<unknown>;
 }
 
+/** The one tool of a source that stays listed by name (docs/spec/09-agent-tools.md §1b). */
+export const DOCS_CHECK_TOOL = "DOCS_CHECK";
+
 export interface GatewayOptions {
   /** The connected apps now, if any. */
   apps?: () => AppTools | undefined;
+  /** The catalog every connection's tools are read from (ADR 0110); absent → no entry tools. */
+  catalog?: () => ToolCatalog | undefined;
   /** Throws if an explicit deny must prevent a provider preflight from running. */
   checkPreflight?: (taskId: string, call: AppCall) => void;
   /** Whether the calls may run (the approval pipeline, maybe the owner). */
@@ -196,6 +215,11 @@ export interface GatewayOptions {
   ) => Promise<"allow" | "refused" | "closed">;
   /** Tool error text for calls the owner did not allow. */
   denied?: (title: string) => string;
+  /**
+   * Records allowed calls that act outside before they run (ADR 0115); the returned function
+   * settles them. Never throws.
+   */
+  recordApps?: (taskId: string, calls: AppCall[]) => ((end: OutsideActionEnd) => void) | undefined;
   /** Sends an agent's `herd_ack` line to the owner; returns why it was not sent. */
   ack?: (taskId: string, text: string) => string | undefined;
 }
@@ -241,6 +265,15 @@ export function slugsOf(name: string, args: unknown): string[] | string {
   return slugs;
 }
 
+/** Names an agent calls directly; `tool_call` refuses them. */
+const RESERVED = new Set([
+  HERD_REPORT_TOOL.name,
+  HERD_ACK_TOOL.name,
+  TOOL_SEARCH,
+  TOOL_SHOW,
+  TOOL_CALL,
+]);
+
 function argumentsOf(name: string, args: unknown, index: number): unknown {
   if (name !== MULTI_EXECUTE) return args;
   const tools = (args as { tools: { arguments?: unknown }[] }).tools;
@@ -250,6 +283,7 @@ function argumentsOf(name: string, args: unknown, index: number): unknown {
 export class McpGateway {
   private readonly tasks = new Map<string, string>();
   private readonly tokens = new Map<string, string>();
+  private readonly readiness = new Map<string, () => boolean>();
   private readonly ownerAttempts = new Map<string, AbortController>();
 
   /** TaskRunner calls this only around the actual first ACP prompt. */
@@ -272,11 +306,12 @@ export class McpGateway {
   }
 
   /** A new token for the task; an older one stops working. */
-  register(taskId: string): string {
+  register(taskId: string, ready?: () => boolean): string {
     this.revoke(taskId);
     const token = randomBytes(32).toString("hex");
     this.tasks.set(token, taskId);
     this.tokens.set(taskId, token);
+    if (ready !== undefined) this.readiness.set(token, ready);
     return token;
   }
 
@@ -288,6 +323,7 @@ export class McpGateway {
     if (token === undefined) return;
     this.tokens.delete(taskId);
     this.tasks.delete(token);
+    this.readiness.delete(token);
   }
 
   taskOf(token: string): string | undefined {
@@ -301,10 +337,19 @@ export class McpGateway {
   handle(token: string, msg: JsonRpcMessage): Promise<JsonRpcMessage | undefined> {
     const taskId = this.tasks.get(token);
     if (taskId === undefined) throw new UnknownTokenError();
-    return this.answer(taskId, msg);
+    const ready = this.readiness.get(token);
+    return this.answer(
+      taskId,
+      msg,
+      ready === undefined ? undefined : () => this.tasks.has(token) && ready(),
+    );
   }
 
-  private async answer(taskId: string, msg: JsonRpcMessage): Promise<JsonRpcMessage | undefined> {
+  private async answer(
+    taskId: string,
+    msg: JsonRpcMessage,
+    ready?: () => boolean,
+  ): Promise<JsonRpcMessage | undefined> {
     const id = msg.id;
     if (msg.method === undefined || id === undefined || id === null) return undefined;
     const answer = (result: unknown): JsonRpcMessage => ({ jsonrpc: "2.0", id, result });
@@ -326,10 +371,14 @@ export class McpGateway {
           tools: [
             HERD_REPORT_TOOL,
             ...(this.opts.ack === undefined ? [] : [HERD_ACK_TOOL]),
-            ...(await this.appList()),
+            ...(await this.docsTool()),
+            ...(this.opts.catalog === undefined
+              ? []
+              : [TOOL_SEARCH_TOOL, TOOL_SHOW_TOOL, TOOL_CALL_TOOL]),
           ],
         });
       case "tools/call": {
+        if (ready?.() === false) return answer(toolText("the task session is not ready", true));
         if (params.name === HERD_ACK_TOOL.name && this.opts.ack !== undefined) {
           const text = (params.arguments as { text?: unknown } | undefined)?.text;
           if (typeof text !== "string" || text.trim() === "") {
@@ -338,8 +387,14 @@ export class McpGateway {
           const why = this.opts.ack(taskId, text.trim().slice(0, ACK_MAX));
           return answer(why === undefined ? toolText("sent") : toolText(why, true));
         }
+        if (params.name === TOOL_SEARCH) return answer(await this.search(params.arguments));
+        if (params.name === TOOL_SHOW) return answer(await this.show(params.arguments));
+        if (params.name === TOOL_CALL)
+          return answer(await this.toolCall(taskId, params.arguments, ready));
         if (params.name !== HERD_REPORT_TOOL.name) {
-          return answer(await this.callApp(taskId, params.name, params.arguments));
+          return answer(
+            await this.callApp(taskId, params.name, params.arguments, undefined, ready),
+          );
         }
         const report = parseReport(params.arguments);
         if (typeof report === "string") return answer(toolText(report, true));
@@ -355,17 +410,12 @@ export class McpGateway {
     }
   }
 
-  private async appList(): Promise<McpTool[]> {
+  /** `DOCS_CHECK`, the one source tool a task still sees by name. */
+  private async docsTool(): Promise<McpTool[]> {
     const apps = this.opts.apps?.();
     if (apps === undefined) return [];
     try {
-      const tools = await apps.list();
-      return tools.filter(
-        (t) =>
-          t.name !== HERD_REPORT_TOOL.name &&
-          t.name !== HERD_ACK_TOOL.name &&
-          !HIDDEN_META.has(t.name),
-      );
+      return (await apps.list()).filter((t) => t.name === DOCS_CHECK_TOOL);
     } catch {
       return [];
     }
@@ -376,6 +426,7 @@ export class McpGateway {
     apps: AppTools,
     name: string,
     args: unknown,
+    ready?: () => boolean,
   ): Promise<unknown> {
     const controller = this.ownerAttempts.get(taskId);
     const { approveExact, checkPreflight } = this.opts;
@@ -394,7 +445,11 @@ export class McpGateway {
       arguments: undefined,
     };
     const check = () => {
-      if (controller.signal.aborted || this.ownerAttempts.get(taskId) !== controller)
+      if (
+        ready?.() === false ||
+        controller.signal.aborted ||
+        this.ownerAttempts.get(taskId) !== controller
+      )
         throw new Error("Mi Home task prompt is no longer current");
       checkPreflight(taskId, call);
     };
@@ -434,15 +489,94 @@ export class McpGateway {
     }
   }
 
-  private async callApp(taskId: string, name: unknown, args: unknown): Promise<unknown> {
-    const apps = this.opts.apps?.();
+  /** `tool_search`: names and one line each, or what is on now, or which connection is off. */
+  private async search(args: unknown): Promise<unknown> {
+    const catalog = this.opts.catalog?.();
+    if (catalog === undefined) return toolText("the catalog is not available", true);
+    const v = (args ?? {}) as { query?: unknown; toolkit?: unknown };
+    const query = typeof v.query === "string" ? v.query : "";
+    const toolkit = typeof v.toolkit === "string" && v.toolkit !== "" ? v.toolkit : undefined;
+    try {
+      const open = await catalog.openSources();
+      const found = await catalog.search(query, toolkit);
+      return toolText(
+        searchAnswer(
+          query,
+          found,
+          open,
+          found.rows.length === 0 ? catalog.offSource(query) : undefined,
+          toolkit,
+        ),
+      );
+    } catch (error) {
+      return toolText(`tool_search failed: ${(error as Error).message}`, true);
+    }
+  }
+
+  /** `tool_show`: a tool's schema and notes, or a skill's file with its digest. */
+  private async show(args: unknown): Promise<unknown> {
+    const catalog = this.opts.catalog?.();
+    if (catalog === undefined) return toolText("the catalog is not available", true);
+    const v = (args ?? {}) as { name?: unknown; path?: unknown };
+    const name = typeof v.name === "string" ? v.name : "";
+    if (name === "") return toolText("name is required", true);
+    const path = typeof v.path === "string" && v.path !== "" ? v.path : undefined;
+    try {
+      if (catalog.skills().some((s) => s.name === name)) {
+        const file = await catalog.readSkill(name, path);
+        return typeof file === "string" ? toolText(file, true) : toolText(fileText(file));
+      }
+      const shown = await catalog.show(name);
+      if (shown === undefined) {
+        return toolText(`no tool or skill named ${name}; tool_search finds one`, true);
+      }
+      return toolText(showAnswer(shown));
+    } catch (error) {
+      return toolText(`tool_show failed: ${(error as Error).message}`, true);
+    }
+  }
+
+  /** `tool_call`: one tool, decided by the same pipeline as a direct call. */
+  private async toolCall(taskId: string, args: unknown, ready?: () => boolean): Promise<unknown> {
+    const catalog = this.opts.catalog?.();
+    if (catalog === undefined) return toolText("the catalog is not available", true);
+    const v = (args ?? {}) as { name?: unknown; args?: unknown };
+    if (typeof v.name !== "string" || v.name === "") return toolText("name is required", true);
+    const name = v.name;
+    if (RESERVED.has(name)) {
+      return toolText(`${name} is called directly, not through tool_call`, true);
+    }
+    const entry = await catalog.entry(name).catch(() => undefined);
+    // Composio's own meta tools are not listed, and are still called by name (ADR 0110).
+    if (entry === undefined && !DIRECT_META.has(name) && name !== MULTI_EXECUTE) {
+      const off = catalog.offSource(name);
+      return toolText(
+        off === undefined
+          ? `no tool named ${name}; tool_search finds one`
+          : `no tool named ${name} because ${off} is off; ${connectionHint(off)}`,
+        true,
+      );
+    }
+    return this.callApp(taskId, name, v.args, entry?.apps, ready);
+  }
+
+  private async callApp(
+    taskId: string,
+    name: unknown,
+    args: unknown,
+    listed?: AppTools,
+    ready?: () => boolean,
+  ): Promise<unknown> {
+    if (ready?.() === false) return toolText("the task session is not ready", true);
+    const apps = listed ?? this.opts.apps?.();
     if (typeof name !== "string" || apps === undefined || HIDDEN_META.has(name)) {
       return toolText(`unknown tool ${String(name)}`, true);
     }
-    if (MIJIA_WRITES.has(name)) return this.callMijiaWrite(taskId, apps, name, args);
+    if (MIJIA_WRITES.has(name)) return this.callMijiaWrite(taskId, apps, name, args, ready);
     try {
       let prepared: AppToolPreflight | undefined;
       let beforeDispatch: (() => void) | undefined;
+      let allowed: AppCall[] = [];
       if (!DIRECT_META.has(name)) {
         const slugs = slugsOf(name, args);
         if (typeof slugs === "string") return toolText(slugs, true);
@@ -499,19 +633,35 @@ export class McpGateway {
               return toolText("DingTalk CLI tool is unavailable.", true);
           }
         }
+        if (ready?.() === false) return toolText("the task session is not ready", true);
         const approve = this.opts.approve ?? (async () => false);
         if (!(await approve(taskId, calls))) {
           const title = calls.map((c) => c.title).join(", ");
           return toolText(this.opts.denied?.(title) ?? `The owner did not allow ${title}.`, true);
         }
+        allowed = calls;
         const call = calls[0];
         if (reserved?.toolkit === "builtin:dingtalk" && call !== undefined) {
-          beforeDispatch = () => this.opts.checkPreflight?.(taskId, call);
+          beforeDispatch = () => {
+            if (ready?.() === false) throw new Error("the task session is not ready");
+            this.opts.checkPreflight?.(taskId, call);
+          };
         }
       }
-      return prepared === undefined
-        ? await apps.call(name, args)
-        : await prepared.execute(beforeDispatch);
+      if (ready?.() === false) return toolText("the task session is not ready", true);
+      const settle = allowed.length === 0 ? undefined : this.opts.recordApps?.(taskId, allowed);
+      let result: unknown;
+      try {
+        result =
+          prepared === undefined
+            ? await apps.call(name, args)
+            : await prepared.execute(beforeDispatch);
+      } catch (error) {
+        settle?.(appCallEnd({ error }));
+        throw error;
+      }
+      settle?.(appCallEnd({ result }));
+      return result;
     } catch (error) {
       return toolText(`app call failed: ${(error as Error).message}`, true);
     }

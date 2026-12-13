@@ -1,6 +1,7 @@
 // A HerderHost that records what the Herder does, for unit tests.
 
 import type {
+  Embedder,
   FeedItem,
   FeedQuery,
   FeedSource,
@@ -26,7 +27,7 @@ export interface Recorded {
     images?: string[];
     allowed?: string[];
   }[];
-  prompted: { taskId: string; text: string; images?: string[] }[];
+  prompted: { taskId: string; text: string; images?: string[]; ownerAuthorized?: boolean }[];
   renamed: { taskId: string; name: string }[];
   cancelled: string[];
   ended: string[];
@@ -34,6 +35,8 @@ export interface Recorded {
   audits: { type: string; data: Record<string, unknown> }[];
   turns: { role: string; text: string }[];
   alerts: { text: string; retry: boolean }[];
+  /** Calls to closeAlerts, with why. */
+  closed: string[];
   state: Map<string, unknown>;
   /** The saved Herder conversation (`herder_log`). */
   log: unknown[];
@@ -127,11 +130,14 @@ export function fakeHost(
     tasks?: Task[];
     /** Ids of tasks that ended; the rest are open. */
     ended?: string[];
+    taskProfiles?: Record<string, string>;
 
     models?: { ref: string; agents: string[] }[];
     failing?: string[];
-    profiles?: { id: string; name: string }[];
+    profiles?: { id: string; name: string; ownModels?: boolean }[];
     memory?: MemoryStore;
+    /** The vector model memory recall uses (ADR 0117); see {@link topicEmbedder}. */
+    embedder?: Embedder;
     apps?: string[];
     userHome?: string;
     /** Mailbox sources and timers kept in memory (ADR 0099, 0100). */
@@ -165,6 +171,7 @@ export function fakeHost(
     audits: [],
     turns: [],
     alerts: [],
+    closed: [],
     state: new Map(),
     log: [],
   };
@@ -176,6 +183,8 @@ export function fakeHost(
     profiles: () => opts.profiles ?? [{ id: "mock", name: "Mock" }],
     tasks: () => tasks,
     openTasks: () => tasks.filter((t) => !(opts.ended ?? []).includes(t.id)),
+    taskProfileId: (id) =>
+      opts.taskProfiles?.[id] ?? (tasks.some((t) => t.id === id) ? "mock" : undefined),
     relayTaskId: () => undefined,
     decisions: () => [],
     models: () => opts.models ?? [],
@@ -194,10 +203,11 @@ export function fakeHost(
       });
       return `task-${rec.started.length}-0000-0000`;
     },
-    promptTask: (taskId, text, images) =>
+    promptTask: (taskId, text, images, ownerAuthorized) =>
       void rec.prompted.push({
         taskId,
         text,
+        ...(ownerAuthorized === undefined ? {} : { ownerAuthorized }),
         ...(images === undefined ? {} : { images: images.map((i) => i.path) }),
       }),
     renameTask: (taskId, name) => void rec.renamed.push({ taskId, name }),
@@ -207,10 +217,15 @@ export function fakeHost(
     endRelay: async () => void rec.relays.push("end"),
     say: async (text) => void rec.said.push(text),
     alert: async (text, retry) => void rec.alerts.push({ text, retry }),
-    ask: async (text, options) => void rec.asked.push({ text, options }),
+    closeAlerts: async (why) => void rec.closed.push(why),
+    ask: async (text, options) => {
+      rec.asked.push({ text, options });
+      return `ask-${rec.asked.length}`;
+    },
     audit: (type, data) => void rec.audits.push({ type, data }),
     recordTurn: (role, text) => void rec.turns.push({ role, text }),
     ...(opts.memory === undefined ? {} : { memory: opts.memory }),
+    ...(opts.embedder === undefined ? {} : { embedder: opts.embedder }),
     ...(opts.mailbox === undefined ? {} : mailboxHost(opts.mailbox)),
     ...(opts.toolNotes === undefined ? {} : { toolNotes: () => opts.toolNotes ?? [] }),
     ...(opts.transcripts === undefined
@@ -270,4 +285,20 @@ export function fakeHost(
     },
   };
   return { host, rec };
+}
+
+/**
+ * A vector model for tests: one direction per topic word. Texts that share topic words are
+ * alike; a text with none is a zero vector, like nothing.
+ */
+export function topicEmbedder(topics: readonly string[]): Embedder & { calls: number } {
+  const e = {
+    model: "topics",
+    calls: 0,
+    async embed(texts: readonly string[]) {
+      e.calls++;
+      return texts.map((t) => Float32Array.from(topics.map((w) => (t.includes(w) ? 1 : 0))));
+    },
+  };
+  return e;
 }

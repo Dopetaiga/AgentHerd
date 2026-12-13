@@ -5,6 +5,7 @@
 import type { PetCard, PetCardView, TasksView } from "@agentherd/host/api";
 import { hasHerdUi } from "@agentherd/protocol/herd-ui";
 import { type ReactNode, useState } from "react";
+import type { OpenFile } from "./HerdUi";
 import { ReplyBody } from "./PetConversation";
 import { PetMarkdown } from "./PetMarkdown";
 import {
@@ -12,7 +13,6 @@ import {
   clockOf,
   cut,
   elapsedOf,
-  foldBody,
   reportHead,
   runnerOf,
   stepOf,
@@ -34,7 +34,7 @@ interface Actions {
   offline: boolean;
   press(target: string, action: string): void;
   openTask(taskId: string): void;
-  openFile(path: string): void;
+  openFile: OpenFile;
 }
 
 function Shell(props: {
@@ -94,21 +94,6 @@ function Buttons(props: {
         </button>
       ))}
     </div>
-  );
-}
-
-function Body(props: { text: string }) {
-  const [all, setAll] = useState(false);
-  const { head, folded } = foldBody(props.text);
-  return (
-    <>
-      <PetMarkdown text={all || !folded ? props.text : `${head}…`} />
-      {folded && (
-        <button type="button" className="pet-fold-btn" onClick={() => setAll((x) => !x)}>
-          {all ? "收起" : "展开全部"}
-        </button>
-      )}
-    </>
   );
 }
 
@@ -176,7 +161,8 @@ export function CardView(props: { card: PetCard; actions: Actions }) {
       const { icon, tone } = reportHead(view);
       return (
         <Shell tone={tone} head={`${icon} ${view.title}`} sub={view.subtitle} at={card.at}>
-          <Body text={view.body} />
+          {/* The Herder's words, with the herd-ui fences in them drawn (a document's 打开). */}
+          <ReplyBody text={view.body} openFile={actions.openFile} />
           {view.fullReply !== undefined && (
             <Fold
               label={view.fullReplyBy === undefined ? "完整回复" : `${view.fullReplyBy} 的原话`}

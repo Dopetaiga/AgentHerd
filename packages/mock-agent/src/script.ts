@@ -21,6 +21,7 @@ export interface ScriptToolCall {
   title: string;
   kind: ToolKind;
   command?: string;
+  rawInput?: Record<string, unknown>;
   paths?: string[];
 }
 
@@ -54,6 +55,7 @@ export type Step =
   /** Calls a tool on the session's first stdio MCP server; the result becomes a message. */
   | { type: "mcp_call"; tool: string; arguments: Record<string, unknown> }
   | { type: "crash"; code: number }
+  | { type: "mode_update"; modeId: string }
   | { type: "end_turn"; stopReason: "end_turn" | "refusal" | "max_tokens" };
 
 export interface Script {
@@ -68,6 +70,37 @@ export interface Script {
    * ADR 0106); none when absent.
    */
   models?: ScriptModel[];
+  /**
+   * How `session/set_mode` behaves (ZCode's confirmation, ADR 0112). Absent: the agent does
+   * not take `session/set_mode` and answers it with an error. `confirm`: answers, then the
+   * session reports the requested mode (`current_mode_update`). `silent`: answers without a
+   * report. `wrong`: answers, then the session reports another mode. `error`: refuses. `hang`:
+   * never answers the RPC. `confirm_then_hang`: reports the requested mode without answering.
+   * `mismatch_response`: reports the requested mode but returns conflicting settings.
+   */
+  setMode?:
+    | "confirm"
+    | "silent"
+    | "wrong"
+    | "error"
+    | "hang"
+    | "confirm_then_hang"
+    | "mismatch_response";
+  /** Optional delay (ms) inside `session/set_mode` before answering the RPC. */
+  setModeDelayMs?: number;
+  /** Optional delay (ms) after answering `session/set_mode` before emitting `current_mode_update`. */
+  setModeNotifyDelayMs?: number;
+  /**
+   * A mode the agent reports on its own right after `session/new`, before any request from
+   * the client (the default a bridge may project for a session it has not started yet).
+   */
+  modeReport?: string;
+  /** The agent refuses every `session/set_config_option` (a model it does not have). */
+  rejectModel?: boolean;
+  /** The agent refuses every `session/load` (the saved session is gone). */
+  failLoad?: boolean;
+  /** The version `agentInfo` reports (ADR 0112's bridge version gate). Default: "0.0.0". */
+  agentVersion?: string;
 }
 
 export interface ScriptModel {
@@ -135,6 +168,10 @@ function toolCall(v: unknown, where: string): ScriptToolCall {
     kind: v.kind === undefined ? "other" : oneOf<ToolKind>(v.kind, TOOL_KINDS, `${where}.kind`),
   };
   if (v.command !== undefined) call.command = str(v.command, `${where}.command`);
+  if (v.raw_input !== undefined) {
+    if (!isObj(v.raw_input)) throw new ScriptError(`${where}.raw_input: expected a mapping`);
+    call.rawInput = v.raw_input;
+  }
   if (v.paths !== undefined) call.paths = strList(v.paths, `${where}.paths`);
   return call;
 }
@@ -210,6 +247,8 @@ function step(v: unknown, where: string): Step {
       if (typeof code !== "number") throw new ScriptError(`${w}: expected an exit code`);
       return { type: "crash", code };
     }
+    case "mode_update":
+      return { type: "mode_update", modeId: str(body, w) };
     case "end_turn": {
       const reason = body === null || body === undefined ? "end_turn" : body;
       return {
@@ -246,10 +285,58 @@ export function parseScript(text: string): Script {
       return { value: str(m.value, `models[${i}].value`), name: str(m.name, `models[${i}].name`) };
     });
   }
+  const setMode = doc.set_mode;
+  if (
+    setMode !== undefined &&
+    (typeof setMode !== "string" ||
+      ![
+        "confirm",
+        "silent",
+        "wrong",
+        "error",
+        "hang",
+        "confirm_then_hang",
+        "mismatch_response",
+      ].includes(setMode))
+  ) {
+    throw new ScriptError(
+      "set_mode: expected confirm, silent, wrong, error, hang, confirm_then_hang or mismatch_response",
+    );
+  }
+  if (
+    doc.set_mode_delay_ms !== undefined &&
+    (typeof doc.set_mode_delay_ms !== "number" || doc.set_mode_delay_ms < 0)
+  ) {
+    throw new ScriptError("set_mode_delay_ms: expected ms >= 0");
+  }
+  if (
+    doc.set_mode_notify_delay_ms !== undefined &&
+    (typeof doc.set_mode_notify_delay_ms !== "number" || doc.set_mode_notify_delay_ms < 0)
+  ) {
+    throw new ScriptError("set_mode_notify_delay_ms: expected ms >= 0");
+  }
+  if (doc.mode_report !== undefined && typeof doc.mode_report !== "string") {
+    throw new ScriptError("mode_report: expected a string");
+  }
+  if (doc.reject_model !== undefined && typeof doc.reject_model !== "boolean") {
+    throw new ScriptError("reject_model: expected true or false");
+  }
+  if (doc.fail_load !== undefined && typeof doc.fail_load !== "boolean") {
+    throw new ScriptError("fail_load: expected true or false");
+  }
   return {
     ...(models === undefined ? {} : { models }),
     ...(doc.load_session === true ? { loadSession: true } : {}),
     ...(doc.steer === true ? { steer: true } : {}),
+    ...(typeof setMode === "string" ? { setMode: setMode as Script["setMode"] & string } : {}),
+    ...(typeof doc.set_mode_delay_ms === "number" ? { setModeDelayMs: doc.set_mode_delay_ms } : {}),
+    ...(typeof doc.set_mode_notify_delay_ms === "number"
+      ? { setModeNotifyDelayMs: doc.set_mode_notify_delay_ms }
+      : {}),
+    ...(typeof doc.mode_report === "string" ? { modeReport: doc.mode_report } : {}),
+    ...(doc.reject_model === true ? { rejectModel: true } : {}),
+    ...(doc.fail_load === true ? { failLoad: true } : {}),
+    ...(typeof doc.agent_version === "string" ? { agentVersion: doc.agent_version } : {}),
     name: doc.name === undefined ? "mock-agent" : str(doc.name, "name"),
     turns: doc.turns.map((turn, t) => {
       if (!Array.isArray(turn)) throw new ScriptError(`turns[${t}]: expected a list of steps`);

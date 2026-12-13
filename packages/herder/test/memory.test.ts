@@ -1,4 +1,4 @@
-import { Store } from "@agentherd/core";
+import { type Embedder, Store } from "@agentherd/core";
 import {
   type FauxProviderRegistration,
   fauxAssistantMessage,
@@ -15,12 +15,15 @@ import {
   memoryTools,
   opProblem,
   ownerPrefsText,
+  RECALL_CARRY_MS,
+  RecallCarry,
   TOP_RULES_MAX_CHARS,
   turnMemory,
 } from "../src/memory.ts";
+import { MemoryWorker } from "../src/memory-jobs.ts";
 import { eventsPrompt, LATE_NIGHT_HINT, nowLine, systemPrompt } from "../src/prompt.ts";
 import type { TurnContext } from "../src/tools.ts";
-import { fakeHost } from "./helpers.ts";
+import { fakeHost, topicEmbedder } from "./helpers.ts";
 
 function turn(typedText: string, kind: TurnContext["kind"] = "owner"): TurnContext {
   return {
@@ -32,6 +35,16 @@ function turn(typedText: string, kind: TurnContext["kind"] = "owner"): TurnConte
     notified: false,
     pickedDirs: [],
   };
+}
+
+/** Embeds entries and their example requests, as the memory worker does. */
+async function fillVectors(store: Store, embedder: Embedder): Promise<void> {
+  await new MemoryWorker({
+    memory: store.memory,
+    transcript: () => [],
+    herderTurnsAfter: () => [],
+    embedder,
+  }).fillVectors();
 }
 
 function setupTools(text: string) {
@@ -286,39 +299,94 @@ describe("dates (ADR 0038)", () => {
 describe("memory for one turn (ADR 0101)", () => {
   it("pins the profile and top rules, but counts only distinct search hits", async () => {
     const store = Store.open(":memory:");
-    expect(await turnMemory(store.memory, "让小王看看 pi-desktop")).toBe("");
+    const embedder = topicEmbedder(["小王", "pi-desktop", "issue", "Windows", "报告"]);
+    expect(await turnMemory(store.memory, "让小王看看 pi-desktop", embedder)).toBe("");
     store.memory.write(
       [
         { op: "add", kind: "profile", abstract: "称呼：火哥" },
         { op: "add", kind: "person", abstract: "小王负责 pi-desktop 前端" },
-        { op: "add", kind: "experience", abstract: "推荐 pi-desktop 的 issue 前先看被拒的 PR" },
+        {
+          op: "add",
+          kind: "experience",
+          abstract: "推荐 pi-desktop 的 issue 前先看被拒的 PR",
+          examples: ["让小王看看 pi-desktop 的 issue"],
+        },
         { op: "add", kind: "owner", abstract: "报告用中文" },
         { op: "add", kind: "decision", abstract: "不做 Windows 版", evidence: "不做 Windows 版" },
       ],
       { actor: "herder", source: "said" },
     );
-    const block = await turnMemory(store.memory, "让小王看看 pi-desktop");
+    await fillVectors(store, embedder);
+    const block = await turnMemory(store.memory, "让小王看看 pi-desktop", embedder);
     expect(block).toMatch(/^\[记忆召回 · 只在这一轮带着；/);
     expect(block).toMatch(/主人画像：\n- \[\w+\] 称呼：火哥 \(记于 \d{4}-\d{2}-\d{2}\)/);
     expect(block).toMatch(/跟这一轮有关的：\n[\s\S]*小王负责 pi-desktop 前端/);
+    // Its own words are only half like the turn; its example request is close enough.
     expect(block).toMatch(/推荐 pi-desktop 的 issue 前先看被拒的 PR \(记于 [\d-]+\) · 经验/);
     expect(block).toContain("长期要求与定了的事：");
-    const quiet = await turnMemory(store.memory, "天气");
+    const quiet = await turnMemory(store.memory, "天气", embedder);
     expect(quiet).toContain("称呼：火哥");
     expect(quiet).toContain("报告用中文");
     expect(quiet).toContain("不做 Windows 版");
     expect(quiet).not.toContain("跟这一轮有关的");
-    const related = await turnMemory(store.memory, "报告用中文 Windows pi-desktop");
-    const [pinned, hits] = related.split("跟这一轮有关的：");
-    expect(pinned).toContain("报告用中文");
-    expect(hits).not.toContain("报告用中文");
-    expect(hits).not.toContain("Windows");
+    const rules = await turnMemory(store.memory, "报告用中文", embedder);
+    expect(rules).not.toContain("跟这一轮有关的");
+    expect(rules.split("报告用中文")).toHaveLength(2);
     expect(
       store.memory.list({ kinds: ["profile", "owner", "decision"] }).map((row) => row.accessCount),
     ).toEqual([0, 0, 0]);
     expect(
       store.memory.list({ kinds: ["person", "experience"] }).map((row) => row.accessCount),
-    ).toEqual([2, 2]);
+    ).toEqual([1, 1]);
+  });
+
+  it("brings back an entry by its example requests, not by shared words (ADR 0117)", async () => {
+    const store = Store.open(":memory:");
+    const embedder = topicEmbedder(["小红书", "发布", "cookie", "MCP"]);
+    store.memory.write(
+      [
+        {
+          op: "add",
+          kind: "experience",
+          abstract: "小红书 MCP 的 cookie 过期后发布会失败，要先重新登录",
+          examples: ["帮我发到小红书", "小红书发布"],
+        },
+      ],
+      { actor: "herder", source: "noticed" },
+    );
+    // Without the vector model only the card and the rules come.
+    expect(await turnMemory(store.memory, "帮我发到小红书")).toBe("");
+    await fillVectors(store, embedder);
+    expect(await turnMemory(store.memory, "帮我发到小红书", embedder)).toContain("cookie 过期");
+    // A question that shares one word with the entry is not about it.
+    expect(await turnMemory(store.memory, "什么是 MCP", embedder)).toBe("");
+  });
+
+  it("a follow-up within ten minutes keeps what the turn before brought (ADR 0117)", async () => {
+    const store = Store.open(":memory:");
+    const embedder = topicEmbedder(["小红书"]);
+    store.memory.write(
+      [
+        {
+          op: "add",
+          kind: "experience",
+          abstract: "小红书 cookie 过期要重新登录",
+          examples: ["帮我发到小红书"],
+        },
+      ],
+      { actor: "herder", source: "noticed" },
+    );
+    await fillVectors(store, embedder);
+    const carry = new RecallCarry();
+    const at = (min: number) => ({ carry, now: new Date(Date.UTC(2026, 11, 10, 8, min)) });
+    const said = (text: string, min: number) => turnMemory(store.memory, text, embedder, at(min));
+    expect(await said("帮我发到小红书", 0)).toContain("cookie 过期");
+    expect(await said("发好了么", 5)).toContain("cookie 过期");
+    // A carried entry does not start the ten minutes again.
+    expect(await said("发好了么", 11)).toBe("");
+    expect(await said("帮我发到小红书", 20)).toContain("cookie 过期");
+    expect(await said("好", 29)).toContain("cookie 过期");
+    expect(RECALL_CARRY_MS).toBe(10 * 60_000);
   });
 
   it("fits the hottest rules first and skips long lines without cutting their evidence", async () => {
@@ -360,7 +428,9 @@ describe("Herder with memory (ADR 0101)", () => {
     });
     const registration = registerFauxProvider();
     faux.push(registration);
-    const { host } = fakeHost({ memory: store.memory });
+    const embedder = topicEmbedder(["小王", "前端"]);
+    await fillVectors(store, embedder);
+    const { host } = fakeHost({ memory: store.memory, embedder });
     host.herderLog = () => store.herderLog();
     host.writeHerderLog = (from, messages) => store.writeHerderLog(from, messages);
     const herder = new Herder({
@@ -408,11 +478,15 @@ describe("Herder with memory (ADR 0101)", () => {
     if (first === undefined) throw new Error("no request");
     expect(first.system).not.toContain("主人周末不看工作消息");
     expect(first.system).not.toContain("小王负责前端");
-    const asked = first.messages.at(-1) ?? "";
-    expect(asked).toContain("[记忆召回 · 只在这一轮带着");
-    expect(asked).toContain("小王负责前端");
-    expect(asked).toContain(nowLine(1_000_000).slice(0, 12)); // every message carries the time
-    // Taken out once the turn is over: never saved.
+    // Turn memory rides as an ephemeral trailing note so the owner's message stays immutable.
+    const memoryNote = first.messages.at(-1) ?? "";
+    const ownerMsg = first.messages.at(-2) ?? "";
+    expect(memoryNote).toContain("[记忆召回 · 只在这一轮带着");
+    expect(memoryNote).toContain("小王负责前端");
+    expect(ownerMsg).toContain("以后默认用 kimi，小王那边的前端呢");
+    expect(ownerMsg).toContain(nowLine(1_000_000).slice(0, 12)); // every message carries the time
+    expect(ownerMsg).not.toContain("[记忆召回 · 只在这一轮带着");
+    // Ephemeral note is never saved in the log.
     expect(JSON.stringify(store.herderLog())).not.toContain("记忆召回 · 只在这一轮");
     expect(JSON.stringify(store.herderLog())).toContain("以后默认用 kimi，小王那边的前端呢");
 
@@ -422,8 +496,9 @@ describe("Herder with memory (ADR 0101)", () => {
     if (second === undefined) throw new Error("no second request");
     expect(second.system).toBe(first.system); // the cached prefix stays the same
     const earlier = second.messages.find((m) => m.includes("小王那边的前端呢")) ?? "";
+    expect(earlier).toBe(ownerMsg); // byte-identical across turns so the prompt cache holds
     expect(earlier).not.toContain("记忆召回 · 只在这一轮");
-    expect(second.messages.at(-1)).toContain("天气如何？");
+    expect(second.messages.at(-2)).toContain("天气如何？");
     expect(second.messages.at(-1)).toContain("长期要求与定了的事：");
     expect(second.messages.at(-1)).toContain("主人默认用 kimi");
     expect(second.messages.at(-1)).toContain("主人周末不看工作消息");
@@ -431,6 +506,47 @@ describe("Herder with memory (ADR 0101)", () => {
     expect(saved).toContain("天气如何？");
     expect(saved).not.toContain("记忆召回 · 只在这一轮");
     expect(saved).not.toContain("主人周末不看工作消息");
+  });
+
+  it("keeps a multi-tool turn's prefix cached on the next turn even with per-turn memory recall", async () => {
+    const store = Store.open(":memory:");
+    store.memory.write(
+      [
+        { op: "add", kind: "owner", abstract: "主人喜欢简洁回答" },
+        { op: "add", kind: "person", abstract: "小王负责前端界面" },
+      ],
+      { actor: "herder", source: "noticed" },
+    );
+    const registration = registerFauxProvider();
+    faux.push(registration);
+    const { host } = fakeHost({ memory: store.memory });
+    const records: { input: number; cacheRead: number; cacheWrite: number; tokens: number }[] = [];
+    host.recordRequest = (r) => void records.push(r);
+    const herder = new Herder({
+      host,
+      model: registration.getModel(),
+      streamFn: streamSimple,
+      sleep: async () => {},
+      now: () => 2_000_000,
+    });
+    const bigReply = "这是本轮工具查到的详细结果。".repeat(80);
+    registration.setResponses([
+      () => fauxAssistantMessage([fauxToolCall("session_list", {})], { stopReason: "toolUse" }),
+      () => fauxAssistantMessage(bigReply),
+      () => fauxAssistantMessage("好的。"),
+    ]);
+    herder.ownerMessage("帮我看看小王负责的前端任务状态");
+    await herder.idle();
+    herder.ownerMessage("继续");
+    await herder.idle();
+
+    expect(records).toHaveLength(3);
+    // Request 1 (turn 1 step 1) wrote the initial prefix; request 2 (turn 1 step 2) hit through
+    // turn 1's user message and cached tool_call + tool_result; request 3 (turn 2) must hit
+    // THROUGH turn 1's tool_call + tool_result + reply, so cacheRead grows well past request 2's!
+    expect(records[1]?.cacheRead).toBeGreaterThan(0);
+    expect(records[2]?.cacheRead).toBeGreaterThan(records[1]?.cacheRead ?? 0);
+    expect(records[2]?.cacheRead).toBeGreaterThan(records[0]?.tokens ?? 0);
   });
 
   it("a timer's turn brings memory about its job too", async () => {
@@ -447,7 +563,9 @@ describe("Herder with memory (ADR 0101)", () => {
     );
     const registration = registerFauxProvider();
     faux.push(registration);
-    const { host } = fakeHost({ memory: store.memory });
+    const embedder = topicEmbedder(["PI-Desktop", "issue", "PR"]);
+    await fillVectors(store, embedder);
+    const { host } = fakeHost({ memory: store.memory, embedder });
     const herder = new Herder({
       host,
       model: registration.getModel(),
@@ -611,11 +729,29 @@ describe("decisions (ADR 0057)", () => {
 
 describe("the owner's profile card (ADR 0091)", () => {
   it("keeps what the owner shows about themselves without 「以后」, one entry per field", async () => {
-    const { store, call } = setupTools("我叫我借此火，叫我火哥就行，最近在做 AgentHerd");
+    const { store, call } = setupTools("我叫我借此火，叫我火哥就行，我是做 agent 开发的");
     expect(
       await call("memory", {
         operations: [
           { action: "add", kind: "profile", content: "称呼：火哥", evidence: "叫我火哥就行" },
+          {
+            action: "add",
+            kind: "profile",
+            content: "身份：agent 开发",
+            evidence: "我是做 agent 开发的",
+          },
+        ],
+      }),
+    ).toContain("saved");
+    const rows = store.memory.list({ kinds: ["profile"] });
+    expect(rows.map((r) => r.abstract).sort()).toEqual(["称呼：火哥", "身份：agent 开发"]);
+  });
+
+  it("the card has three fields: what to call the owner, who they are, how they like answers (ADR 0118)", async () => {
+    const { store, call } = setupTools("最近在做 AgentHerd，我一般半夜还在写代码");
+    await expect(
+      call("memory", {
+        operations: [
           {
             action: "add",
             kind: "profile",
@@ -624,9 +760,8 @@ describe("the owner's profile card (ADR 0091)", () => {
           },
         ],
       }),
-    ).toContain("saved");
-    const rows = store.memory.list({ kinds: ["profile"] });
-    expect(rows.map((r) => r.abstract).sort()).toEqual(["在做：AgentHerd", "称呼：火哥"]);
+    ).rejects.toThrow(/「称呼：…」「身份：…」「回答方式：…」/);
+    expect(store.memory.list({ kinds: ["profile"] })).toEqual([]);
   });
 
   it("a profile entry names one of its fields and rests on the owner's words", () => {

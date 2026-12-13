@@ -1,10 +1,10 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "vite";
 import { expect, it } from "vitest";
-import { runSearchFixture, SearchFixtureStillRunning } from "./search-fixture.js";
+import { removeFixtureDir, runSearchFixture, SearchFixtureStillRunning } from "./search-fixture.js";
 
 const lamp = { homeId: "fictional-home", deviceId: "fictional-lamp", siid: 2 };
 const power = { kind: "property", ...lamp, piid: 1, value: true };
@@ -111,7 +111,7 @@ it.each(["retire-before-grant", "lose-utility", "boundary"])(
       if (error instanceof SearchFixtureStillRunning) safeToRemove = false;
       throw error;
     } finally {
-      if (safeToRemove) rmSync(out, { recursive: true, force: true });
+      if (safeToRemove) removeFixtureDir(out);
     }
   },
   55_000,

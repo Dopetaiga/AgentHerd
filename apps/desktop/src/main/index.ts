@@ -20,9 +20,10 @@ import { app, BrowserWindow, ipcMain, Menu, nativeTheme, powerSaveBlocker, shell
 import type { Notice, NoticeTab } from "../shared/pet-notify.ts";
 import { ApproveKey, type PetArm, shortcutLabel } from "../shared/pet-shortcuts.ts";
 import { isTheme, type Theme, themeFrom, themeText } from "../shared/theme.ts";
-import { desktopMijiaTransport, ensureHost, ownsHost, stopOwnedHost } from "./host-process.ts";
+import { docArticle, docHtml, docPicture, insideDocs } from "./docs-files.ts";
+import { ensureHost, ownsHost, stopOwnedHost } from "./host-process.ts";
 import { MenuBar } from "./menu-bar.ts";
-import { registerDesktopMijia } from "./mijia-desktop.ts";
+import { desktopMijiaTransport, registerDesktopMijia } from "./mijia-desktop.ts";
 import { Notifier } from "./notifier.ts";
 import { PetWindow } from "./pet-window.ts";
 import { Shortcuts } from "./shortcuts.ts";
@@ -183,6 +184,25 @@ function savedTheme(): Theme {
   }
 }
 
+// 文档 (ADR 0108): main reads files beside an article, only inside the docs folder.
+const docsRoot = join(home, "docs");
+const fromMain = (e: { sender: Electron.WebContents }) =>
+  win !== undefined && e.sender === win.webContents;
+ipcMain.handle("docs:read-image", (e, path: unknown) =>
+  fromMain(e) ? docPicture(path, docsRoot) : undefined,
+);
+ipcMain.handle("docs:read-html", (e, path: unknown) =>
+  fromMain(e) ? docHtml(path, docsRoot) : undefined,
+);
+ipcMain.on("docs:reveal", (e, path: unknown) => {
+  const inside = fromMain(e) ? insideDocs(path, docsRoot) : undefined;
+  if (inside !== undefined) shell.showItemInFolder(inside);
+});
+ipcMain.on("docs:open", (e, path: unknown) => {
+  const inside = fromMain(e) ? insideDocs(path, docsRoot) : undefined;
+  if (inside !== undefined) void shell.openPath(inside);
+});
+
 ipcMain.handle("app:theme", () => nativeTheme.themeSource);
 ipcMain.handle("app:set-theme", (_e, theme: unknown) => {
   if (!isTheme(theme)) throw new Error("theme must be system, light or dark");
@@ -218,11 +238,28 @@ function showWindow(): void {
 /** Shows the main window; with a task, opens it there (asked by the pet, ADR 0072). */
 function openApp(taskId?: string): void {
   showWindow();
-  if (taskId === undefined || win === undefined) return;
+  if (taskId !== undefined) tellWindow("app:open-task", taskId);
+}
+
+/** Sends to the main window's page, once it has loaded when it is still loading. */
+function tellWindow(channel: string, value: string): void {
+  if (win === undefined) return;
   const w = win;
-  const tell = () => w.webContents.send("app:open-task", taskId);
+  const tell = () => w.webContents.send(channel, value);
   if (w.webContents.isLoading()) w.webContents.once("did-finish-load", tell);
   else tell();
+}
+
+/**
+ * Shows the main window on the 文档 page at an article, when the pet's 打开 names a file that is
+ * one (ADR 0108); false for any other file, which opens in its app as before.
+ */
+function openDoc(path: string): boolean {
+  const id = docArticle(path, docsRoot);
+  if (id === undefined) return false;
+  showWindow();
+  tellWindow("app:open-doc", id);
+  return true;
 }
 
 /** Shows the pet's panel on a page; false when the pet is off (ADR 0079). */
@@ -325,7 +362,7 @@ function createWindow(): void {
     ...(process.platform === "darwin"
       ? {
           titleBarStyle: "hiddenInset" as const,
-          trafficLightPosition: { x: 18, y: 18 },
+          trafficLightPosition: { x: 10, y: 18 },
           vibrancy: "sidebar" as const,
           visualEffectState: "followWindow" as const,
           backgroundColor: "#00000000",
@@ -375,10 +412,9 @@ function createWindow(): void {
   });
   created.webContents.on("will-navigate", (event) => event.preventDefault());
   const devUrl = process.env.ELECTRON_RENDERER_URL;
-  const renderer = join(import.meta.dirname, "../renderer/index.html");
-  desktopMijia.watch(created, devUrl === undefined ? pathToFileURL(renderer).href : undefined);
-  if (devUrl !== undefined) void created.loadURL(devUrl);
-  else void created.loadFile(renderer);
+  const renderer = pathToFileURL(join(import.meta.dirname, "../renderer/index.html")).href;
+  desktopMijia.watch(created, devUrl === undefined ? renderer : undefined);
+  void created.loadURL(devUrl ?? renderer);
   const capture = process.env.AGENTHERD_CAPTURE;
   if (capture !== undefined) void captureAndQuit(capture);
 }
@@ -418,6 +454,7 @@ app.whenReady().then(() => {
       ? {}
       : { devUrl: process.env.ELECTRON_RENDERER_URL }),
     openApp: openApp,
+    openDoc,
   });
   createWindow();
   createMenuBar();

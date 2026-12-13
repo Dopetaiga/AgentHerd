@@ -6,11 +6,13 @@ import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { join, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { AgentConnection } from "@agentherd/acp-client";
 import { FakeChannel } from "@agentherd/channel-fake";
-import { afterEach, describe, expect, it } from "vitest";
+import { type AgentProfile, ZCODE_BRIDGE_MIN_VERSION } from "@agentherd/protocol";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Agents } from "../src/agents.ts";
 import { writeAntigravitySettings } from "../src/antigravity-home.ts";
 import {
@@ -26,11 +28,12 @@ import {
 } from "../src/catalog.ts";
 import { writeConfig } from "../src/config.ts";
 import { Host } from "../src/host.ts";
-import { DSH_MAC_BIN, dshAppBins, dshInstallDirs } from "../src/profiles.ts";
+import { agentEnv, DSH_MAC_BIN, dshAppBins, dshInstallDirs } from "../src/profiles.ts";
 import { type ArchiveRelease, type Release, RuntimeStore, windowsTar } from "../src/runtimes.ts";
 import { verifyProfile } from "../src/verify.ts";
 
 const SCRIPT = fileURLToPath(new URL("../../mock-agent/scripts/approve.yaml", import.meta.url));
+const MOCK_BIN = fileURLToPath(new URL("../../mock-agent/bin/mock-agent.ts", import.meta.url));
 const servers: Server[] = [];
 afterEach(() => {
   for (const s of servers.splice(0)) s.close();
@@ -212,6 +215,8 @@ describe("catalog", () => {
       ["antigravity", undefined],
       // The owner's own DeepSeek Harness desktop app (ADR 0106).
       ["dsh", undefined],
+      // The owner's own zcode-acp bridge (ADR 0112): no version of AgentHerd's.
+      ["zcode", undefined],
     ]);
     // Claude Code is never in the app (ADR 0069).
     expect(AGENTS.filter((a) => a.onRequest === true).map((a) => a.id)).toEqual(["claude"]);
@@ -242,6 +247,7 @@ describe("catalog", () => {
       PI_VERSION,
       CODEX_ACP_VERSION,
       CLAUDE_ACP_VERSION,
+      undefined,
       undefined,
       undefined,
     ]);
@@ -399,6 +405,7 @@ describe("Agents (ADR 0067)", () => {
       ["claude", undefined, undefined, CLAUDE_ACP_VERSION, false],
       ["antigravity", undefined, undefined, undefined, false],
       ["dsh", undefined, undefined, undefined, false],
+      ["zcode", undefined, undefined, undefined, false],
     ]);
     agents.remove("codex");
     expect(agents.find("codex")).toMatchObject({ source: "system" });
@@ -407,6 +414,7 @@ describe("Agents (ADR 0067)", () => {
     expect(() => agents.remove("pi")).toThrow(/not downloaded/);
     const none = new Agents({ env: { PATH: "" }, exists: () => false, onChange() {} });
     expect(none.views([], {}).map((v) => v.state)).toEqual([
+      "missing",
       "missing",
       "missing",
       "missing",
@@ -474,6 +482,7 @@ describe("Host agents", () => {
         ["claude", "missing", undefined, undefined],
         ["antigravity", "missing", undefined, undefined],
         ["dsh", "missing", undefined, undefined],
+        ["zcode", "missing", undefined, undefined],
       ]);
       expect(host.status().profiles).toEqual(["pi"]);
       expect(() => host.removeAgent("pi")).toThrow(/not downloaded/);
@@ -484,6 +493,7 @@ describe("Host agents", () => {
         ["claude", true],
         ["antigravity", false],
         ["dsh", false],
+        ["zcode", false],
       ]);
       expect(() => host.installAgent("codex")).toThrow(/comes with the app/);
     } finally {
@@ -504,6 +514,39 @@ describe("Host agents", () => {
     }
   });
 });
+
+const zcodeCheckProfile: AgentProfile = {
+  id: "zcode",
+  name: "ZCode",
+  command: ["zcode-acp", "server"],
+  env: {},
+  exporter: null,
+  mode: "build",
+};
+
+function stubCheckConnection(agentVersion: string | undefined, stderr: string[] = []) {
+  const connection = {
+    agentName: "ZCode",
+    agentVersion,
+    authMethods: [{ id: "sign-in", name: "Sign in" }],
+    newSession: vi.fn(async () => "test-session"),
+    prepareSession: vi.fn(async () => {}),
+    stderr: () => stderr,
+    close: vi.fn(async () => {}),
+  } satisfies Pick<
+    AgentConnection,
+    | "agentName"
+    | "agentVersion"
+    | "authMethods"
+    | "newSession"
+    | "prepareSession"
+    | "stderr"
+    | "close"
+  >;
+  // Verify uses only the methods checked by the Pick above.
+  const start = async () => connection as unknown as AgentConnection;
+  return { connection, start };
+}
 
 describe("verifyProfile", () => {
   it("reports a CLI that exits at once, with its stderr", async () => {
@@ -531,6 +574,195 @@ describe("verifyProfile", () => {
       { timeoutMs: 300 },
     );
     expect(check).toMatchObject({ ok: false, error: expect.stringMatching(/no answer within/) });
+  });
+
+  it("verifies a profile with a required mode through the same preparation (ADR 0112)", async () => {
+    const scripts = mkdtempSync(join(tmpdir(), "ah-check-"));
+    const scriptOf = (body: string) => {
+      const file = join(scripts, `${Math.random().toString(36).slice(2)}.yaml`);
+      writeFileSync(file, body);
+      return file;
+    };
+    const check = await verifyProfile(
+      {
+        id: "zcode-mock",
+        name: "ZCode mock",
+        command: [
+          process.execPath,
+          MOCK_BIN,
+          "--script",
+          scriptOf("set_mode: confirm\nturns: []\n"),
+        ],
+        env: {},
+        exporter: null,
+        mode: "build",
+      },
+      { timeoutMs: 20_000 },
+    );
+    expect(check).toMatchObject({ id: "zcode-mock", ok: true, needsLogin: false });
+    // A session that refuses the mode fails the check with the agent's own log.
+    const refused = await verifyProfile(
+      {
+        id: "zcode-mock",
+        name: "ZCode mock",
+        command: [process.execPath, MOCK_BIN, "--script", scriptOf("set_mode: error\nturns: []\n")],
+        env: {},
+        exporter: null,
+        mode: "build",
+      },
+      { timeoutMs: 20_000 },
+    );
+    expect(refused.ok).toBe(false);
+    expect(refused.error).toMatch(/set_mode refused/);
+  });
+
+  it.each([undefined, "99.0.0broken", "0.95", "0.95.1-rc.1", "1.0.0-beta", "0.95.0"])(
+    "refuses %s before opening a ZCode session and tells the owner how to upgrade",
+    async (version) => {
+      const { connection, start } = stubCheckConnection(version);
+      const check = await verifyProfile(zcodeCheckProfile, { start });
+      expect(check).toMatchObject({ ok: false, failure: "version", needsLogin: false });
+      expect(check.error).toContain(ZCODE_BRIDGE_MIN_VERSION);
+      expect(check.error).toContain("npm install -g zcode-acp-server");
+      expect(connection.newSession).not.toHaveBeenCalled();
+      expect(connection.prepareSession).not.toHaveBeenCalled();
+      expect(connection.close).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([
+    { minimum: "0.93.0", version: "0.95.0", floor: "0.95.1" },
+    { minimum: "0.96.0", version: "0.95.1", floor: "0.96.0" },
+  ])(
+    "requires the effective stable floor $floor with minimum $minimum",
+    async ({ minimum, version, floor }) => {
+      const { connection, start } = stubCheckConnection(version);
+      const check = await verifyProfile(
+        { ...zcodeCheckProfile, minBridgeVersion: minimum },
+        { start },
+      );
+      expect(check).toMatchObject({ ok: false, failure: "version", needsLogin: false });
+      expect(check.error).toContain(`${floor} or newer`);
+      expect(connection.newSession).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([ZCODE_BRIDGE_MIN_VERSION, "0.100.0", "v1.0.0+build.2"])(
+    "prepares the session on supported ZCode version %s",
+    async (version) => {
+      const { connection, start } = stubCheckConnection(version);
+      const profile = { ...zcodeCheckProfile, mode: "yolo", ownModels: false };
+      expect(await verifyProfile(profile, { start })).toMatchObject({
+        ok: true,
+        needsLogin: false,
+      });
+      expect(connection.prepareSession).toHaveBeenCalledWith("test-session", "build");
+    },
+  );
+
+  it.each([undefined, "1.1.9"])(
+    "enforces a custom minimum for version %s without a mode",
+    async (version) => {
+      const { connection, start } = stubCheckConnection(version);
+      const custom = {
+        id: "custom",
+        name: "Custom",
+        command: ["custom-acp"],
+        env: {},
+        exporter: null,
+        minBridgeVersion: "1.2.0",
+      };
+      const check = await verifyProfile(custom, { start });
+      expect(check).toMatchObject({ ok: false, failure: "version" });
+      expect(check.error).toContain("1.2.0 or newer");
+      expect(check.error).not.toContain("zcode-acp-server");
+      expect(connection.newSession).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    {
+      stderr: ["session/read: HTTP 401 Unauthorized from backend", "backend: reader exited"],
+      needsLogin: true,
+    },
+    { stderr: ["Authentication required"], needsLogin: true },
+    {
+      stderr: ["account-provider: Authentication required", "Error: spawn zcode ENOENT"],
+      needsLogin: false,
+      failure: "backend",
+    },
+    { stderr: ["backend: reader exited (stdout closed)"], needsLogin: false, failure: "backend" },
+    {
+      stderr: [
+        "login-shell probe failed (spawn /bin/zsh ENOENT) — falling back",
+        "session/read failed: mode lookup returned no result from backend",
+      ],
+      needsLogin: false,
+    },
+  ])("classifies the actual stderr failure: $stderr", async ({ stderr, needsLogin, failure }) => {
+    const { connection, start } = stubCheckConnection(ZCODE_BRIDGE_MIN_VERSION, stderr);
+    connection.prepareSession.mockRejectedValueOnce(new Error("Internal error"));
+    const check = await verifyProfile(zcodeCheckProfile, { start });
+    expect(check).toMatchObject({ ok: false, needsLogin, authMethods: ["Sign in"] });
+    expect(check.failure).toBe(failure);
+    expect(check.error).toContain(stderr[0]);
+  });
+
+  it("reports a missing ZCode bridge as a host spawn failure, not a missing backend", async () => {
+    const check = await verifyProfile({
+      ...zcodeCheckProfile,
+      command: [join(tmpdir(), "nonexistent-agentherd-zcode-acp"), "server"],
+    });
+    expect(check).toMatchObject({
+      ok: false,
+      needsLogin: false,
+      failure: "spawn",
+      error: expect.stringMatching(/spawn.*zcode-acp.*ENOENT/i),
+    });
+  });
+
+  it("recognizes the ACP authentication-required code even without a useful message", async () => {
+    const { connection, start } = stubCheckConnection(ZCODE_BRIDGE_MIN_VERSION);
+    connection.newSession.mockRejectedValueOnce(
+      Object.assign(new Error("Internal error"), { code: -32000 }),
+    );
+    expect(await verifyProfile(zcodeCheckProfile, { start })).toMatchObject({
+      ok: false,
+      needsLogin: true,
+    });
+  });
+
+  it("redacts combined ACP and stderr diagnostics before returning them", async () => {
+    const token = "environment-credential-value";
+    const windowsHome = "C:\\Users\\CheckOwner";
+    const { connection, start } = stubCheckConnection(ZCODE_BRIDGE_MIN_VERSION, [
+      `stderr: ${join(homedir(), "backends", "zcode.cjs")} Bearer opaque-value`,
+      `stderr: ${JSON.stringify(`${windowsHome}\\backend`)} ${windowsHome.replaceAll("\\", "/")}`,
+      'stderr: {"session_token":"private-session-value"}',
+    ]);
+    connection.prepareSession.mockRejectedValueOnce(
+      new Error(`\u001b[31mAuthentication required\u001b[0m (key: ${token}, file: ${tmpdir()})`),
+    );
+    const check = await verifyProfile(
+      { ...zcodeCheckProfile, env: { API_KEY: token, USERPROFILE: windowsHome } },
+      { start },
+    );
+    expect(check).toMatchObject({ ok: false, needsLogin: true });
+    expect(check.error).toContain("Authentication required");
+    expect(check.error).toContain("%HOME%");
+    expect(check.error).toContain("%TEMP%");
+    expect(check.error).toContain("«redacted»");
+    expect(check.error).not.toContain("CheckOwner");
+    for (const secret of [
+      token,
+      "opaque-value",
+      "private-session-value",
+      homedir(),
+      tmpdir(),
+      "\u001b",
+    ]) {
+      expect(check.error).not.toContain(secret);
+    }
   });
 });
 
@@ -622,5 +854,66 @@ describe("DeepSeek Harness (ADR 0106)", () => {
     expect(p.command).toEqual([WIN_BIN, "acp"]);
     expect(p.env).toEqual({ DSH_PERMISSION_MODE: "read-only" });
     expect(p.ownModels).toBe(true);
+  });
+});
+
+describe("ZCode (ADR 0112)", () => {
+  it("runs the owner's own bridge with the explicit server argument and its own account", () => {
+    // npm's global shim: a `.cmd` on Windows (PATHEXT lookup), a plain executable elsewhere.
+    // The win32 lookup joins with backslashes (path.win32 inside commandCandidates), so the
+    // simulated folder must be built with the same joiner the lookup itself uses — otherwise
+    // `exists` compares a posix-shaped path against a win32-shaped one (what CI showed).
+    const win = process.platform === "win32";
+    const home = mkdtempSync(join(tmpdir(), "ah-zcode-"));
+    const npmBin = join(home, "AppData", "Roaming", "npm");
+    const bin = join(npmBin, win ? "zcode-acp.cmd" : "zcode-acp");
+    const agents = new Agents({
+      env: { PATH: npmBin },
+      exists: (p) => p === bin,
+      userHome: home,
+      onChange() {},
+    });
+    expect(agents.find("zcode")).toEqual({ path: bin, source: "system" });
+    // The Windows shim resolution, pinned on every runner: the simulated folder is a literal
+    // win32 path, so the lookup's own win32 joiner produces matching strings on any host OS.
+    const winNpm = win32.join("C:", "Users", "me", "AppData", "Roaming", "npm");
+    const onWin = new Agents({
+      env: { PATH: winNpm },
+      exists: (p) => p === win32.join(winNpm, "zcode-acp.cmd"),
+      platform: "win32",
+      userHome: "C:\\Users\\me",
+      onChange() {},
+    });
+    expect(onWin.find("zcode")).toEqual({
+      path: win32.join(winNpm, "zcode-acp.cmd"),
+      source: "system",
+    });
+    const def = AGENTS.find((d) => d.id === "zcode");
+    if (def === undefined) throw new Error("no zcode");
+    const p = agentProfile(def, bin);
+    expect(p.command).toEqual([bin, "server"]);
+    expect(p.ownModels).toBe(true);
+    expect(p.mode).toBe("build");
+    expect(p.minBridgeVersion).toBe(ZCODE_BRIDGE_MIN_VERSION);
+    // No AgentHerd model credentials: the bridge and backend use the owner's own account.
+    expect(Object.keys(p.env)).toEqual([]);
+  });
+
+  it("passes an explicit backend override through and leaves an unset one to the bridge", () => {
+    const exists = () => false;
+    expect(
+      agentEnv(
+        "zcode",
+        { ZCODE_BIN: "D:\\app\\resources\\glm\\zcode.cjs", ZCODE_NODE: "node.exe" },
+        exists,
+        "win32",
+        () => [],
+      ),
+    ).toEqual({ ZCODE_BIN: "D:\\app\\resources\\glm\\zcode.cjs", ZCODE_NODE: "node.exe" });
+    // Unset, or set empty: the bridge discovers the backend on its own.
+    expect(agentEnv("zcode", {}, exists, "win32", () => [])).toEqual({});
+    expect(agentEnv("zcode", { ZCODE_BIN: "" }, exists, "win32", () => [])).toEqual({});
+    // No other agent receives these variables.
+    expect(agentEnv("codex", { ZCODE_BIN: "x" }, exists, "win32", () => [])).toEqual({});
   });
 });

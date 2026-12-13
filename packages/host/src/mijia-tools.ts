@@ -283,7 +283,12 @@ export function mijiaTools(
             entries.set(name, {
               title,
               toolkit: "builtin:mijia",
-              hints: { readOnly: !writes.has(name) },
+              hints: {
+                readOnly: !writes.has(name),
+                create: false,
+                update: writes.has(name),
+                destructive: false,
+              },
             });
         }
       return entries;

@@ -14,7 +14,7 @@ export type Mood = (typeof MOODS)[number];
 /** How long a finished or failed task shows on the pet. */
 export const FLASH_MS = 6_000;
 /** Nothing new and nothing running for this long: the pet dozes off. */
-export const SLEEP_AFTER_MS = 2 * 60_000;
+export const SLEEP_AFTER_MS = 10 * 60_000;
 
 export interface MoodInput {
   view: PetView;
@@ -255,19 +255,6 @@ export function reportHead(view: ReportView): {
     default:
       return { icon: "⏹", tone: "gray" };
   }
-}
-
-/** Longer bodies are folded behind 展开全部, as in Feishu. */
-export const FOLD_CHARS = 400;
-
-/** The start of a long body, cut at a line end after half of `FOLD_CHARS` when there is one. */
-export function foldBody(body: string): { head: string; folded: boolean } {
-  if (body.length <= FOLD_CHARS) return { head: body, folded: false };
-  const cutAt = body.lastIndexOf("\n", FOLD_CHARS);
-  return {
-    head: body.slice(0, cutAt > FOLD_CHARS / 2 ? cutAt : FOLD_CHARS).trimEnd(),
-    folded: true,
-  };
 }
 
 /** A reply longer than this is folded behind 「展开全文」. */

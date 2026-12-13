@@ -18,6 +18,7 @@ export {
   modelEnvFor,
   modelLaunchFor,
 } from "./agent-models.ts";
+export { CATALOG_TOOL_NAMES, CONNECTIONS, catalogTools } from "./catalog-tools.ts";
 export {
   CONTEXT_STATE_KEY,
   CONTEXT_WINDOW_CHOICES,
@@ -28,6 +29,8 @@ export {
   HerderContext,
   measureContext,
   promptMessage,
+  promptPartText,
+  reanchorPayloadCache,
   withoutContextMarks,
   workingWindow,
 } from "./context.ts";
@@ -36,6 +39,7 @@ export {
   type HerderOptions,
   REVIEW_IDLE_MS,
   REVIEW_TOKENS,
+  SESSION_ID_STATE_KEY,
 } from "./herder.ts";
 export {
   failedStream,
@@ -68,13 +72,16 @@ export {
   lessonsText,
   MAX_OPS,
   memoryTools,
+  opExamples,
   opProblem,
   pastLessons,
+  RECALL_CARRY_MS,
   RECALL_KINDS,
   RECALL_MAX_CHARS,
   RECALL_MAX_HITS,
-  RECALL_MIN_SCORE,
+  RECALL_MIN_SIMILARITY,
   RECALL_QUERY_CHARS,
+  RecallCarry,
   TOP_RULE_KINDS,
   TOP_RULES_MAX_CHARS,
   type ToolOp,
@@ -92,6 +99,9 @@ export {
   DREAM_OPS_MAX,
   DREAM_SYSTEM,
   type DreamTaskSummary,
+  EXAMPLES_BATCH,
+  EXAMPLES_RETRY_MS,
+  EXAMPLES_SYSTEM,
   EXPERIENCE_SYSTEM,
   JOB_TIMEOUT_MS,
   LESSON_SYSTEM,
@@ -143,12 +153,6 @@ export {
   type TestResult,
   testModel,
 } from "./models.ts";
-export {
-  PLUGIN_REPLY_MAX,
-  PLUGIN_TOOL_NAMES,
-  pluginReplyText,
-  pluginTools,
-} from "./plugin-tools.ts";
 export {
   ANSWER_TEXT_MAX,
   CONTEXT_LABEL,

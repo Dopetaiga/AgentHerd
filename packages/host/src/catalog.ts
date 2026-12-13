@@ -5,7 +5,12 @@
 // package when the owner asks. Every fetch checks the publisher's digest (GitHub asset digest, npm
 // integrity). Moving to a newer version is a code change, tested before release.
 
-import type { AgentProfile } from "@agentherd/protocol";
+import {
+  type AgentProfile,
+  ZCODE_BRIDGE_MIN_VERSION,
+  ZCODE_PROFILE,
+  ZCODE_REQUIRED_MODE,
+} from "@agentherd/protocol";
 import type { ArchiveRelease, Digest, NpmRelease, Release } from "./runtimes.ts";
 import { nodeEnv } from "./runtimes.ts";
 
@@ -48,6 +53,12 @@ export interface AgentDef {
   homeBins?: readonly string[];
   /** Signs in and picks models itself (AgentProfile.ownModels, ADR 0104). */
   ownModels?: boolean;
+  /**
+   * The permission mode AgentHerd establishes and verifies before the first prompt of a new or
+   * restored session (ZCode, ADR 0112). The task does not start without that confirmation.
+   */
+  mode?: string;
+  minBridgeVersion?: string;
 }
 
 /**
@@ -284,6 +295,25 @@ export const AGENTS: AgentDef[] = [
     env: { DSH_PERMISSION_MODE: "read-only" },
     ownModels: true,
   },
+  {
+    id: ZCODE_PROFILE,
+    name: "ZCode",
+    envVar: "AGENTHERD_ZCODE",
+    // The owner's own zcode-acp bridge (npm zcode-acp-server, ADR 0112): it speaks ACP over
+    // stdio with the explicit `server` argument and drives the owner's own ZCode backend and
+    // account. Not shipped or downloaded. Backend discovery is the bridge's own — an explicit
+    // ZCODE_BIN or ZCODE_NODE passes through (agentEnv), an unset one stays unset. Before the
+    // first prompt AgentHerd verifies the session's `build` mode (AgentProfile.mode): live
+    // qualification (openspec/changes/support-zcode-acp) showed `build` is the mode where
+    // writes and commands ask through ACP, while `guarded`/`edit` run them without asking.
+    // Older bridges can answer a mode from a fallback default instead of the running session.
+    systemNames: ["zcode-acp"],
+    acpArgs: ["server"],
+    env: {},
+    ownModels: true,
+    mode: ZCODE_REQUIRED_MODE,
+    minBridgeVersion: ZCODE_BRIDGE_MIN_VERSION,
+  },
 ];
 
 export function agentDef(id: string): AgentDef | undefined {
@@ -312,6 +342,8 @@ export function agentProfile(
     env: { ...(script ? nodeEnv() : {}), ...def.env, ...extraEnv },
     exporter: null,
     ...(def.ownModels === true ? { ownModels: true } : {}),
+    ...(def.mode !== undefined ? { mode: def.mode } : {}),
+    ...(def.minBridgeVersion === undefined ? {} : { minBridgeVersion: def.minBridgeVersion }),
   };
 }
 

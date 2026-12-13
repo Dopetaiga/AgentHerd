@@ -23,9 +23,10 @@ import {
   peekRight,
   pushedEdge,
   type Rect,
+  stepRoam,
   tuckedX,
 } from "../shared/pet-edge.ts";
-import { fileToOpen, type PictureDisk, pictureToShow } from "./open-file";
+import { openFromPet, type PictureDisk, pictureToShow } from "./open-file";
 import { petMenuItems } from "./pet-menu";
 
 /** Size before the renderer measures itself: the figure alone. */
@@ -96,6 +97,11 @@ export interface PetWindowOptions {
   devUrl?: string;
   /** Brings up the main window, at a task when one is named. */
   openApp: (taskId?: string) => void;
+  /**
+   * Shows a file on the main window's 文档 page when it is an article in the docs folder
+   * (ADR 0108); false when it is not, so it opens in its app as before.
+   */
+  openDoc?: (path: string) => boolean;
 }
 
 export class PetWindow {
@@ -188,6 +194,41 @@ export class PetWindow {
       if (d.moved) this.tellPose(w, true);
       return d.moved;
     });
+    ipcMain.handle("pet:roam-step", (e, rawDx: unknown) => {
+      const w = this.own(e);
+      if (
+        w === undefined ||
+        typeof rawDx !== "number" ||
+        !Number.isFinite(rawDx) ||
+        this.dragFrom !== undefined ||
+        this.panel ||
+        this.edge !== undefined ||
+        this.interacting ||
+        this.hover
+      ) {
+        return { moved: 0, blocked: true };
+      }
+      const dx = clamp(rawDx, -24, 24);
+      const area = this.cornerArea();
+      const anchor = this.anchor;
+      if (area === undefined || anchor === undefined) return { moved: 0, blocked: true };
+      const step = stepRoam(anchor.right, this.size.width, area, dx);
+      if (step.moved !== 0) {
+        this.anchor = { ...anchor, right: step.right };
+        this.place(w);
+      }
+      return { moved: step.moved, blocked: step.blocked };
+    });
+    ipcMain.on("pet:roam-end", (e) => {
+      if (
+        this.own(e) !== undefined &&
+        this.anchor !== undefined &&
+        this.dragFrom === undefined &&
+        this.edge === undefined
+      ) {
+        this.saveCorner(this.anchor);
+      }
+    });
     ipcMain.on(
       "pet:resize",
       (e, width: unknown, height: unknown, rawRegions?: unknown, rawHits?: unknown) => {
@@ -263,13 +304,18 @@ export class PetWindow {
       if (this.own(e) === undefined) return;
       this.opts.openApp(typeof taskId === "string" && taskId !== "" ? taskId : undefined);
     });
-    // A file a message names: documents open in their app, anything else is shown in Finder.
-    ipcMain.on("pet:open-file", (e, path: unknown) => {
-      if (this.own(e) === undefined) return;
-      const file = fileToOpen(path, isFile);
-      if (file === undefined) return;
-      if (file.how === "open") void shell.openPath(file.path);
-      else shell.showItemInFolder(file.path);
+    // A file a message names: an article in the docs folder opens on the 文档 page (ADR 0108),
+    // other documents in their app, anything else is shown in Finder. The pet is told what
+    // happened, so a file that is gone says so instead of doing nothing.
+    ipcMain.handle("pet:open-file", async (e, path: unknown) => {
+      if (this.own(e) === undefined) return "failed";
+      const openDoc = this.opts.openDoc;
+      return openFromPet(path, {
+        isFile,
+        ...(openDoc === undefined ? {} : { openDoc }),
+        openPath: (p) => shell.openPath(p),
+        reveal: (p) => shell.showItemInFolder(p),
+      });
     });
     // A picture the Herder shows (ADR 0075): its bytes as a data URL, or undefined.
     ipcMain.handle("pet:read-image", (e, path: unknown) => {
@@ -726,15 +772,23 @@ export class PetWindow {
         items.map((item) => ({ label: item.label, click: run[item.action] })),
       ).popup({ window: created });
     });
+    created.webContents.on("did-fail-load", (_event, code, desc, url) => {
+      console.error(`[desktop] pet window failed to load ${url}: ${desc} (${code})`);
+    });
     created.webContents.on("did-finish-load", () => {
       this.lastRoom = undefined;
       this.tellRoom(created);
       // A reloaded pet forgot its pose: tell it again on its first report.
       this.posed = false;
     });
-    if (this.opts.devUrl !== undefined)
-      void created.loadURL(new URL("pet.html", this.opts.devUrl).href);
-    else void created.loadFile(join(this.opts.rendererDir, "pet.html"));
+    const load =
+      this.opts.devUrl !== undefined
+        ? created.loadURL(new URL("pet.html", this.opts.devUrl).href)
+        : created.loadFile(join(this.opts.rendererDir, "pet.html"));
+    void Promise.resolve(load).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`[desktop] pet window load error: ${message}`);
+    });
   }
 
   private close(): void {

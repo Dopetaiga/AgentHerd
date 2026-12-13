@@ -4,6 +4,7 @@
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { Readable, Writable } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   type ClientConnection,
   type ContentBlock,
@@ -16,7 +17,7 @@ import {
   type SessionNotification,
   type StopReason,
 } from "@agentclientprotocol/sdk";
-import type { AgentProfile, ToolCallInfo } from "@agentherd/protocol";
+import { type AgentProfile, type ToolCallInfo, ZCODE_PROFILE } from "@agentherd/protocol";
 import { redact } from "@agentherd/rules";
 import { commandLine, killTree } from "./command.ts";
 import {
@@ -34,6 +35,8 @@ export const STDERR_LINES = 200;
 export const CLOSE_GRACE_MS = 3000;
 /** How long a failed request waits for the process exit to explain it. */
 const EXIT_GRACE_MS = 1000;
+/** How long a mode confirmation may take after `session/set_mode` (ADR 0112). */
+export const MODE_CONFIRM_TIMEOUT_MS = 30_000;
 
 export interface StartOptions {
   cwd: string;
@@ -44,11 +47,13 @@ export interface StartOptions {
 
 export interface SessionUpdateEvent {
   sessionId: string;
-  type: "message" | "tool_call" | "tool_call_update" | "plan" | "other";
+  type: "message" | "tool_call" | "tool_call_update" | "plan" | "mode" | "other";
   text?: string;
   toolCallId?: string;
   toolCall?: ToolCallInfo;
   status?: string;
+  /** The session's current mode, for `type: "mode"` (ACP `current_mode_update`). */
+  modeId?: string;
 }
 
 export interface PermissionRequest {
@@ -68,6 +73,14 @@ export interface ExitEvent {
   signal: NodeJS.Signals | null;
   /** Last lines of stderr, redacted. */
   stderr: string[];
+}
+
+/** The host could not spawn the bridge executable, before any ACP traffic. */
+export class AgentSpawnError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AgentSpawnError";
+  }
 }
 
 /** An image for a prompt; `data` is base64. */
@@ -155,9 +168,25 @@ export interface AgentConnection {
   /**
    * Picks the session's model by the agent's own name for it (ACP `session/set_config_option`,
    * option "model"), for agents that bring their own models (ADR 0104).
-   * @throws When the agent refuses, e.g. it has no such model.
+   * @throws When the agent refuses or ZCode does not confirm the requested model.
    */
   setModel(sessionId: string, model: string): Promise<void>;
+  /**
+   * Establishes a session's permission mode before any work is sent (ZCode, ADR 0112): sends
+   * ACP `session/set_mode` and counts the mode as established only when the running session
+   * itself reports it back (`current_mode_update` with the requested id). A mode the session
+   * merely reports on its own, a pending session, or a report that names another mode is not
+   * confirmation.
+   * @param timeoutMs How long the confirmation may take. Default: `MODE_CONFIRM_TIMEOUT_MS`.
+   * @throws When the agent refuses the mode, reports another one, stays silent or exits.
+   */
+  prepareSession(sessionId: string, mode: string, timeoutMs?: number): Promise<void>;
+  /**
+   * The latest mode the session itself reported (ACP `current_mode_update`), or `undefined`
+   * before any report. Updated from the first notification to connection close, so a caller
+   * that starts listening after `prepareSession` still sees the mode the session is in now.
+   */
+  sessionMode(sessionId: string): string | undefined;
   /** Sends `session/cancel` and answers the session's open permission requests `cancelled`. */
   cancel(sessionId: string): Promise<void>;
   on<K extends keyof Events>(event: K, listener: Listener<Events[K]>): () => void;
@@ -188,6 +217,12 @@ function toUpdateEvent(n: SessionNotification, tracker: ToolCallTracker): Sessio
     }
     case "plan":
       return { sessionId: n.sessionId, type: "plan" };
+    case "current_mode_update":
+      return {
+        sessionId: n.sessionId,
+        type: "mode",
+        modeId: typeof u.currentModeId === "string" ? u.currentModeId : "",
+      };
     default:
       return { sessionId: n.sessionId, type: "other" };
   }
@@ -212,9 +247,9 @@ class Emitter {
 class StderrRing {
   private lines: string[] = [];
   private partial = "";
-  private readonly secrets: Record<string, string>;
-  constructor(secrets: Record<string, string>) {
-    this.secrets = secrets;
+  private readonly sanitize: (text: string) => string;
+  constructor(sanitize: (text: string) => string) {
+    this.sanitize = sanitize;
   }
   push(chunk: string): void {
     const parts = (this.partial + chunk).split("\n");
@@ -222,39 +257,100 @@ class StderrRing {
     for (const line of parts) this.add(line);
   }
   private add(line: string): void {
-    this.lines.push(redact(line.replace(/\r$/, ""), this.secrets));
+    this.lines.push(this.sanitize(line.replace(/\r$/, "")));
     if (this.lines.length > STDERR_LINES) this.lines.shift();
   }
   snapshot(): string[] {
     const tail = this.partial.replace(/\r$/, "");
-    return tail === "" ? [...this.lines] : [...this.lines, redact(tail, this.secrets)];
+    return tail === "" ? [...this.lines] : [...this.lines, this.sanitize(tail)];
   }
+}
+
+function checkSetModeResponse(result: unknown, expectedMode: string): void {
+  if (typeof result !== "object" || result === null || Array.isArray(result)) return;
+  const r = result as {
+    settings?: { mode?: { current?: unknown }; permission?: { mode?: unknown } };
+    projection?: { mode?: unknown; sessionId?: unknown };
+    session?: { mode?: unknown; sessionId?: unknown };
+  };
+  const projSid = typeof r.projection?.sessionId === "string" ? r.projection.sessionId : undefined;
+  const sessSid = typeof r.session?.sessionId === "string" ? r.session.sessionId : undefined;
+  if (projSid !== undefined && sessSid !== undefined && projSid !== sessSid) {
+    throw new Error(`the agent returned mismatched session ids (${projSid} vs ${sessSid})`);
+  }
+  const settingsMode =
+    typeof r.settings?.mode?.current === "string" ? r.settings.mode.current : undefined;
+  if (settingsMode !== undefined && settingsMode !== expectedMode) {
+    throw new Error(`the agent reported mode "${settingsMode}" instead of "${expectedMode}"`);
+  }
+  const permMode =
+    typeof r.settings?.permission?.mode === "string" ? r.settings.permission.mode : undefined;
+  if (permMode !== undefined && permMode !== expectedMode) {
+    throw new Error(`the agent reported mode "${permMode}" instead of "${expectedMode}"`);
+  }
+  // When settings.mode.current is absent, fall back to session.mode / projection.mode if present.
+  if (settingsMode === undefined) {
+    const fallback =
+      typeof r.session?.mode === "string"
+        ? r.session.mode
+        : typeof r.projection?.mode === "string"
+          ? r.projection.mode
+          : undefined;
+    if (fallback !== undefined && fallback !== expectedMode) {
+      throw new Error(`the agent reported mode "${fallback}" instead of "${expectedMode}"`);
+    }
+  }
+}
+
+function confirmsModel(configOptions: unknown, value: string): boolean {
+  if (!Array.isArray(configOptions)) return false;
+  const selected = configOptions.filter(
+    (o): o is { id: "model"; currentValue?: unknown } =>
+      typeof o === "object" && o !== null && "id" in o && o.id === "model",
+  );
+  return selected.length === 1 && selected[0]?.currentValue === value;
 }
 
 export async function startAgent(
   profile: AgentProfile,
   options: StartOptions,
 ): Promise<AgentConnection> {
+  options.signal?.throwIfAborted();
   const [command, ...args] = profile.command;
-  if (command === undefined) throw new Error(`profile ${profile.id} has an empty command`);
-  const extraEnv = { ...profile.env, ...options.env };
+  if (command === undefined)
+    throw new AgentSpawnError(`profile ${profile.id} has an empty command`);
   const line = commandLine(command, args);
-  const child: ChildProcess = spawn(line.command, line.args, {
-    cwd: options.cwd,
-    env: { ...process.env, ...line.env, ...extraEnv },
-    stdio: ["pipe", "pipe", "pipe"],
-    windowsHide: true,
-    ...(line.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
-  });
-  child.stdin?.on("error", () => {});
-  options.signal?.addEventListener(
-    "abort",
-    () => {
-      if (child.exitCode === null && child.signalCode === null) killTree(child, "SIGKILL");
-    },
-    { once: true },
+  const env = Object.fromEntries(
+    Object.entries({ ...process.env, ...line.env, ...profile.env, ...options.env }).filter(
+      (entry): entry is [string, string] => entry[1] !== undefined,
+    ),
   );
-  const ring = new StderrRing(extraEnv);
+  const sanitize = (text: string) => {
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: strip terminal escape codes before redaction.
+    return redact(text.replace(/\u001b\[[0-9;]*[A-Za-z]/g, ""), env);
+  };
+  const spawnError = (error: unknown) =>
+    new AgentSpawnError(
+      sanitize(`spawn error: ${error instanceof Error ? error.message : String(error)}`),
+    );
+  let child: ChildProcess;
+  try {
+    child = spawn(line.command, line.args, {
+      cwd: options.cwd,
+      env,
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+      ...(line.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+    });
+  } catch (error) {
+    throw spawnError(error);
+  }
+  child.stdin?.on("error", () => {});
+  const abort = () => {
+    if (child.exitCode === null && child.signalCode === null) killTree(child, "SIGKILL");
+  };
+  options.signal?.addEventListener("abort", abort, { once: true });
+  const ring = new StderrRing(sanitize);
   child.stderr?.setEncoding("utf8");
   child.stderr?.on("data", (chunk: string) => ring.push(chunk));
 
@@ -264,27 +360,48 @@ export async function startAgent(
   const tracker = new ToolCallTracker();
   // Each session's model choices, to turn a model the owner names into the agent's id (ADR 0106).
   const models = new Map<string, ModelChoice[]>();
+  /** The session a pending `prepareSession` waits to confirm its mode (ADR 0112). */
+  let modeWait: {
+    sessionId: string;
+    resolve: (mode: string | null) => void;
+  } | null = null;
+  /** The latest mode each session reported, from the first update to connection close, so a
+   * listener registered after `prepareSession` still sees the mode the session is in. */
+  const latestMode = new Map<string, string>();
 
+  let launchError: AgentSpawnError | undefined;
   const exited = new Promise<ExitEvent>((resolve) => {
-    let done = false;
     const finish = (code: number | null, signal: NodeJS.Signals | null) => {
-      if (done) return;
-      done = true;
+      options.signal?.removeEventListener("abort", abort);
       for (const request of open.values()) request.cancel();
+      // A pending prepareSession learns of the exit through the exited promise, which reports
+      // the exit and its stderr instead of a bare "not confirmed".
       const event = { code, signal, stderr: ring.snapshot() };
       emitter.emit("exit", event);
       resolve(event);
     };
-    child.on("exit", finish);
+    child.once("exit", finish);
     child.on("error", (error) => {
-      ring.push(`spawn error: ${error.message}\n`);
-      finish(null, null);
+      if (child.pid === undefined) {
+        launchError = spawnError(error);
+        finish(null, null);
+      }
     });
   });
+  if (options.signal?.aborted) abort();
 
   const app = client({ name: "agentherd" })
     .onNotification(methods.client.session.update, ({ params }) => {
-      emitter.emit("update", toUpdateEvent(params, tracker));
+      const event = toUpdateEvent(params, tracker);
+      if (event.type === "mode") latestMode.set(params.sessionId, event.modeId ?? "");
+      emitter.emit("update", event);
+      if (event.type === "mode") {
+        if (modeWait !== null && modeWait.sessionId === params.sessionId) {
+          const wait = modeWait;
+          modeWait = null;
+          wait.resolve(event.modeId ?? "");
+        }
+      }
     })
     .onRequest(methods.client.session.requestPermission, ({ params }) => {
       const acpOptions: PermissionOption[] = params.options;
@@ -323,9 +440,25 @@ export async function startAgent(
   const agent = connection.agent;
 
   const exitError = (e: ExitEvent) =>
+    launchError ??
     new Error(
-      `agent ${profile.id} exited (code ${e.code}, signal ${e.signal})\n${e.stderr.join("\n")}`,
+      sanitize(
+        `agent ${profile.id} exited (code ${e.code}, signal ${e.signal})\n${e.stderr.join("\n")}`,
+      ),
     );
+  /** A refused request often carries no detail over ACP ("Internal error"); the agent's own
+   * log usually says why (the bridge writes "setMode failed: …" to its stderr). */
+  const requestError = (error: unknown): Error => {
+    const message = sanitize(error instanceof Error ? error.message : String(error));
+    const stderr = ring.snapshot().slice(-5).join("\n");
+    const detail = new Error(
+      stderr === "" || message.includes(stderr) ? message : `${message}\n${stderr}`,
+    );
+    // Retain the ACP error code, but not unsanitized error data or the original error as a cause.
+    return error instanceof Error && "code" in error && typeof error.code === "number"
+      ? Object.assign(detail, { code: error.code })
+      : detail;
+  };
   const failOnExit = exited.then((e) => {
     throw exitError(e);
   });
@@ -334,9 +467,12 @@ export async function startAgent(
   // exit and its stderr instead of the bare "connection closed".
   const whileAlive = <T>(p: Promise<T>): Promise<T> =>
     Promise.race([p, failOnExit]).catch(async (error: unknown) => {
-      const timeout = new Promise<null>((r) => setTimeout(() => r(null), EXIT_GRACE_MS).unref());
-      const e = await Promise.race([exited, timeout]);
-      throw e === null ? error : exitError(e);
+      // Keep ACP's authentication-required code even if the process subsequently exits.
+      if (error instanceof Error && "code" in error && error.code === -32000) {
+        throw requestError(error);
+      }
+      const e = await Promise.race([exited, delay(EXIT_GRACE_MS, null, { ref: false })]);
+      throw e === null ? requestError(error) : exitError(e);
     });
 
   let init: Awaited<ReturnType<typeof initialize>>;
@@ -423,20 +559,91 @@ export async function startAgent(
       }
     },
     async setModel(sessionId, model) {
-      await whileAlive(
+      const value = modelValue(models.get(sessionId) ?? [], model);
+      const res = await whileAlive(
         agent.request(methods.agent.session.setConfigOption, {
           sessionId,
           configId: "model",
-          value: modelValue(models.get(sessionId) ?? [], model),
+          value,
         }),
       );
+      if (profile.id === ZCODE_PROFILE && !confirmsModel(res?.configOptions, value)) {
+        throw requestError(new Error(`ZCode did not confirm model "${value}"`));
+      }
+    },
+    async prepareSession(sessionId, mode, timeoutMs = MODE_CONFIRM_TIMEOUT_MS) {
+      // The session confirms by reporting its mode after this request; listen before sending,
+      // because the agent may answer the notification before the RPC response. One shared
+      // timeout covers the whole window from sending `session/set_mode` to confirmation.
+      let wait: { sessionId: string; resolve: (mode: string | null) => void } | undefined;
+      if (modeWait !== null) {
+        const prev = modeWait;
+        modeWait = null;
+        prev.resolve(null);
+      }
+      const confirmed = new Promise<string | null>((resolve) => {
+        wait = { sessionId, resolve };
+        modeWait = wait;
+      });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let timedOut = false;
+      const timeout = new Promise<null>((resolve) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          resolve(null);
+        }, timeoutMs);
+        timer.unref();
+      });
+      const rpc = whileAlive(
+        agent.request(methods.agent.session.setMode, { sessionId, modeId: mode }),
+      );
+      rpc.catch(() => {});
+      try {
+        const outcome = await Promise.race([
+          rpc.then((res) => ({ kind: "ok" as const, res })),
+          timeout.then(() => ({ kind: "timeout" as const })),
+        ]);
+        if (outcome.kind === "timeout") {
+          throw new Error(
+            sanitize(`the agent did not confirm mode "${mode}" for session ${sessionId}`),
+          );
+        }
+        try {
+          checkSetModeResponse(outcome.res, mode);
+        } catch (error) {
+          throw requestError(error);
+        }
+        const reported = await Promise.race([confirmed, timeout, failOnExit]);
+        if (reported === null || timedOut) {
+          throw new Error(
+            sanitize(`the agent did not confirm mode "${mode}" for session ${sessionId}`),
+          );
+        }
+        if (reported !== mode) {
+          throw new Error(sanitize(`the agent reported mode "${reported}" instead of "${mode}"`));
+        }
+        if (latestMode.get(sessionId) !== mode) {
+          throw new Error(
+            sanitize(`the agent changed mode before confirming "${mode}" for session ${sessionId}`),
+          );
+        }
+      } finally {
+        clearTimeout(timer);
+        if (wait !== undefined && modeWait === wait) {
+          modeWait = null;
+        }
+        wait?.resolve(null);
+      }
     },
     async cancel(sessionId) {
       for (const request of [...open.values()]) {
         if (request.sessionId === sessionId) request.cancel();
       }
-      await agent.notify(methods.agent.session.cancel, { sessionId });
+      await agent.notify(methods.agent.session.cancel, { sessionId }).catch((error) => {
+        throw requestError(error);
+      });
     },
+    sessionMode: (sessionId) => latestMode.get(sessionId),
     on: (event, listener) => emitter.on(event, listener),
     stderr: () => ring.snapshot(),
     async close() {

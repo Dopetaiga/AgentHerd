@@ -1,5 +1,6 @@
+export { ACTION_CHOICES_KEY, readActionChoices, writeActionChoice } from "./action-choices.ts";
 export type { AppCall } from "./app-calls.ts";
-export { approveAppCalls } from "./app-calls.ts";
+export { approveAppCalls, standardChoice } from "./app-calls.ts";
 export type { BoardOptions } from "./board.ts";
 export {
   BOARD_DEBOUNCE_MS,
@@ -73,6 +74,7 @@ export {
   HERDER_CONTEXT_ITEM_TEXT_MAX,
   HERDER_CONTEXT_PARTS,
   HERDER_RETRY_TARGET,
+  isHerderAlert,
 } from "./herder-port.ts";
 export {
   HERDER_PROMPTS_KEEP,
@@ -162,9 +164,14 @@ export {
   BODY_MAX_CHARS,
   CASE_JOB,
   type Completer,
+  cleanExamples,
   cosine,
   DREAM_JOB,
+  DROPPED_PROFILE_FIELDS,
+  deleteDroppedProfileFields,
   type Embedder,
+  EXAMPLE_MAX_CHARS,
+  EXAMPLES_MAX,
   JOB_RETRY_MS,
   LESSON_JOB,
   MEMORY_KINDS,
@@ -221,6 +228,13 @@ export {
   noticeLevels,
   setNoticeLevel,
 } from "./notices.ts";
+export {
+  ActionStore,
+  type OutsideAction,
+  type OutsideActionEnd,
+  type OutsideActionKind,
+  type OutsideActionState,
+} from "./outside-actions.ts";
 export { OWNER_TEXT_MAX } from "./owner-commands.ts";
 export {
   ACK_WORDS_MAX,
@@ -230,11 +244,11 @@ export {
   ownerWords,
   tooLong,
 } from "./owner-text.ts";
-export type { PipelineContext, PipelineResult } from "./pipeline.ts";
-export { decide, LEAVES_MAC, PR_TURN } from "./pipeline.ts";
+export type { ActionChoice, PipelineContext, PipelineResult } from "./pipeline.ts";
+export { decide, LEAVES_MAC, OWNER_ASKS, OWNER_LETS, PR_TURN } from "./pipeline.ts";
 export type { SessionListener } from "./registry.ts";
 export { Registry } from "./registry.ts";
-export type { ReportBody, ReportBodyOptions, SummaryAnswer } from "./report.ts";
+export type { ReportBody, ReportBodyOptions, ReportFile, SummaryAnswer } from "./report.ts";
 export {
   formatDuration,
   REPLY_HINT_CHARS,
@@ -243,6 +257,7 @@ export {
   reportBody,
   reportView,
   summaryPrompt,
+  withFiles,
 } from "./report.ts";
 export type { Schedule, ScheduleWhen } from "./schedules.ts";
 export { checkWhen, describeWhen, EVERY_HOURS_MAX, EVERY_HOURS_MIN, nextRun } from "./schedules.ts";
@@ -278,6 +293,32 @@ export {
 export type { StageInput, Task } from "./tasks.ts";
 export { projectName, sortForBoard, stageOf, TITLE_MAX_CHARS, taskTitle } from "./tasks.ts";
 export { CORE_TEXTS, type CoreTexts, coreTexts } from "./texts.ts";
+export type {
+  CatalogEntry,
+  CatalogFile,
+  CatalogRow,
+  CatalogShown,
+  CatalogSkill,
+  CatalogSource,
+} from "./tool-catalog.ts";
+export {
+  CALL_READ_MAX,
+  FILE_READ_MAX,
+  fileText,
+  isReadOnly,
+  resultText,
+  SEARCH_MAX,
+  SHOW_SCHEMA_MAX,
+  searchAnswer,
+  showAnswer,
+  TOOL_CALL,
+  TOOL_CALL_TOOL,
+  TOOL_SEARCH,
+  TOOL_SEARCH_TOOL,
+  TOOL_SHOW,
+  TOOL_SHOW_TOOL,
+  ToolCatalog,
+} from "./tool-catalog.ts";
 export {
   WAIT_ASK_MINUTES,
   WAIT_GIVE_UP_HOURS,

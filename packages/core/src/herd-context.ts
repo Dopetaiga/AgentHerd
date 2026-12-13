@@ -32,11 +32,13 @@ import type { AppTools, HerdReport, McpGateway } from "./mcp-gateway.ts";
 import type { Completer, Embedder } from "./memory-store.ts";
 import type { Outbox } from "./outbox.ts";
 import type { Registry } from "./registry.ts";
+import type { ReportFile } from "./report.ts";
 import type { SocialSource } from "./social-watch.ts";
 import type { SourceHealth } from "./source-health.ts";
 import type { Store } from "./store.ts";
 import type { Task } from "./tasks.ts";
 import type { CoreTexts } from "./texts.ts";
+import type { ToolCatalog } from "./tool-catalog.ts";
 import type { WaitWatch } from "./waiting.ts";
 import type { Watchdog } from "./watchdog.ts";
 import type { TaskWorkspace, Workspaces } from "./workspace.ts";
@@ -73,6 +75,12 @@ export interface HerdOptions {
   store?: Store;
   /** Words in a report body (ADR 0049); default OWNER_WORDS_MAX. */
   reportMaxWords?: number;
+  /**
+   * Documents a task finished and names in `text` (its reply and the report's words), shown on
+   * its report as herd-ui `file` items, so the owner hears about them once (ADR 0108). Called
+   * only when the report goes to the owner; the host counts what it returns as told.
+   */
+  reportFiles?: (text: string) => ReportFile[];
   replyHintChars?: number;
   watchdogSeconds?: number;
   maxQuietMinutes?: number;
@@ -81,6 +89,8 @@ export interface HerdOptions {
   sessionIdleMinutes?: number;
   /** Minutes before an agent with work running in the background is asked about it. */
   backgroundCheckMinutes?: number;
+  /** How long session mode confirmation may take (ms); default `MODE_CONFIRM_TIMEOUT_MS`. */
+  modeConfirmTimeoutMs?: number;
   /** Language of the texts the owner reads. Default: Chinese. */
   locale?: Locale;
   /** Creates the Herder. Without it, plain messages get the list of commands. */
@@ -98,6 +108,16 @@ export interface HerdOptions {
   mcpServer?: (token: string) => StdioMcpServer;
   /** The owner's connected apps, if any (docs/spec/09-agent-tools.md §3). Read on every call. */
   apps?: () => AppTools | undefined;
+  /**
+   * Every tool of every source, for `tool_search`, `tool_show` and `tool_call`
+   * (docs/spec/09-agent-tools.md §1b, ADR 0110). The Herder reads the same object.
+   */
+  catalog?: () => ToolCatalog | undefined;
+  /**
+   * Turns one connection on, on the owner's word (docs/spec/09-agent-tools.md §1b, ADR 0110):
+   * the same work as the 应用连接 page, and no way to close one.
+   */
+  openConnection?: (name: string, app?: string) => Promise<string>;
   /** Names of the owner's connected apps, for the Herder (e.g. ["Gmail"]). */
   appNames?: () => string[];
   /** Minutes a task waits on the owner before they are asked whether it still matters (ADR 0081). */
@@ -131,7 +151,7 @@ export interface HerdOptions {
    * Looks at the owner's mailbox sources (ADR 0099, 0100): GitHub, feeds, Hacker News, scripts,
    * GitHub work, mail and 小红书/知乎 notices; timers need no looking. Without it there is no mailbox.
    */
-  mailbox?: { check: MailboxCheck; tickMs?: number; digestHour?: number };
+  mailbox?: { check: MailboxCheck; tickMs?: number; digestHour?: number | (() => number) };
   /** Called when mailbox sources or letters changed, for the app. */
   mailboxChanged?: () => void;
   /** A watched source failing this long is told to the owner (default 30, ADR 0050). */
@@ -205,8 +225,12 @@ export interface Following {
    * prompt asks it to check what is already done before going on (ADR 0062).
    */
   cutOff?: boolean;
+  /** Follow-ups queue behind the original prompt while a fresh task starts. */
+  starting?: boolean;
   /** Set while an ended task is being started again. */
   reopening?: Promise<void>;
+  /** Set while the report of a turn is being written and sent (the Herder may take a while). */
+  reporting?: boolean;
   /** The agent's last `herd_report` in the current turn. */
   report?: HerdReport;
   /** Tool calls of the turn when `report` came: later calls mean the agent went on working. */
@@ -228,8 +252,8 @@ export interface Following {
   waking?: boolean;
   /** The turn ended with work still running in the background: checks so far, the next one. */
   background?: { checks: number; timer?: Timer };
-  /** Text and tool calls of the current turn. */
-  turn: { text: string; toolCalls: number };
+  /** Text and tool calls of the current turn, and where the last `herd_report` call sits in them. */
+  turn: { text: string; toolCalls: number; reportedAt?: number };
   /** Reply text since the last tool call, not yet in the transcript. */
   pending?: string;
   /** Turns that ended normally; a model switch only happens before the first. */
@@ -242,6 +266,8 @@ export interface Following {
   ownerTurns?: number;
   connection?: AgentConnection;
   agentSessionId?: string;
+  /** The session completed permission-mode preparation (ZCode, ADR 0112). */
+  modeConfirmed?: boolean;
   offs: (() => void)[];
   /** Prompts waiting for the current turn to end. */
   queue: QueuedPrompt[];
@@ -287,6 +313,7 @@ export function steerable(f: Following, from: PromptFrom): boolean {
     f.busy &&
     f.waking !== true &&
     !f.ended &&
+    f.starting !== true &&
     f.reopening === undefined &&
     f.connection?.steers === true &&
     f.agentSessionId !== undefined

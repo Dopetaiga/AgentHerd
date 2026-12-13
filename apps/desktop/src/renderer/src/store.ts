@@ -5,6 +5,7 @@ import type {
   AgentView,
   AppsView,
   DanjuanView,
+  DocsTree,
   FeedView,
   HostApi,
   HostEvent,
@@ -13,6 +14,7 @@ import type {
   LoginView,
   MailboxView,
   ModelsView,
+  PetView,
   PluginView,
   ProviderView,
   RemoteHost,
@@ -43,6 +45,7 @@ export type Page =
   | "herders"
   | "memory"
   | "mailbox"
+  | "docs"
   | "connections"
   | "agents"
   | "models"
@@ -59,6 +62,8 @@ interface AppState {
   loaded: boolean;
   status: HostStatus | undefined;
   tasks: TasksView | undefined;
+  /** Latest pet view (open approval cards & pending actions), synced by "pet" events. */
+  pet: PetView | undefined;
   models: ModelsView | undefined;
   agents: AgentView[];
   /** 应用连接 › 应用 (Composio); loaded when the section shows. */
@@ -81,6 +86,8 @@ interface AppState {
   plugins: PluginView[] | undefined;
   /** 信箱 (ADR 0099); loaded when the page shows, then kept by "mailbox" events. */
   mailbox: MailboxView | undefined;
+  /** 文档 (ADR 0108); loaded when the page shows, then kept by "docs" events. */
+  docs: DocsTree | undefined;
   providers: ProviderView[];
   setup: SetupState | undefined;
   page: Page;
@@ -89,6 +96,8 @@ interface AppState {
   toasts: Toast[];
   /** A task the pet asked to show; the tasks page opens it and clears this (ADR 0072). */
   openTask: string | undefined;
+  /** An article the pet asked to show; the 文档 page selects it and clears this (ADR 0108). */
+  openDoc: string | undefined;
   /** Shows a page. It also closes the first run, without marking it done. */
   setPage(page: Page): void;
   openFirstRun(): void;
@@ -103,6 +112,7 @@ const PAGES: readonly Page[] = [
   "herders",
   "memory",
   "mailbox",
+  "docs",
   "connections",
   "agents",
   "models",
@@ -133,6 +143,7 @@ export const useApp = create<AppState>()((set, get) => ({
   loaded: false,
   status: undefined,
   tasks: undefined,
+  pet: undefined,
   models: undefined,
   agents: [],
   apps: undefined,
@@ -145,6 +156,7 @@ export const useApp = create<AppState>()((set, get) => ({
   danjuan: undefined,
   plugins: undefined,
   mailbox: undefined,
+  docs: undefined,
   providers: [],
   setup: undefined,
   page: hashPage() ?? "tasks",
@@ -152,6 +164,7 @@ export const useApp = create<AppState>()((set, get) => ({
   firstRun: window.location.hash === "#onboarding",
   toasts: [],
   openTask: undefined,
+  openDoc: undefined,
   setPage: (page) => set({ page, firstRun: false }),
   openFirstRun: () => set({ firstRun: true }),
   finishFirstRun: () => {
@@ -223,6 +236,9 @@ function applyEvent(event: HostEvent): void {
     case "tasks":
       useApp.setState({ tasks: event.data });
       break;
+    case "pet":
+      useApp.setState({ pet: event.data });
+      break;
     case "models":
       useApp.setState({ models: event.data });
       break;
@@ -252,6 +268,9 @@ function applyEvent(event: HostEvent): void {
       break;
     case "mailbox":
       useApp.setState({ mailbox: event.data });
+      break;
+    case "docs":
+      useApp.setState({ docs: event.data });
       break;
     case "login":
       useApp.setState({ login: event.data });
@@ -314,6 +333,7 @@ export function startStore(): void {
   const b = bridge();
   b.onEvent(applyEvent);
   b.onOpenTask?.((taskId) => useApp.setState({ page: "tasks", firstRun: false, openTask: taskId }));
+  b.docs?.onOpen?.((id) => useApp.setState({ page: "docs", firstRun: false, openDoc: id }));
   b.onConnection((connected) => {
     const was = useApp.getState().connected;
     useApp.setState({ connected });

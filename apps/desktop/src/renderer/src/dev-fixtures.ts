@@ -3,6 +3,8 @@
 // and the platforms, 飞书, news sources and watches of 应用连接.
 
 import type {
+  DocsTree,
+  DocView,
   FeedView,
   HerderActivityView,
   HerderContextView,
@@ -13,6 +15,7 @@ import type {
   MailboxView,
   MemoryView,
   ModelsView,
+  OutsideActionView,
   ProviderView,
   SocialView,
   SubscriptionView,
@@ -80,6 +83,56 @@ const task = (
 
 /** The sample tasks and approval items; none for the empty states. */
 /** A sample conversation for the task view (`?open=task-<id>`). */
+/** Outside actions of the sample tasks (ADR 0115). */
+export function sampleActions(taskId: string): OutsideActionView[] {
+  const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+  if (taskId === "s1") {
+    return [
+      {
+        id: "a1",
+        kind: "command",
+        title: "lark-cli im +messages-send --chat-id oc_team --text 登录页修好了，next 版本稍后发",
+        state: "done",
+        startedAt: at(8),
+        endedAt: at(8),
+      },
+      {
+        id: "a2",
+        kind: "app",
+        title: 'Gmail: Send email {"to":"qa@example.com","subject":"Safari 白屏已修复"}',
+        state: "unsure",
+        startedAt: at(5),
+        endedAt: at(4),
+      },
+    ];
+  }
+  if (taskId === "s5") {
+    return [
+      {
+        id: "a3",
+        kind: "publish",
+        title: "git push origin agentherd/readme-install",
+        state: "done",
+        startedAt: at(60),
+        endedAt: at(60),
+      },
+    ];
+  }
+  if (taskId === "s6") {
+    return [
+      {
+        id: "a4",
+        kind: "command",
+        title: "gh pr comment 412 --body 迁移脚本外键冲突，先停一下",
+        state: "failed",
+        startedAt: at(125),
+        endedAt: at(125),
+      },
+    ];
+  }
+  return [];
+}
+
 export function sampleTranscript(taskId: string): TranscriptView {
   const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
   if (taskId !== "s2") return { entries: [], live: "" };
@@ -458,7 +511,14 @@ export function sampleWatches(empty: boolean): WatchView[] {
 export function sampleLark(empty: boolean): LarkView {
   return empty
     ? { state: "missing" }
-    : { state: "ready", account: "小羊", version: "1.4.0", checkedAt: hoursFromNow(-0.1) };
+    : {
+        state: "ready",
+        account: "小羊",
+        // An older login without 日历, so the preview shows what a missing area looks like.
+        granted: ["base", "docx", "drive", "im", "mail", "minutes", "sheets", "task", "wiki"],
+        version: "1.4.0",
+        checkedAt: hoursFromNow(-0.1),
+      };
 }
 
 /** The news sources in the browser preview: Trending and Hacker News on, arXiv off. */
@@ -1096,4 +1156,124 @@ export function sampleMailbox(empty: boolean): MailboxView {
     }),
   ];
   return { on: true, sources, letters, every, digestHour: 9 };
+}
+
+// ------------------------------------------------------------ 文档 (ADR 0108)
+
+const DOCS_ROOT = "/Users/me/.agentherd/docs";
+
+/** The library of the 文档 page in the dev bridge. */
+export function sampleDocs(): DocsTree {
+  const hour = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
+  return {
+    root: DOCS_ROOT,
+    versioned: true,
+    pinned: ["PI-Desktop/可以做的 issue"],
+    folders: [
+      { path: "PI-Desktop", name: "PI-Desktop", count: 2 },
+      { path: "调研", name: "调研", count: 1 },
+      { path: "调研/桌宠", name: "桌宠", count: 1 },
+    ],
+    docs: [
+      {
+        id: "PI-Desktop/可以做的 issue",
+        folder: "PI-Desktop",
+        title: "PI-Desktop 可以做的 issue",
+        summary: "8 个无人认领、能直接上手的 issue，#1743 和 #2174 最好做。",
+        by: "主管",
+        created: "2026-11-30 10:12",
+        updated: hour(1),
+        draft: false,
+        pinned: true,
+      },
+      {
+        id: "PI-Desktop/登录 401 复盘",
+        folder: "PI-Desktop",
+        title: "登录 401 复盘",
+        updated: hour(30),
+        draft: true,
+        pinned: false,
+      },
+      {
+        id: "调研/文档编辑器对比",
+        folder: "调研",
+        title: "文档编辑器对比",
+        summary: "读起来最像飞书的是 Docmost；能直接装进代码的是 Plate 和 Milkdown。",
+        updated: hour(52),
+        draft: false,
+        pinned: false,
+      },
+      {
+        id: "调研/桌宠/别人的桌宠",
+        folder: "调研/桌宠",
+        title: "别人的桌宠缺什么",
+        updated: hour(200),
+        draft: false,
+        pinned: false,
+      },
+      {
+        id: "随手记.md",
+        folder: "",
+        title: "随手记",
+        updated: hour(400),
+        draft: false,
+        pinned: false,
+      },
+    ],
+  };
+}
+
+const SAMPLE_BODY = `这份清单基于 upstream/main（215b7a955），每条都看过有没有人开 PR。
+
+## 先做这两个
+
+| Issue | 要做什么 | 难度 | 有没有 PR |
+| --- | --- | --- | --- |
+| #1743 | 设置页的保存按钮在窄窗口里被挤掉 | 小 | 没有 |
+| #2174 | \`docs/zh/04\` 里 Fetch 一节的例子过时 | 小 | 没有 |
+
+- [x] 确认基准分支
+- [ ] 认领 #1743
+
+## 每天新开的 issue
+
+\`\`\`html
+<div style="display:flex;gap:6px;align-items:flex-end;height:120px">
+${[3, 5, 2, 8, 6, 4, 7].map((n) => `<div style="width:28px;height:${n * 13}px;background:#5b8def;border-radius:4px"></div>`).join("")}
+</div>
+\`\`\`
+
+## 怎么复现 #1743
+
+\`\`\`bash
+pnpm dev
+# 把窗口拉到 600 像素宽
+\`\`\`
+
+> 改之前先看一眼 [登录 401 复盘](../登录 401 复盘/index.md)。
+
+![窄窗口下的设置页](./images/issue-1743.png)
+`;
+
+export function sampleDoc(tree: DocsTree, id: string): DocView {
+  const entry = tree.docs.find((d) => d.id === id) ?? tree.docs[0];
+  if (entry === undefined) throw new Error(`no document ${id}`);
+  const base = `${DOCS_ROOT}/${entry.id}`;
+  return {
+    ...entry,
+    meta: {
+      title: entry.title,
+      ...(entry.summary === undefined ? {} : { summary: entry.summary }),
+      by: entry.by ?? "主管",
+      agent: "Codex · gpt-5.5",
+      created: entry.created ?? "2026-11-28 09:30",
+      tags: ["PI-Desktop", "issue"],
+    },
+    body: SAMPLE_BODY,
+    path: `${base}/index.md`,
+    base,
+    chars: 1400,
+    problems: entry.draft ? [{ line: 12, text: "图片找不到：./images/issue-1743.png" }] : [],
+    versions: 3,
+  };
 }

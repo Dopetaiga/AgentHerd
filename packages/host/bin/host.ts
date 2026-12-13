@@ -3,24 +3,29 @@
 // thing in an Electron utility process.
 
 import { agentherdHome, runHost } from "../src/index.ts";
-import type { DesktopParentPort } from "../src/mijia-desktop-bridge.ts";
 
-const parentPort = (process as { parentPort?: DesktopParentPort }).parentPort;
-const starting = runHost({ home: agentherdHome() });
-let stopping = false;
-let stopDesktop: (() => void) | undefined;
-const stop = () => {
-  if (stopping) return;
-  stopping = true;
-  stopDesktop?.();
-  void starting.then((running) => running.stop()).then(() => process.exit(0));
+type ParentPort = import("../src/mijia-desktop-bridge.ts").DesktopParentPort;
+const parentPort = (process as { parentPort?: ParentPort }).parentPort;
+let stopWhenReady = false;
+let requestStop = () => {
+  stopWhenReady = true;
 };
-process.on("SIGINT", stop);
-process.on("SIGTERM", stop);
+process.on("SIGINT", () => requestStop());
+process.on("SIGTERM", () => requestStop());
 // The desktop app asks by message: on Windows a killed process gets no signal, it just dies.
 parentPort?.on("message", (message) => {
   const data = message.data as { type?: unknown } | null;
-  if (data?.type === "stop") stop();
+  if (data?.type === "stop") requestStop();
 });
-const running = await starting;
-if (parentPort && !stopping) stopDesktop = running.host.attachDesktopMijia(parentPort);
+
+const running = await runHost({ home: agentherdHome() });
+let stopping = false;
+const stopDesktop =
+  parentPort && !stopWhenReady ? running.host.attachDesktopMijia(parentPort) : undefined;
+requestStop = () => {
+  if (stopping) return;
+  stopDesktop?.();
+  stopping = true;
+  void running.stop().then(() => process.exit(0));
+};
+if (stopWhenReady) requestStop();

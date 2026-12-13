@@ -154,6 +154,8 @@ export class DesktopMijiaTransport {
   }
 }
 
+export const desktopMijiaTransport = new DesktopMijiaTransport();
+
 /** One local main document, never the pet, an iframe, or the Vite HTTP page. */
 export function registerDesktopMijia(transport: DesktopMijiaTransport) {
   let window: BrowserWindow | undefined;
@@ -251,15 +253,14 @@ export function registerDesktopMijia(transport: DesktopMijiaTransport) {
         refresh();
       });
       win.webContents.on("render-process-gone", retire);
-      win.on("hide", changed);
+      const suspend = () => {
+        if (window === win) revoke();
+      };
+      win.on("hide", suspend);
       win.on("show", changed);
-      win.on("minimize", () => {
-        if (window === win) revoke();
-      });
+      win.on("minimize", suspend);
       win.on("restore", changed);
-      win.on("close", () => {
-        if (window === win) revoke();
-      });
+      win.on("close", suspend);
       win.on("closed", () => {
         if (window !== win) return;
         retire();

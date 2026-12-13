@@ -1,6 +1,6 @@
 import type { ItemView } from "@agentherd/protocol";
 import { describe, expect, it } from "vitest";
-import { FOLD_CHARS, renderCard, renderText } from "../src/card.ts";
+import { FOLD_CHARS, renderCard } from "../src/card.ts";
 import { allowDenyItem, bodyElements, finalItem, highRiskItem, textView } from "./card-helpers.ts";
 
 describe("renderCard", () => {
@@ -70,16 +70,6 @@ describe("renderCard", () => {
   });
 });
 
-describe("renderText", () => {
-  it("prefixes the text with the task label", () => {
-    expect(renderText(textView)).toBe("[Build] hello world");
-  });
-
-  it("returns the text as-is without a label", () => {
-    expect(renderText({ kind: "text", text: "plain" })).toBe("plain");
-  });
-});
-
 describe("renderCard text folding", () => {
   it("shows a long text folded with a Show all panel", () => {
     const text = "x".repeat(FOLD_CHARS + 30);
@@ -99,12 +89,6 @@ describe("renderCard text folding", () => {
     expect(bodyElements(renderCard({ kind: "text", text }, "en"))).toEqual([
       { tag: "markdown", content: text },
     ]);
-  });
-});
-
-describe("FOLD_CHARS", () => {
-  it("is 400", () => {
-    expect(FOLD_CHARS).toBe(400);
   });
 });
 

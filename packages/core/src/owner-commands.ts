@@ -126,7 +126,7 @@ export class OwnerCommands {
   }
 
   /** Sends a question with buttons; the answer goes to the Herder. */
-  async ask(text: string, options: string[]): Promise<void> {
+  async ask(text: string, options: string[]): Promise<string> {
     const askId = `ask-${randomUUID()}`;
     const view: AskView = {
       kind: "ask",
@@ -144,6 +144,7 @@ export class OwnerCommands {
       });
     });
     this.asks.set(askId, { ref, view, timer });
+    return askId;
   }
 
   /**
@@ -363,7 +364,7 @@ export class OwnerCommands {
           };
         },
       });
-      herder.ownerMessage(text, images, turn);
+      herder.ownerMessage(text, images, false, turn);
     } else if (images.length === 0) herder.ownerMessage(text);
     else herder.ownerMessage(text, images);
   }
@@ -381,7 +382,7 @@ export class OwnerCommands {
     } catch (error) {
       ctx.store.audit("send.error", { kind: "ask", message: (error as Error).message });
     }
-    ctx.herder()?.ownerAnswer(ask.view.text, option.label);
+    ctx.herder()?.ownerAnswer(ask.view.text, option.label, askId);
   }
 
   private async runCommand(

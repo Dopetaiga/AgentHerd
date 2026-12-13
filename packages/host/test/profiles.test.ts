@@ -77,7 +77,7 @@ describe("resolveProfile", () => {
   });
   it("lists known profiles for an unknown id", () => {
     expect(() => resolveProfile("nope", { configured: [] })).toThrow(
-      /known: mock, pi, codex, claude, antigravity, dsh\)/,
+      /known: mock, pi, codex, claude, antigravity, dsh, zcode\)/,
     );
   });
 });
@@ -107,6 +107,28 @@ describe("availableProfiles", () => {
     });
     expect(list).toEqual([mine]);
   });
+});
+
+describe("configured ZCode profiles", () => {
+  it.each([{}, { mode: "yolo", ownModels: false }])(
+    "keeps the launch config but enforces ZCode's mode and native account in both resolvers (%j)",
+    (override) => {
+      const custom = {
+        id: "zcode",
+        name: "My ZCode bridge",
+        command: ["my-zcode", "server"],
+        env: { ZCODE_BIN: "my-zcode-backend" },
+        exporter: null,
+        ...override,
+      };
+      const opts = { configured: [custom], find: () => undefined };
+      const expected = { ...custom, mode: "build", ownModels: true };
+      expect(resolveProfile("zcode", opts)).toEqual(expected);
+      expect(availableProfiles(opts)).toEqual([expected]);
+      expect(custom.mode).toBe(override.mode);
+      expect(custom.ownModels).toBe(override.ownModels);
+    },
+  );
 });
 
 describe("pi", () => {

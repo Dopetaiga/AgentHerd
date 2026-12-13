@@ -10,7 +10,7 @@ app.setPath("userData", join(out, "user-data"));
 app.disableHardwareAcceleration();
 app.commandLine.appendSwitch("disable-background-networking");
 const { DesktopMijiaTransport, registerDesktopMijia } = require(join(out, "boundary.cjs"));
-const page = join(out, "index.html");
+const page = join(out, "index~[desktop].html");
 writeFileSync(
   page,
   '<!doctype html><meta charset="utf-8"><div id="root"></div><script defer src="panel.js"></script>',
@@ -111,8 +111,15 @@ app
     const run = (code) => win.webContents.executeJavaScript(code);
     const available = () => run("agentherd.mijiaControl.available()");
     const ready = () => until(available, "local desktop bridge");
-    desktop.watch(win, pathToFileURL(page).href);
-    await win.loadFile(page);
+    const reload = async () => {
+      const loaded = once(win.webContents, "did-finish-load");
+      win.webContents.reload();
+      await loaded;
+      await ready();
+    };
+    const pageUrl = pathToFileURL(page).href;
+    desktop.watch(win, pageUrl);
+    await win.loadURL(pageUrl);
     win.showInactive();
     desktop.connection(true);
     const external = await available();
@@ -121,7 +128,7 @@ app
     transport.attach(child);
     await ready();
     const pet = makeWindow(false);
-    await pet.loadFile(page);
+    await pet.loadURL(pageUrl);
     const wrongWindow = await pet.webContents.executeJavaScript(
       "agentherd.mijiaControl.available()",
     );
@@ -130,7 +137,7 @@ app
     writeFileSync(wrongDocument, "<!doctype html><title>Not the main document</title>");
     await win.loadFile(wrongDocument);
     if (await available()) throw new Error("Unexpected document could use the private bridge");
-    await win.loadFile(page);
+    await win.loadURL(pageUrl);
     await ready();
     const publicSurface = await run(
       "typeof agentherd.host.confirm === 'undefined' && typeof agentherd.host.prepare === 'undefined'",
@@ -261,10 +268,7 @@ app
       await waitText("控制目标");
       await waitText("先检查设备，未自动重试");
       const newSelection = await run("document.querySelector('select')?.value");
-      const loaded = once(win.webContents, "did-finish-load");
-      win.webContents.reload();
-      await loaded;
-      await ready();
+      await reload();
       await waitText("控制目标");
       report({
         beforeReload,
@@ -276,6 +280,7 @@ app
       return;
     }
 
+    await waitText("控制目标");
     const prior = await prepare();
     if ((await confirm(prior.id)).reason !== "blocked")
       throw new Error("Confirmation did not require owner activation");
@@ -292,7 +297,9 @@ app
       () => true,
     );
     await until(() => existsSync(join(out, "reading")), "held inventory read");
+    const hidden = once(win, "hide");
     win.hide();
+    await hidden;
     win.showInactive();
     unlinkSync(join(out, "hold"));
     await ready();
@@ -300,8 +307,7 @@ app
     const old = (await confirm(prior.id, true)).state;
     const crossed = count();
     const priorReload = await prepare();
-    await win.webContents.reload();
-    await ready();
+    await reload();
     const reloaded = await confirm(priorReload.id, true);
     if (reloaded.state !== "not-sent" || reloaded.reason !== "cancelled")
       throw new Error("Reload retained an old proposal");

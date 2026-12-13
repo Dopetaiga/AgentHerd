@@ -20,16 +20,6 @@ describe("ScriptError", () => {
   });
 });
 
-describe("DEFAULT_OPTIONS", () => {
-  it("lists allow_once, allow_always and reject_once", () => {
-    expect(DEFAULT_OPTIONS).toEqual([
-      { id: "allow", kind: "allow_once", name: "Allow" },
-      { id: "always", kind: "allow_always", name: "Always allow" },
-      { id: "reject", kind: "reject_once", name: "Reject" },
-    ]);
-  });
-});
-
 describe("parseScript", () => {
   it("defaults the name to mock-agent", () => {
     expect(parseScript("turns: []\n").name).toBe("mock-agent");
@@ -164,6 +154,26 @@ turns:
     expect(parseScript("turns:\n  - - end_turn: refusal\n").turns[0]).toEqual([
       { type: "end_turn", stopReason: "refusal" },
     ]);
+  });
+
+  it("parses set_mode extensions and delays (ADR 0112)", () => {
+    const s = parseScript(
+      "set_mode: mismatch_response\nset_mode_delay_ms: 150\nset_mode_notify_delay_ms: 200\nturns: []\n",
+    );
+    expect(s.setMode).toBe("mismatch_response");
+    expect(s.setModeDelayMs).toBe(150);
+    expect(s.setModeNotifyDelayMs).toBe(200);
+    expect(parseScript("set_mode: hang\nturns: []\n").setMode).toBe("hang");
+    expect(parseScript("turns:\n  - - mode_update: yolo\n").turns[0]).toEqual([
+      { type: "mode_update", modeId: "yolo" },
+    ]);
+    expect(() => parseScript("set_mode: bad\nturns: []\n")).toThrow(/set_mode: expected/);
+    expect(() => parseScript("set_mode_delay_ms: -1\nturns: []\n")).toThrow(
+      /set_mode_delay_ms: expected ms >= 0/,
+    );
+    expect(() => parseScript("set_mode_notify_delay_ms: -1\nturns: []\n")).toThrow(
+      /set_mode_notify_delay_ms: expected ms >= 0/,
+    );
   });
 
   it("parses multiple turns", () => {

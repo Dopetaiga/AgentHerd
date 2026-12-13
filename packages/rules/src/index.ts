@@ -4,7 +4,15 @@ export { MASS_DELETE, massDeleteCheck } from "./mass-delete.ts";
 export { matchRules, type RuleHit } from "./match.ts";
 export { commandHead, normalizeCommand } from "./normalize.ts";
 export {
+  appActionKey,
   appOutbound,
+  type CallAction,
+  type CallActions,
+  callActions,
+  type LarkStep,
+  larkActionKey,
+  larkStep,
+  mentionsGitPush,
   OUTBOUND_STEPS,
   type OutboundResult,
   type OutboundStep,
@@ -12,6 +20,7 @@ export {
   type PushPlan,
   pushPlans,
   stepsSaidIn,
+  taskPushPlan,
 } from "./outbound.ts";
 export { isInside, type PathContext, resolveWord } from "./paths.ts";
 export { redact } from "./redact.ts";

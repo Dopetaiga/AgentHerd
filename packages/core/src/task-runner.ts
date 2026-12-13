@@ -3,7 +3,8 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { type AgentConnection, type StdioMcpServer, startAgent } from "@agentherd/acp-client";
-import type { AgentProfile, MessageRef } from "@agentherd/protocol";
+import type { AgentProfile, MessageRef, ToolCallInfo } from "@agentherd/protocol";
+import { bridgeVersionError, ZCODE_PROFILE } from "@agentherd/protocol";
 import type { OutboundStep } from "@agentherd/rules";
 import {
   type Following,
@@ -21,6 +22,7 @@ import {
 } from "./herd-context.ts";
 import type { OwnerImage } from "./herder-port.ts";
 import { LESSON_JOB } from "./memory-store.ts";
+import { noteToolCall, type OutsideAction, unsureNote } from "./outside-actions.ts";
 import { ACK_WORDS_MAX, tooLong } from "./owner-text.ts";
 import { onPermission } from "./permission.ts";
 import type { Relay } from "./relay.ts";
@@ -52,24 +54,37 @@ export const WORKSPACE_TARGET = "workspace:";
  * The `agentherd` MCP server for a new or loaded session, with a fresh token for the task
  * (docs/spec/09-agent-tools.md §1). None when the host has no gateway or the profile opts out.
  */
-function mcpServers(ctx: HerdContext, f: Following): StdioMcpServer[] {
+function mcpServers(ctx: HerdContext, f: Following, connection: AgentConnection): StdioMcpServer[] {
   const make = ctx.opts.mcpServer;
-  if (make === undefined || f.profile.mcp === false) return [];
-  return [make(ctx.mcp.register(f.task.id))];
+  const profile = connection.profile;
+  if (make === undefined || profile.mcp === false) return [];
+  const ready =
+    profile.mode === undefined
+      ? undefined
+      : () =>
+          !f.ended &&
+          f.modeConfirmed === true &&
+          f.connection === connection &&
+          f.agentSessionId !== undefined &&
+          connection.sessionMode(f.agentSessionId) === profile.mode;
+  return [make(ctx.mcp.register(f.task.id, ready))];
 }
 
 export class TaskRunner {
   private readonly ctx: HerdContext;
   private readonly relay: Relay;
   private readonly ops: TaskOps;
-  /** Turns running now, so stopping can wait for their reports. */
-  private readonly turns = new Set<Promise<unknown>>();
+  /** Session work and teardown must finish before the same task can publish a new session. */
+  private readonly turns = new Map<Following, Promise<unknown>>();
+  private readonly steering = new Map<Following, Set<Promise<void>>>();
+  private readonly ending = new Map<Following, Promise<void>>();
+  private readonly reopening = new Map<AbortController, Promise<void>>();
+  private readonly starting = new Map<
+    AbortController,
+    { pending: Promise<unknown>; task?: Following }
+  >();
+  private readonly startingTasks = new Map<Following, Promise<unknown>>();
   private stopping = false;
-
-  revokeOwnerAttempts(): void {
-    this.stopping = true;
-    for (const f of this.ctx.following.values()) f.ownerAttempt?.abort();
-  }
 
   constructor(ctx: HerdContext, relay: Relay, ops: TaskOps) {
     this.ctx = ctx;
@@ -81,7 +96,7 @@ export class TaskRunner {
    * Starts an agent and a session for a task and sends the owner's text as the first prompt.
    * Returns once the session exists; `turn` settles when the first turn ends.
    */
-  async startTask(
+  startTask(
     profileId: string,
     cwd: string | undefined,
     ownerText: string,
@@ -92,6 +107,42 @@ export class TaskRunner {
     from: PromptFrom = "owner",
     delegatedByLiveOwner = false,
   ): Promise<{ taskId: string; turn: Promise<RunResult> }> {
+    if (this.stopping) return Promise.reject(new Error("AgentHerd is stopping"));
+    const abort = new AbortController();
+    const pending = this.startFresh(
+      profileId,
+      cwd,
+      ownerText,
+      prompt,
+      model,
+      images,
+      allowed,
+      from,
+      abort,
+      delegatedByLiveOwner,
+    ).finally(() => {
+      if (launch.task !== undefined) this.startingTasks.delete(launch.task);
+      this.starting.delete(abort);
+    });
+    const launch: { pending: Promise<unknown>; task?: Following } = { pending };
+    this.starting.set(abort, launch);
+    return pending;
+  }
+
+  private async startFresh(
+    profileId: string,
+    cwd: string | undefined,
+    ownerText: string,
+    prompt: string,
+    model: string | undefined,
+    images: OwnerImage[],
+    allowed: readonly OutboundStep[],
+    from: PromptFrom,
+    abort: AbortController,
+    delegatedByLiveOwner: boolean,
+  ): Promise<{ taskId: string; turn: Promise<RunResult> }> {
+    const { signal } = abort;
+    signal.throwIfAborted();
     const { ctx } = this;
     const found = ctx.opts.profiles.find((p) => p.id === profileId);
     if (found === undefined) throw new Error(`unknown agent profile "${profileId}"`);
@@ -104,7 +155,12 @@ export class TaskRunner {
       profile = withModel(found, ctx.opts.agentModels.launchFor(profileId, model));
     }
     const sessionId = randomUUID();
+    signal.throwIfAborted();
     const workspace = await this.workspaceFor(sessionId, cwd);
+    if (signal.aborted) {
+      await ctx.workspaces.remove(workspace);
+      signal.throwIfAborted();
+    }
     const now = ctx.clock.now().toISOString();
     const f: Following = {
       task: {
@@ -136,30 +192,61 @@ export class TaskRunner {
       queue: [],
       busy: false,
       ...(delegatedByLiveOwner && !this.stopping ? { ownerAttempt: new AbortController() } : {}),
+      starting: true,
     };
     ctx.following.set(sessionId, f);
     // Pull requests the owner names in the request are followed for this task (ADR 0051).
-    ctx.github()?.handed(sessionId, prompt === ownerText ? ownerText : `${ownerText}\n${prompt}`);
+    ctx
+      .github()
+      ?.handed(
+        sessionId,
+        profileId === ZCODE_PROFILE || prompt === ownerText ? prompt : `${ownerText}\n${prompt}`,
+      );
     ctx.registry.add(sessionId, profile.id, f.cwd);
     ctx.board.changed();
 
+    const launch = this.starting.get(abort);
+    if (launch !== undefined) {
+      launch.task = f;
+      this.startingTasks.set(f, launch.pending);
+    }
+
     try {
-      const connection = await startAgent(profile, { cwd: f.cwd });
+      const connection = await startAgent(profile, { cwd: f.cwd, signal });
+      if (f.ended || signal.aborted) {
+        await connection.close();
+        signal.throwIfAborted();
+        throw new Error(f.endedWhy ?? "task ended during startup");
+      }
       f.connection = connection;
-      f.agentSessionId = await connection.newSession(f.cwd, mcpServers(ctx, f));
+      const versionError = bridgeVersionError(profile, connection.agentVersion);
+      if (versionError !== undefined) throw new Error(versionError);
+      f.agentSessionId = await connection.newSession(f.cwd, mcpServers(ctx, f, connection));
       if (own && model !== undefined) await connection.setModel(f.agentSessionId, model);
+      // A profile with a required permission mode (ZCode, ADR 0112) runs nothing before the
+      // running session confirms the mode; the catch below closes the connection otherwise.
+      if (profile.mode !== undefined) {
+        await connection.prepareSession(
+          f.agentSessionId,
+          profile.mode,
+          ctx.opts.modeConfirmTimeoutMs,
+        );
+      }
+      signal.throwIfAborted();
+      if (f.ended) throw new Error(f.endedWhy ?? "task ended during startup");
+      f.modeConfirmed = true;
     } catch (error) {
       const message = (error as Error).message;
+      ctx.mcp.revoke(sessionId);
       await f.connection?.close().catch(() => {});
       delete f.connection;
-      if (await this.switchModel(f, message)) {
+      signal.throwIfAborted();
+      if (f.ended) throw error;
+      if (await this.switchModel(f, message, signal)) {
         this.started(f, model);
-        // The failed launch never sent a prompt. Use only the original, possibly revoked attempt.
-        return {
-          taskId: sessionId,
-          turn: this.promptTask(sessionId, prompt, images, from, f.ownerAttempt),
-        };
+        return { taskId: sessionId, turn: this.firstPrompt(f, prompt, images, from) };
       }
+      signal.throwIfAborted();
       setReport(ctx, f, ctx.texts.couldNotStart(message));
       ctx.registry.set(sessionId, "error");
       await sendReport(ctx, f, ctx.texts.couldNotStartBody(message), null);
@@ -168,10 +255,20 @@ export class TaskRunner {
     }
     this.listen(f, f.connection, f.agentSessionId);
     this.started(f, model);
-    return {
-      taskId: sessionId,
-      turn: this.promptTask(sessionId, prompt, images, from, f.ownerAttempt),
-    };
+    return { taskId: sessionId, turn: this.firstPrompt(f, prompt, images, from) };
+  }
+
+  private firstPrompt(
+    f: Following,
+    prompt: string,
+    images: OwnerImage[],
+    from: PromptFrom,
+  ): Promise<RunResult> {
+    // Enqueue the initial request ahead of follow-ups without letting either run yet.
+    const turn = this.promptTask(f.task.id, prompt, images, from, true);
+    delete f.starting;
+    void this.pump(f);
+    return turn;
   }
 
   /** Hosts with a model list never launch an agent with its native defaults. */
@@ -222,7 +319,8 @@ export class TaskRunner {
     const ws = f.workspace;
     if (ws?.kind !== "copy" || ws.root === undefined || !existsSync(ws.root)) return;
     try {
-      await this.ctx.workspaces.beforeTurn(ws);
+      await this.ctx.workspaces.beforeTurn(ws, f.task.id);
+      saveTask(this.ctx, f);
     } catch (error) {
       this.ctx.store.audit("workspace.error", {
         taskId: f.task.id,
@@ -342,25 +440,43 @@ export class TaskRunner {
     text: string,
     images: OwnerImage[] = [],
     from: PromptFrom = "owner",
-    ownerAttempt?: AbortController,
+    first = false,
+    ownerAuthorized = false,
   ): Promise<RunResult> {
+    if (this.stopping) return Promise.reject(new Error("AgentHerd is stopping"));
     const f = this.ctx.following.get(taskId);
     if (f === undefined) return Promise.reject(new Error(`unknown task ${taskId}`));
-    if (ownerAttempt === undefined) f.ownerAttempt?.abort();
+    if (first && f.ended)
+      return Promise.reject(new Error(f.endedWhy ?? "task ended during startup"));
+    if (!first && f.profile.id === ZCODE_PROFILE && from !== "owner" && !ownerAuthorized) {
+      return Promise.reject(new Error("continuing a ZCode task requires the owner's message"));
+    }
+    const ownerAttempt = first ? f.ownerAttempt : undefined;
+    if (!first) f.ownerAttempt?.abort();
     const forOwner = from !== "pull-request";
     const trigger = forOwner ? this.takeOwnerMessage() : undefined;
     if (forOwner) this.ctx.github()?.handed(taskId, text);
     // Pull request news that waited for the owner goes along with their message (ADR 0062).
     const held = forOwner ? this.ctx.github()?.ownerWrote(taskId) : undefined;
-    const prompt = held === undefined ? text : `${text}\n\n${held}`;
+    // Steps nobody saw end go along once, so the task checks before doing them again (ADR 0115).
+    const unsure = this.untoldUnsure(taskId);
+    const prompt = [text, held, unsure.length === 0 ? undefined : unsureNote(unsure)]
+      .filter((part) => part !== undefined)
+      .join("\n\n");
     // An ended task (also one from before a restart) is started again (ADR 0039).
     if (f.ended && f.reopening === undefined) {
-      f.reopening = this.reopen(f).finally(() => {
+      const abort = new AbortController();
+      const reopening = this.reopenAfterEnd(f, abort.signal).finally(() => {
+        this.reopening.delete(abort);
         delete f.reopening;
       });
+      f.reopening = reopening;
+      this.reopening.set(abort, reopening);
     }
     const queue = (): Promise<RunResult> => {
+      if (this.stopping) return Promise.reject(new Error("AgentHerd is stopping"));
       if (f.ended) return Promise.reject(new Error(`task ${taskId} is not open`));
+      this.toldUnsure(taskId, unsure);
       return new Promise<RunResult>((resolve, reject) => {
         const entry: QueuedPrompt = {
           text: prompt,
@@ -372,7 +488,8 @@ export class TaskRunner {
           ...(ownerAttempt === undefined ? {} : { ownerAttempt }),
         };
         // While a turn runs, an agent that takes it reads the message at its next step (ADR 0063).
-        if (steerable(f, from)) this.steer(f, entry);
+        if (first) f.queue.unshift(entry);
+        else if (steerable(f, from)) this.steer(f, entry);
         else this.enqueue(f, entry);
       });
     };
@@ -394,6 +511,11 @@ export class TaskRunner {
     const { connection, agentSessionId } = f;
     if (connection === undefined || agentSessionId === undefined) {
       this.enqueue(f, entry);
+      return;
+    }
+    const blocked = this.sendError(f, connection, agentSessionId);
+    if (blocked !== undefined) {
+      entry.reject(blocked);
       return;
     }
     const taskId = f.task.id;
@@ -439,8 +561,15 @@ export class TaskRunner {
       f.steered ??= [];
       f.steered.push(entry);
     });
-    this.turns.add(handled);
-    void handled.finally(() => this.turns.delete(handled));
+    const pending = this.steering.get(f) ?? new Set<Promise<void>>();
+    pending.add(handled);
+    this.steering.set(f, pending);
+    void handled
+      .catch((error: Error) => entry.reject(error))
+      .finally(() => {
+        pending.delete(handled);
+        if (pending.size === 0) this.steering.delete(f);
+      });
   }
 
   /**
@@ -454,12 +583,15 @@ export class TaskRunner {
     const now = ctx.clock.now().toISOString();
     for (const saved of ctx.store.tasks(limit).reverse()) {
       if (ctx.following.has(saved.task.id)) continue;
+      // A saved task stays recognizable when its agent is gone (ZCode, ADR 0112): the
+      // placeholder keeps the account choice, so recovery never substitutes another agent.
       const profile = ctx.opts.profiles.find((p) => p.id === saved.profileId) ?? {
         id: saved.profileId,
         name: saved.task.agent,
         command: [],
         env: {},
         exporter: null,
+        ...(saved.profileId === ZCODE_PROFILE ? { ownModels: true } : {}),
       };
       const f: Following = {
         task: saved.task,
@@ -498,7 +630,12 @@ export class TaskRunner {
     return crashed;
   }
 
-  /** Agents to start an ended task again with: its own, then Pi, then the rest. */
+  /**
+   * Agents to start an ended task again with: its own, then Pi, then the rest. A task on the
+   * owner's own account stays on that agent (ZCode, ADR 0112): recovery retries it, and when
+   * it cannot start the owner chooses what happens next. ZCode is never an automatic
+   * substitute for another task.
+   */
   private reopenCandidates(f: Following): AgentProfile[] {
     const profiles = this.ctx.opts.profiles;
     const out: AgentProfile[] = [];
@@ -506,9 +643,50 @@ export class TaskRunner {
       if (p !== undefined && !out.some((o) => o.id === p.id)) out.push(p);
     };
     add(profiles.find((p) => p.id === f.profile.id));
+    if (f.profile.mode !== undefined || f.profile.id === ZCODE_PROFILE) {
+      // The saved agent is gone (its executable was removed): try the saved profile's own
+      // entry, which fails with a clear reason, and stop there — recovery must not switch
+      // the owner's account without an explicit choice.
+      if (!out.some((p) => p.id === f.profile.id)) add(f.profile);
+      return out;
+    }
     add(profiles.find((p) => p.id === "pi"));
-    for (const p of profiles) add(p);
+    for (const p of profiles) {
+      if (p.mode !== undefined || p.id === ZCODE_PROFILE) continue;
+      add(p);
+    }
     return out;
+  }
+
+  private async reopenAfterEnd(f: Following, signal: AbortSignal): Promise<void> {
+    const ending = this.ending.get(f);
+    const turn = this.turns.get(f);
+    const startup = this.startingTasks.get(f);
+    const steering = this.steering.get(f);
+    // Abort while waiting, without relying on approval-card I/O during shutdown.
+    signal.throwIfAborted();
+    if (
+      ending !== undefined ||
+      turn !== undefined ||
+      startup !== undefined ||
+      steering !== undefined
+    ) {
+      let onAbort: (() => void) | undefined;
+      const aborted = new Promise<never>((_, reject) => {
+        onAbort = () => reject(signal.reason);
+        signal.addEventListener("abort", onAbort, { once: true });
+      });
+      try {
+        await Promise.race([
+          aborted,
+          Promise.all([ending, Promise.allSettled([turn, startup, ...(steering ?? [])])]),
+        ]);
+      } finally {
+        if (onAbort !== undefined) signal.removeEventListener("abort", onAbort);
+      }
+    }
+    signal.throwIfAborted();
+    await this.reopen(f, signal);
   }
 
   /**
@@ -516,7 +694,7 @@ export class TaskRunner {
    * opens its saved session when it can; otherwise the next prompt carries the earlier
    * conversation. Throws, after telling the owner, when no agent starts.
    */
-  private async reopen(f: Following): Promise<void> {
+  private async reopen(f: Following, signal: AbortSignal): Promise<void> {
     const { ctx } = this;
     const taskId = f.task.id;
     const errors: string[] = [];
@@ -526,6 +704,7 @@ export class TaskRunner {
         f.workspace = await ctx.workspaces.create(taskId, undefined, { previous: f.workspace });
         f.cwd = f.workspace.cwd;
       } catch (error) {
+        signal.throwIfAborted();
         ctx.store.audit("workspace.error", {
           taskId,
           step: "reopen",
@@ -534,7 +713,10 @@ export class TaskRunner {
       }
     }
     for (const base of this.reopenCandidates(f)) {
+      signal.throwIfAborted();
+      let connection: AgentConnection | undefined;
       try {
+        if (base.command.length === 0) throw new Error(`${base.name} is not installed`);
         const own = base.ownModels === true;
         const model = own ? f.task.model : await this.configuredModel(base.id, f.task.model);
         let profile = base;
@@ -542,7 +724,11 @@ export class TaskRunner {
           if (ctx.opts.agentModels === undefined) throw new Error("no model list to choose from");
           profile = withModel(base, ctx.opts.agentModels.launchFor(base.id, model));
         }
-        const connection = await startAgent(profile, { cwd: f.cwd });
+        signal.throwIfAborted();
+        connection = await startAgent(profile, { cwd: f.cwd, signal });
+        signal.throwIfAborted();
+        const versionError = bridgeVersionError(profile, connection.agentVersion);
+        if (versionError !== undefined) throw new Error(versionError);
         let sessionId: string | undefined;
         if (
           connection.loadsSessions &&
@@ -550,28 +736,42 @@ export class TaskRunner {
           f.agentSessionId !== undefined &&
           base.id === f.profile.id
         ) {
+          let loadedOk = false;
           try {
-            await connection.loadSession(f.agentSessionId, f.cwd, mcpServers(ctx, f));
+            await connection.loadSession(f.agentSessionId, f.cwd, mcpServers(ctx, f, connection));
+            loadedOk = true;
+            // Neither a model nor a mode rejection can replace a successfully loaded session.
+            if (own && model !== undefined) await connection.setModel(f.agentSessionId, model);
+            if (profile.mode !== undefined) {
+              await connection.prepareSession(
+                f.agentSessionId,
+                profile.mode,
+                ctx.opts.modeConfirmTimeoutMs,
+              );
+            }
             sessionId = f.agentSessionId;
           } catch (error) {
+            signal.throwIfAborted();
             ctx.store.audit("task.load-failed", { taskId, message: (error as Error).message });
+            if (loadedOk) throw error;
           }
         }
         const loaded = sessionId !== undefined;
         if (sessionId === undefined) {
-          try {
-            sessionId = await connection.newSession(f.cwd, mcpServers(ctx, f));
-            if (own && model !== undefined) await connection.setModel(sessionId, model);
-          } catch (error) {
-            await connection.close().catch(() => {});
-            throw error;
+          sessionId = await connection.newSession(f.cwd, mcpServers(ctx, f, connection));
+          if (own && model !== undefined) await connection.setModel(sessionId, model);
+          if (profile.mode !== undefined) {
+            await connection.prepareSession(sessionId, profile.mode, ctx.opts.modeConfirmTimeoutMs);
           }
         }
+        signal.throwIfAborted();
         // Cut off in the middle of its work by AgentHerd going away, not ended by it (ADR 0062).
         const cutOff = f.endedWhy === ctx.texts.agentherdStopped && !f.finished;
         f.connection = connection;
         f.agentSessionId = sessionId;
         f.profile = profile;
+        f.modeConfirmed = true;
+        delete f.starting;
         f.ended = false;
         if (cutOff) f.cutOff = true;
         delete f.endedWhy;
@@ -597,9 +797,15 @@ export class TaskRunner {
         ctx.board.changed();
         return;
       } catch (error) {
+        if (connection !== f.connection) {
+          ctx.mcp.revoke(taskId);
+          await connection?.close().catch(() => {});
+        }
+        signal.throwIfAborted();
         errors.push(`${base.name}: ${(error as Error).message}`);
       }
     }
+    signal.throwIfAborted();
     const message = errors.join("\n") || "no agent is installed";
     ctx.store.audit("task.reopen-failed", { taskId, message });
     setReport(ctx, f, ctx.texts.couldNotStart(message));
@@ -633,6 +839,16 @@ export class TaskRunner {
     }
   }
 
+  /**
+   * Ends a task from a notification callback (mode drift, agent exit, idle): the callback cannot
+   * await the end, so the runner tracks it and a stop waits for its tail in {@link settle}.
+   */
+  private endLater(taskId: string, why: string): void {
+    void this.ops.endTask(taskId, why).catch((error: unknown) => {
+      this.ctx.store.audit("task.end-failed", { taskId, message: String(error) });
+    });
+  }
+
   /** Closes the agent of a task. The task stays on the board. */
   async endTask(taskId: string, why: string): Promise<void> {
     const { ctx } = this;
@@ -650,10 +866,32 @@ export class TaskRunner {
     f.offs = [];
     const unread = f.queue.splice(0);
     for (const queued of unread) queued.reject(new Error(`the task ended: ${why}`));
-    await ctx.inbox.expireSession(taskId, why);
-    await connection?.close();
-    if (f.connection === connection) delete f.connection;
+    delete f.connection;
+    delete f.modeConfirmed;
     ctx.mcp.revoke(taskId);
+    for (const [abort, launch] of this.starting) {
+      if (launch.task === f) abort.abort(new Error(why));
+    }
+    const ending = this.finishEnd(f, connection, unread, why);
+    this.ending.set(f, ending);
+    try {
+      await ending;
+    } finally {
+      this.ending.delete(f);
+    }
+  }
+
+  private async finishEnd(
+    f: Following,
+    connection: AgentConnection | undefined,
+    unread: QueuedPrompt[],
+    why: string,
+  ): Promise<void> {
+    const { ctx } = this;
+    const taskId = f.task.id;
+    // Start shutting down before a channel update can block cleanup.
+    const closed = connection?.close();
+    await Promise.all([closed, ctx.inbox.expireSession(taskId, why)]);
     await this.closeWorkspace(f);
     ctx.registry.set(taskId, "ended");
     ctx.store.audit("task.ended", { taskId, why });
@@ -710,7 +948,7 @@ export class TaskRunner {
       if (from === "owner" && herder !== undefined && !stopping) {
         ctx.store.audit("task.unread", { taskId: f.task.id, from, to: "herder", why });
         herder.event({ ...event, shown: "none" });
-        herder.ownerMessage(queued.text, queued.images);
+        herder.ownerMessage(queued.text, queued.images, true);
         continue;
       }
       ctx.store.audit("task.unread", { taskId: f.task.id, from, to: "owner", why });
@@ -770,16 +1008,19 @@ export class TaskRunner {
         if (u.type === "tool_call_update" && u.toolCallId !== undefined && u.status !== undefined) {
           ctx.store.setToolStatus(sessionId, u.toolCallId, u.status);
         }
+        if (
+          (u.type === "tool_call" || u.type === "tool_call_update") &&
+          u.toolCallId !== undefined
+        ) {
+          this.noteOutside(f, u.toolCallId, u.toolCall, u.status);
+        }
         if (u.type === "tool_call" && u.toolCall !== undefined) {
           f.turn.toolCalls += 1;
-          // `herd_report` runs on mcp.sock (1 hop) while ACP `tool_call` travels 2 hops; keep them aligned.
-          if (
-            f.report !== undefined &&
-            f.reportAt === f.turn.toolCalls - 1 &&
-            /(?:^|[:/_])herd_report$/.test(u.toolCall.command ?? u.toolCall.title)
-          ) {
-            f.reportAt = f.turn.toolCalls;
-          }
+          // The report itself arrives on mcp.sock (1 hop) while ACP `tool_call` travels 2 hops, so
+          // the two counters cannot be compared across the turn. Note where the call sits in the
+          // ACP stream instead: a call after it means the agent went on working.
+          if (isReport(u.toolCall.command ?? u.toolCall.title))
+            f.turn.reportedAt = f.turn.toolCalls;
           flushReply(ctx, f);
           ctx.store.addTranscript(sessionId, "tool", u.toolCall.command ?? u.toolCall.title, {
             id: u.toolCallId ?? "",
@@ -789,20 +1030,99 @@ export class TaskRunner {
           ctx.watchdog.toolCall(sessionId, key, u.toolCall.command ?? u.toolCall.title);
         } else {
           ctx.watchdog.event(sessionId);
+          if (u.type === "mode" && f.profile.mode !== undefined && u.modeId !== f.profile.mode) {
+            ctx.store.audit("session.mode-drift", {
+              sessionId,
+              expected: f.profile.mode,
+              actual: u.modeId,
+            });
+            this.endLater(sessionId, `session mode changed to ${u.modeId || "an unknown mode"}`);
+            return;
+          }
         }
         const state = ctx.registry.get(sessionId)?.state;
         if (state !== "waiting-approval" && f.busy) ctx.registry.set(sessionId, "working");
       }),
       connection.on("exit", (e) => {
         f.ownerAttempt?.abort();
+        delete f.modeConfirmed;
+        ctx.mcp.revoke(sessionId);
         ctx.store.audit("session.exited", { sessionId, code: e.code, signal: e.signal });
+        // A command still running when its agent is gone may or may not have happened (ADR 0115).
+        try {
+          ctx.store.actions.unsureStarted(ctx.clock.now().toISOString(), sessionId);
+        } catch (error) {
+          ctx.store.audit("actions.error", {
+            taskId: sessionId,
+            message: (error as Error).message,
+          });
+        }
         if (f.busy) {
           ctx.watchdog.exited(sessionId, ctx.texts.exited(String(e.code ?? e.signal)));
         }
         if (!f.ended) ctx.registry.set(sessionId, e.code === 0 ? "ended" : "error");
-        if (!f.busy && !f.ended) void this.ops.endTask(sessionId, ctx.texts.agentExited);
+        if (!f.busy && !f.ended) this.endLater(sessionId, ctx.texts.agentExited);
       }),
     ];
+  }
+
+  private untoldUnsure(taskId: string): OutsideAction[] {
+    try {
+      return this.ctx.store.actions.untold(taskId, "agent");
+    } catch (error) {
+      this.ctx.store.audit("actions.error", { taskId, message: (error as Error).message });
+      return [];
+    }
+  }
+
+  private toldUnsure(taskId: string, actions: readonly OutsideAction[]): void {
+    if (actions.length === 0) return;
+    try {
+      this.ctx.store.actions.told(
+        actions.map((a) => a.id),
+        "agent",
+      );
+    } catch (error) {
+      this.ctx.store.audit("actions.error", { taskId, message: (error as Error).message });
+    }
+  }
+
+  /** Records outside steps the agent reports (ADR 0115). Bookkeeping: a failure is only audited. */
+  private noteOutside(
+    f: Following,
+    toolCallId: string,
+    call: ToolCallInfo | undefined,
+    status: string | undefined,
+  ): void {
+    try {
+      noteToolCall(this.ctx.store.actions, {
+        taskId: f.task.id,
+        toolCallId,
+        ...(call === undefined ? {} : { call }),
+        ...(status === undefined ? {} : { status }),
+        inTaskCopy: f.workspace?.kind === "copy",
+        at: this.ctx.clock.now().toISOString(),
+      });
+    } catch (error) {
+      this.ctx.store.audit("actions.error", {
+        taskId: f.task.id,
+        message: (error as Error).message,
+      });
+    }
+  }
+
+  stopDispatch(): void {
+    this.stopping = true;
+    for (const following of this.ctx.following.values()) following.ownerAttempt?.abort();
+    for (const abort of this.reopening.keys()) abort.abort(new Error("AgentHerd is stopping"));
+    for (const abort of this.starting.keys()) abort.abort(new Error("AgentHerd is stopping"));
+  }
+
+  async settleLaunches(): Promise<void> {
+    await Promise.allSettled([
+      ...[...this.starting.values()].map((launch) => launch.pending),
+      ...this.reopening.values(),
+    ]);
   }
 
   /**
@@ -811,10 +1131,14 @@ export class TaskRunner {
    * closes, or the outbox sends it a second time after the next start.
    */
   async settle(ms: number): Promise<void> {
-    if (this.turns.size === 0) return;
+    if (this.turns.size === 0 && this.ending.size === 0 && this.steering.size === 0) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
-      Promise.allSettled([...this.turns]),
+      Promise.allSettled([
+        ...this.turns.values(),
+        ...this.ending.values(),
+        ...Array.from(this.steering.values()).flatMap((pending) => [...pending]),
+      ]),
       new Promise((resolve) => {
         timer = setTimeout(resolve, ms);
       }),
@@ -824,7 +1148,7 @@ export class TaskRunner {
 
   /** Runs queued prompts one turn at a time. */
   private async pump(f: Following): Promise<void> {
-    if (f.busy) return;
+    if (this.stopping || f.busy || f.ended || f.starting === true) return;
     const next = f.queue.shift();
     if (next === undefined) return;
     f.busy = true;
@@ -841,7 +1165,7 @@ export class TaskRunner {
       next.from ?? "owner",
       next.ownerAttempt,
     );
-    this.turns.add(turn);
+    this.turns.set(f, turn);
     try {
       const result = await turn;
       next.resolve(result);
@@ -851,7 +1175,7 @@ export class TaskRunner {
       next.reject(error as Error);
       for (const read of f.steered.splice(0)) read.reject(error as Error);
     } finally {
-      this.turns.delete(turn);
+      this.turns.delete(f);
       f.busy = false;
     }
     if (f.ended) return;
@@ -861,7 +1185,7 @@ export class TaskRunner {
     }
     const minutes = this.ctx.opts.sessionIdleMinutes ?? SESSION_IDLE_MINUTES;
     f.idleTimer = this.ctx.clock.after(minutes * 60_000, () => {
-      void this.ops.endTask(f.task.id, `no prompt for ${minutes} minutes`);
+      this.endLater(f.task.id, `no prompt for ${minutes} minutes`);
     });
   }
 
@@ -870,7 +1194,7 @@ export class TaskRunner {
    * tool call, restarts on the next agent and model that answers (ADR 0030, 0031). False when the
    * task keeps failing.
    */
-  private async switchModel(f: Following, why: string): Promise<boolean> {
+  private async switchModel(f: Following, why: string, signal?: AbortSignal): Promise<boolean> {
     const { ctx } = this;
     const models = ctx.opts.agentModels;
     const failed = f.task.model;
@@ -891,22 +1215,49 @@ export class TaskRunner {
       const next = await models.next(f.profile.id, failed, tried);
       if (next === undefined) return false;
       const base = ctx.opts.profiles.find((p) => p.id === next.profileId);
-      if (base === undefined) return false;
+      if (base === undefined || base.ownModels === true || base.id === ZCODE_PROFILE) return false;
       ref = (await this.configuredModel(base.id, next.model)) as string;
       profile = withModel(base, models.launchFor(base.id, ref));
     } catch {
       return false;
     }
+    if (this.stopping || f.ended) return false;
     for (const off of f.offs) off();
     f.offs = [];
     const old = f.connection;
     delete f.connection;
+    delete f.modeConfirmed;
+    ctx.mcp.revoke(f.task.id);
     await old?.close();
+    if (this.stopping || f.ended) return false;
     try {
-      const connection = await startAgent(profile, { cwd: f.cwd });
+      const connection = await startAgent(profile, {
+        cwd: f.cwd,
+        ...(signal === undefined ? {} : { signal }),
+      });
+      if (this.stopping || f.ended) {
+        await connection.close();
+        return false;
+      }
       f.connection = connection;
-      f.agentSessionId = await connection.newSession(f.cwd, mcpServers(ctx, f));
+      const versionError = bridgeVersionError(profile, connection.agentVersion);
+      if (versionError !== undefined) throw new Error(versionError);
+      f.agentSessionId = await connection.newSession(f.cwd, mcpServers(ctx, f, connection));
+      // A fallback-built session for a profile with a required mode confirms it too; the send
+      // gate would stop otherwise (ADR 0007). `ownModels` profiles are skipped above anyway.
+      if (profile.mode !== undefined) {
+        await connection.prepareSession(
+          f.agentSessionId,
+          profile.mode,
+          ctx.opts.modeConfirmTimeoutMs,
+        );
+      }
+      if (this.stopping || f.ended) return false;
+      f.modeConfirmed = true;
     } catch (error) {
+      ctx.mcp.revoke(f.task.id);
+      await f.connection?.close().catch(() => {});
+      delete f.connection;
       ctx.store.audit("task.model-switch-failed", {
         taskId: f.task.id,
         to: ref,
@@ -981,7 +1332,7 @@ export class TaskRunner {
     if (
       !f.finished ||
       report?.state !== "progress" ||
-      f.reportAt !== f.turn.toolCalls ||
+      reportHeld(f) === false ||
       checks >= BACKGROUND_MAX_CHECKS
     ) {
       return false;
@@ -1019,6 +1370,29 @@ export class TaskRunner {
   private stopBackground(f: Following): void {
     f.background?.timer?.cancel();
     delete f.background;
+  }
+
+  /** A mode notification alone never makes a session ready. */
+  private sendError(
+    f: Following,
+    connection: AgentConnection,
+    sessionId: string,
+  ): Error | undefined {
+    if (this.stopping) return new Error("AgentHerd is stopping");
+    if (f.ended || f.connection !== connection || f.agentSessionId !== sessionId) {
+      return new Error(f.endedWhy ?? "task session is not open");
+    }
+    const expected = f.profile.mode;
+    if (expected === undefined) return;
+    const actual = connection.sessionMode(sessionId);
+    if (f.modeConfirmed === true && actual === expected) return;
+    const why =
+      actual && actual !== expected
+        ? `session mode changed to ${actual}`
+        : `the session did not confirm mode ${expected}`;
+    this.ctx.store.audit("session.mode-drift", { sessionId: f.task.id, expected, actual });
+    this.endLater(f.task.id, why);
+    return new Error(why);
   }
 
   private async runTurn(
@@ -1075,6 +1449,8 @@ export class TaskRunner {
     ctx.registry.set(sessionId, "working");
     ctx.watchdog.turnStarted(sessionId);
     try {
+      const blocked = this.sendError(f, connection, agentSessionId);
+      if (blocked !== undefined) throw blocked;
       const endAttempt =
         ownerAttempt === undefined || ownerAttempt.signal.aborted || f.ended
           ? undefined
@@ -1111,7 +1487,16 @@ export class TaskRunner {
           ctx,
           f,
           reply,
-          () => askSummary(ctx, connection, agentSessionId, f),
+          () =>
+            askSummary(
+              ctx,
+              async (summary) => {
+                const blocked = this.sendError(f, connection, agentSessionId);
+                if (blocked !== undefined) throw blocked;
+                await connection.prompt(agentSessionId, summary);
+              },
+              f,
+            ),
           !told,
         );
       }
@@ -1152,6 +1537,23 @@ export class TaskRunner {
       throw error;
     }
   }
+}
+
+/** Whether an ACP `tool_call` is one of the agent's `herd_report` calls. */
+function isReport(name: string): boolean {
+  return /(?:^|[:/_])herd_report$/.test(name);
+}
+
+/**
+ * Whether the turn's last report is its last tool call: nothing ran after it. The ACP stream
+ * says so when it carried the report's own call. When it did not (an agent that runs MCP tools
+ * without reporting each one), the counters recorded on both sides are the only witness.
+ */
+export function reportHeld(f: Following): boolean {
+  if (f.report === undefined) return false;
+  const at = f.turn.reportedAt;
+  if (at !== undefined) return at === f.turn.toolCalls;
+  return f.reportAt === f.turn.toolCalls;
 }
 
 /** A task that was in the middle of work: running a turn, waiting, or not yet reported done. */
