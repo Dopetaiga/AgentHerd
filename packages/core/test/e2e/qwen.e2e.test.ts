@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { FakeChannel, type SentMessage } from "@agentherd/channel-fake";
 import type { AgentProfile, ItemView, ReportView } from "@agentherd/protocol";
 import { afterEach, describe, expect, it } from "vitest";
-import { Herd } from "../../src/herd.ts";
+import { type AgentModels, Herd } from "../../src/herd.ts";
 import { Store } from "../../src/store.ts";
 
 const MOCK_INDEX = fileURLToPath(new URL("../../../mock-agent/src/index.ts", import.meta.url));
@@ -128,7 +128,7 @@ ${call("          ")}
         on_reject: end_turn`;
 }
 
-async function boot(home: string, script: string, log: string) {
+async function boot(home: string, profiles: AgentProfile[], agentModels?: AgentModels) {
   const store = Store.open(join(home, "herd.db"));
   const channel = new FakeChannel("owner");
   const herd = new Herd({
@@ -138,7 +138,8 @@ async function boot(home: string, script: string, log: string) {
     binding: { channelId: "fake", ownerId: "owner", data: {} },
     mode: "assist",
     locale: "en",
-    profiles: [qwenProfile(home, script, log)],
+    profiles,
+    ...(agentModels === undefined ? {} : { agentModels }),
     store,
     boardDebounceMs: 10,
   });
@@ -162,7 +163,7 @@ turns:
   -${request("c3", WIPE, "delete", "allow")}
     - message: "WIPED"
 `;
-    const { herd, channel } = await boot(home, script, log);
+    const { herd, channel } = await boot(home, [qwenProfile(home, script, log)]);
 
     // No mode confirmation: the profile has no `mode`, so none is requested.
     const { taskId, turn } = await herd.startTask("qwen", home, "Show the folder");
@@ -203,5 +204,70 @@ turns:
     expect(logLines(log).filter((l) => l.startsWith("mode "))).toEqual([]);
     const report = channel.ofKind("report").at(-1)?.view as ReportView | undefined;
     expect(report?.subtitle).toContain("Qwen Code");
+  });
+});
+
+describe("E2E-AGENT-QWEN-ACCOUNT", () => {
+  function profile(home: string, id: string): AgentProfile {
+    const script = 'turns:\n  - - message: "Done"\n    - end_turn: end_turn\n';
+    const agent = qwenProfile(home, script, join(home, `${id}.log`));
+    return id === "qwen" ? agent : { ...agent, id, name: "Pi", ownModels: false };
+  }
+
+  async function savedTask(home: string, id: string) {
+    const first = await boot(home, [profile(home, id)]);
+    const { taskId, turn } = await first.herd.startTask(id, home, "Fix it");
+    await turn;
+    await first.herd.endTask(taskId, "done");
+    await first.herd.stop();
+    first.store.close();
+    herds = herds.filter((active) => active !== first);
+    return taskId;
+  }
+
+  it.each([
+    { original: "pi", other: "qwen", error: /no agent is installed/ },
+    { original: "qwen", other: "pi", error: /Qwen Code is not installed/ },
+  ])("never replays $original history to $other", async ({ original, other, error }) => {
+    const home = mkdtempSync(join(tmpdir(), "agentherd-qwen-"));
+    const taskId = await savedTask(home, original);
+    const { herd, store } = await boot(home, [profile(home, other)]);
+    await expect(herd.promptTask(taskId, "Go on")).rejects.toThrow(error);
+    expect(logLines(join(home, `${other}.log`))).toEqual([]);
+    expect(store.auditRows("task.reopened")).toEqual([]);
+  });
+
+  it("only reopens the saved Qwen Code task on the owner's request", async () => {
+    const home = mkdtempSync(join(tmpdir(), "agentherd-qwen-"));
+    const taskId = await savedTask(home, "qwen");
+    const { herd, store } = await boot(home, [profile(home, "pi"), profile(home, "qwen")]);
+    for (const source of ["herder", "pull-request"] as const) {
+      await expect(herd.promptTask(taskId, "Go on", [], source)).rejects.toThrow(/owner's message/);
+    }
+    expect(store.auditRows("task.reopened")).toEqual([]);
+    await herd.promptTask(taskId, "Go on");
+    expect(store.auditRows("task.reopened").at(-1)?.data).toMatchObject({ profileId: "qwen" });
+    expect(logLines(join(home, "pi.log"))).toEqual([]);
+  });
+
+  it.each([
+    { original: "pi", other: "qwen" },
+    { original: "qwen", other: "pi" },
+  ])("never switches from $original to $other on launch failure", async ({ original, other }) => {
+    const home = mkdtempSync(join(tmpdir(), "agentherd-qwen-"));
+    const profiles = [
+      { ...profile(home, original), ownModels: false, command: [join(home, "missing-agent")] },
+      { ...profile(home, other), ownModels: false },
+    ];
+    const { herd, store } = await boot(home, profiles, {
+      list: () => [{ ref: "svc/model", agents: [original, other] }],
+      launchFor: () => ({ env: {} }),
+      next: async () => ({ profileId: other, model: "svc/model" }),
+    });
+    await expect(
+      herd.startTask(original, home, "Fix it").then(({ turn }) => turn),
+    ).rejects.toThrow();
+    expect(store.auditRows("task.model-switched")).toEqual([]);
+    expect(logLines(join(home, `${other}.log`))).toEqual([]);
   });
 });

@@ -87,7 +87,8 @@ available model compatible with the requested profile. Continued legacy tasks wi
 also select from this list; tasks with a saved model keep it only while it remains configured
 and compatible. Automatic switches cannot leave the list. An empty or unusable list stops the
 task before an agent starts, rather than using the agent's native defaults. An agent with its
-own sign-in and models (`ownModels`: Antigravity, ZCode) is outside this list: it runs with the
+own sign-in and models (`ownModels`: Antigravity, DeepSeek Harness, ZCode, Qwen Code) is outside
+this list: it runs with the
 model its account gives, a model the owner names is set in the session by its own name, and the
 Herder only ever starts it on request — never as an automatic pick, not even when it is the only
 installed agent.
@@ -285,8 +286,12 @@ writes nothing in the owner's `~/.qwen`.
   project. The profile sets `QWEN_CODE_MEMORY_BASE_DIR=<home>/run/qwen`, so the notes of an
   AgentHerd task stay there and out of the owner's own Qwen Code. The transcripts of the task's
   sessions stay under the owner's `~/.qwen`, like those of any Qwen Code session.
-- **Account choice.** Qwen Code is never an automatic pick (see
-  [04-herder.md](04-herder.md#what-the-herder-does-with-a-direct-message)).
+- **Account choice.** The owner must explicitly choose Qwen Code (see
+  [04-herder.md](04-herder.md#what-the-herder-does-with-a-direct-message)). On a first-turn
+  failure or a restart, Qwen Code never takes over another agent's task. A Qwen Code task can
+  reopen only on `qwen`. If it is unavailable, AgentHerd reports the failure to the owner
+  instead of sending the conversation to another agent. This also applies to a custom `qwen`
+  profile without `ownModels`.
 - 验证 starts it in an empty temporary folder and opens a session. It does not check the approval
   mode and sends no prompt.
 

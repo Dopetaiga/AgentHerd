@@ -5,7 +5,7 @@
 
 import { join } from "node:path";
 import type { AgentProfile, Inbound, Item, Mode, Rule } from "@agentherd/protocol";
-import { DEFAULT_LOCALE, normalizeZcodeProfile, ZCODE_PROFILE } from "@agentherd/protocol";
+import { DEFAULT_LOCALE, normalizeZcodeProfile } from "@agentherd/protocol";
 import type { OutboundStep } from "@agentherd/rules";
 import { readActionChoices } from "./action-choices.ts";
 import { approveAppCalls, blockDeniedOfficePreflight } from "./app-calls.ts";
@@ -40,6 +40,7 @@ import { type JsonRpcMessage, McpGateway } from "./mcp-gateway.ts";
 import { noticeLevels, setNoticeLevel } from "./notices.ts";
 import { Outbox } from "./outbox.ts";
 import { OwnerCommands } from "./owner-commands.ts";
+import { ownerAgentName, requiresOwnerRequest } from "./owner-request.ts";
 import { Registry } from "./registry.ts";
 import { Relay, type RelayState } from "./relay.ts";
 import type { SocialPlatform } from "./social-watch.ts";
@@ -498,7 +499,6 @@ export class Herd {
     await send(this.ctx, { kind: "relay", taskId, taskLabel: task.title, active: false });
   }
 
-  /** Offer continuation without starting work. ZCode needs a direct reply to its own notice. */
   private async askToResume(): Promise<void> {
     const ids = this.interrupted;
     this.interrupted = [];
@@ -508,8 +508,9 @@ export class Herd {
     for (const id of ids.slice(0, RESUME_ASK_MAX)) {
       const f = this.ctx.following.get(id);
       if (f === undefined) continue;
-      if (f.profile.id === ZCODE_PROFILE) {
-        await say(this.ctx, this.texts.interruptedZCode(f.task.title), f.task.title, undefined, id);
+      if (requiresOwnerRequest(f.profile.id)) {
+        const notice = this.texts.interruptedAgent(ownerAgentName(f.profile.id), f.task.title);
+        await say(this.ctx, notice, f.task.title, undefined, id);
       } else {
         tasks.push(f.task);
       }

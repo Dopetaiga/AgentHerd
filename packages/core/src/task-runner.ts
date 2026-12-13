@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { type AgentConnection, type StdioMcpServer, startAgent } from "@agentherd/acp-client";
 import type { AgentProfile, MessageRef } from "@agentherd/protocol";
-import { bridgeVersionError, ZCODE_PROFILE } from "@agentherd/protocol";
+import { bridgeVersionError } from "@agentherd/protocol";
 import type { OutboundStep } from "@agentherd/rules";
 import {
   type Following,
@@ -22,6 +22,7 @@ import {
 } from "./herd-context.ts";
 import type { OwnerImage } from "./herder-port.ts";
 import { LESSON_JOB } from "./memory-store.ts";
+import { ownerAgentName, requiresOwnerRequest } from "./owner-request.ts";
 import { ACK_WORDS_MAX, tooLong } from "./owner-text.ts";
 import { onPermission } from "./permission.ts";
 import type { Relay } from "./relay.ts";
@@ -195,7 +196,9 @@ export class TaskRunner {
       .github()
       ?.handed(
         sessionId,
-        profileId === ZCODE_PROFILE || prompt === ownerText ? prompt : `${ownerText}\n${prompt}`,
+        requiresOwnerRequest(profileId) || prompt === ownerText
+          ? prompt
+          : `${ownerText}\n${prompt}`,
       );
     ctx.registry.add(sessionId, profile.id, f.cwd);
     ctx.board.changed();
@@ -443,8 +446,9 @@ export class TaskRunner {
     if (f === undefined) return Promise.reject(new Error(`unknown task ${taskId}`));
     if (first && f.ended)
       return Promise.reject(new Error(f.endedWhy ?? "task ended during startup"));
-    if (!first && f.profile.id === ZCODE_PROFILE && from !== "owner" && !ownerAuthorized) {
-      return Promise.reject(new Error("continuing a ZCode task requires the owner's message"));
+    if (!first && requiresOwnerRequest(f.profile.id) && from !== "owner" && !ownerAuthorized) {
+      const name = ownerAgentName(f.profile.id);
+      return Promise.reject(new Error(`continuing a ${name} task requires the owner's message`));
     }
     const forOwner = from !== "pull-request";
     const trigger = forOwner ? this.takeOwnerMessage() : undefined;
@@ -578,7 +582,7 @@ export class TaskRunner {
         command: [],
         env: {},
         exporter: null,
-        ...(saved.profileId === ZCODE_PROFILE ? { ownModels: true } : {}),
+        ...(requiresOwnerRequest(saved.profileId) ? { ownModels: true } : {}),
       };
       const f: Following = {
         task: saved.task,
@@ -630,7 +634,7 @@ export class TaskRunner {
       if (p !== undefined && !out.some((o) => o.id === p.id)) out.push(p);
     };
     add(profiles.find((p) => p.id === f.profile.id));
-    if (f.profile.mode !== undefined || f.profile.id === ZCODE_PROFILE) {
+    if (f.profile.mode !== undefined || requiresOwnerRequest(f.profile.id)) {
       // The saved agent is gone (its executable was removed): try the saved profile's own
       // entry, which fails with a clear reason, and stop there — recovery must not switch
       // the owner's account without an explicit choice.
@@ -639,7 +643,7 @@ export class TaskRunner {
     }
     add(profiles.find((p) => p.id === "pi"));
     for (const p of profiles) {
-      if (p.mode !== undefined || p.id === ZCODE_PROFILE) continue;
+      if (p.mode !== undefined || requiresOwnerRequest(p.id)) continue;
       add(p);
     }
     return out;
@@ -1123,7 +1127,7 @@ export class TaskRunner {
     if (models?.next === undefined || failed === undefined || f.endedWhy !== undefined)
       return false;
     // Its models are not in AgentHerd's list (ADR 0104): nothing to switch to.
-    if (f.profile.ownModels === true) return false;
+    if (f.profile.ownModels === true || requiresOwnerRequest(f.profile.id)) return false;
     if ((f.turnsEnded ?? 0) > 0 || f.turn.text.trim() !== "" || f.turn.toolCalls > 0) return false;
     const tried = f.triedModels ?? [];
     if (!tried.includes(failed)) tried.push(failed);
@@ -1137,7 +1141,8 @@ export class TaskRunner {
       const next = await models.next(f.profile.id, failed, tried);
       if (next === undefined) return false;
       const base = ctx.opts.profiles.find((p) => p.id === next.profileId);
-      if (base === undefined || base.ownModels === true || base.id === ZCODE_PROFILE) return false;
+      if (base === undefined || base.ownModels === true || requiresOwnerRequest(base.id))
+        return false;
       ref = (await this.configuredModel(base.id, next.model)) as string;
       profile = withModel(base, models.launchFor(base.id, ref));
     } catch {

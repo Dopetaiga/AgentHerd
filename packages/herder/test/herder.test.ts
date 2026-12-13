@@ -137,24 +137,27 @@ describe("Herder", () => {
     expect(rec.said).toEqual(["好的，用 app"]);
   });
 
-  it("carries the original ZCode request once across its matching directory answer", async () => {
+  it.each([
+    { id: "zcode", name: "ZCode", confirm: "confirmZCodeFolder" },
+    { id: "qwen", name: "Qwen Code", confirm: "confirmQwenFolder" },
+  ])("carries the $name request once across its folder answer", async (agent) => {
     const { herder, rec, faux } = setup({
-      profiles: [{ id: "zcode", name: "ZCode", ownModels: true }],
+      profiles: [{ id: agent.id, name: agent.name, ownModels: true }],
     });
     const folder = tmpdir();
     const question = "哪个项目？";
     const differentFolder = resolve(folder, "..");
-    const ownerText = `Use ZCode (model: GLM 5.3) for this task: fix the build (reference: ${differentFolder})`;
+    const ownerText = `Use ${agent.name} (model: GLM 5.3) for this task: fix the build (reference: ${differentFolder})`;
     const start = {
       name: "Fix build",
       project: folder,
-      profile: "zcode",
+      profile: agent.id,
       model: "GLM 5.3",
       ownerText,
     };
     faux.setResponses([
       fauxAssistantMessage(
-        [fauxToolCall("ask", { question, options: [folder], confirmZCodeFolder: true })],
+        [fauxToolCall("ask", { question, options: [folder], [agent.confirm]: true })],
         { stopReason: "toolUse" },
       ),
       fauxAssistantMessage("等你选"),
@@ -177,13 +180,13 @@ describe("Herder", () => {
     herder.ownerMessage(ownerText);
     await herder.idle();
     expect(rec.started).toEqual([]);
-    expect(rec.asked[0]?.text).toContain("ZCode");
+    expect(rec.asked[0]?.text).toContain(agent.name);
     herder.ownerAnswer(rec.asked[0]?.text ?? "", folder, "ask-1");
     await herder.idle();
     expect(rec.started).toEqual([
       {
         cwd: resolve(folder),
-        profileId: "zcode",
+        profileId: agent.id,
         model: "GLM 5.3",
         title: "Fix build",
         prompt: `[Owner's message]\n${ownerText}`,
