@@ -69,6 +69,16 @@ export class OwnerCommands {
         await ctx.inbox.handle(inbound, source);
         return;
       }
+      // Reserve the owner's message before the first await, including text that answers a card.
+      if (
+        inbound.kind === "message" &&
+        source === "channel" &&
+        inbound.ref?.id.trim() &&
+        !ctx.store.claimOwnerMessage(ctx.opts.binding.ownerId, inbound.ref, ctx.clock.now())
+      ) {
+        ctx.store.audit("inbound.dropped", { reason: "duplicate-message" });
+        return;
+      }
       if (inbound.kind === "action") {
         if (this.asks.has(inbound.target))
           return await this.onAskAnswer(inbound.target, inbound.action);
@@ -98,19 +108,28 @@ export class OwnerCommands {
       ) {
         return;
       }
+      let text: string;
+      let images: OwnerImage[];
+      try {
+        text = [this.cutLong(inbound.text), ...this.saveFiles(inbound.files ?? [])]
+          .filter((line) => line !== "")
+          .join("\n");
+        images = this.saveImages(inbound.images ?? []);
+      } catch {
+        ctx.store.audit("inbound.error", { reason: "message-save-failed" });
+        await say(ctx, ctx.texts.messageSaveFailed, undefined, "error", undefined, inbound.ref);
+        return;
+      }
+      // A reply to a task's message goes to that task (ADR 0043).
+      const replyTask =
+        inbound.replyTo === undefined ? undefined : ctx.store.taskOfMessage(inbound.replyTo.id);
       // The task this message starts or continues acknowledges it with a reply (ADR 0049).
       if (inbound.ref !== undefined) {
         ctx.ownerMessage = { ref: inbound.ref, at: ctx.clock.now().getTime() };
       }
-      const text = [this.cutLong(inbound.text), ...this.saveFiles(inbound.files ?? [])]
-        .filter((t) => t !== "")
-        .join("\n");
-      // A reply to a task's message goes to that task (ADR 0043).
-      const replyTask =
-        inbound.replyTo === undefined ? undefined : ctx.store.taskOfMessage(inbound.replyTo.id);
       await this.onOwnerMessage(
         text,
-        this.saveImages(inbound.images ?? []),
+        images,
         replyTask,
         source === "channel" &&
           inbound.nativeText === true &&

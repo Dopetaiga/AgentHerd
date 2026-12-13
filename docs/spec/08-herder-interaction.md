@@ -309,7 +309,11 @@ its opaque pixels and the visible task dots and pending badge. A task dot opens
 Tasks. The badge opens pending cards, or chat when it only counts unread messages.
 Opening the panel shows the full figure. Restoring a saved grip places the window
 at the edge before the page loads and shows the resting pose immediately.
-A folded pet keeps the edge strip described in ADR 0080. On macOS the window
+A folded pet keeps the edge strip described in ADR 0080. A click or Enter/Space on the circle
+opens the conversation and focuses the input. Dragging the circle only moves it. Closing with
+✕, Escape or the talk shortcut restores the previous shape. Clicking the figure or pressing
+Enter/Space on it closes the panel and keeps the full figure, even after a restart. The − button
+folds the pet back into a circle. On macOS the window
 ignores clicks on transparent pixels only while it grips an edge; elsewhere it
 takes every click, as before.
 
@@ -324,3 +328,6 @@ move. Main moves the window, keeps it 16 px inside the left and right edges of t
 saves its corner when the stroll ends. 设置 → 桌宠 → 「自由走动」 (`pet.roam`, on by default) turns
 strolls off; 「减少动态效果」 in the system stops them too. Waiting for the owner always shows over
 a reaction.
+
+If a stored approval card, approval line or report has a missing or non-string body, the pet
+shows its title with an empty body. The task reply stays visible in the conversation.
