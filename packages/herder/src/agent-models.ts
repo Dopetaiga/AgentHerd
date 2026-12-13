@@ -26,7 +26,7 @@ export function isGptModel(id: string): boolean {
 }
 
 /**
- * The agent for a model when the owner does not name one (ADR 0031, 0066): Codex for GPT models;
+ * When the owner names no agent, prefer Codex for GPT models it can run (ADR 0031, 0068);
  * Claude Code for a hard coding task when it can run the model (`runners`, the agents that can);
  * Pi for everything else. Falls back to Pi when the chosen agent is not installed, and to the
  * first agent when Pi is not either.
@@ -42,8 +42,9 @@ export function agentForModel(
     isGptModel(id) &&
     agentIds.includes("codex") &&
     (runners === undefined || runners.includes("codex"))
-  )
+  ) {
     return "codex";
+  }
   if (hard && agentIds.includes("claude") && runners?.includes("claude") === true) return "claude";
   if (agentIds.includes("pi")) return "pi";
   const first = agentIds[0];

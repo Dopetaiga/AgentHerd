@@ -1,8 +1,14 @@
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { DEFAULT_NOTICE_LEVELS, type MailboxSource, Store } from "@agentherd/core";
+import {
+  DEFAULT_NOTICE_LEVELS,
+  type MailboxSource,
+  type ModelService,
+  Store,
+} from "@agentherd/core";
 import { describe, expect, it } from "vitest";
+import { modelChoices } from "../src/agent-models.ts";
 import { placeModels, type TierPlacement } from "../src/model-guide.ts";
 import { CONTEXT_LABEL, composeTaskPrompt, OWNER_LABEL, quoteAgent } from "../src/prompt.ts";
 import {
@@ -351,29 +357,58 @@ describe("tools", () => {
     expect(rec.started[0]?.profileId).toBe("codex");
   });
 
-  it("starts a subscription GPT in Pi when Codex is installed", async () => {
-    const ref = "openai-codex/gpt-6.2-sol";
-    const { call, rec } = tools(
-      { ownerText: "fix it" },
-      {
-        models: [{ ref, agents: ["pi"] }],
-        profiles: [
-          { id: "pi", name: "Pi" },
-          { id: "codex", name: "Codex" },
-        ],
-      },
-    );
+  describe("subscription GPT models", () => {
+    const id = "gpt-6-astra";
+    const chatgpt: ModelService = {
+      id: "chatgpt",
+      name: "ChatGPT",
+      kind: "builtin",
+      provider: "openai-codex",
+      auth: "subscription",
+      models: [id],
+    };
+    const relay: ModelService = {
+      id: "relay",
+      name: "Relay",
+      kind: "openai-compatible",
+      baseUrl: "https://relay.example/v1",
+      models: [id],
+    };
     const start = { name: "fix", project: tmpdir(), ownerText: "fix it" };
-    expect(await call("session_list", {})).toContain(`${ref}: pi`);
-    await call("session_start", { ...start, model: "gpt-6.2-sol" });
-    await call("session_start", start);
-    expect(rec.started.map(({ model, profileId }) => [model, profileId])).toEqual([
-      [ref, "pi"],
-      [ref, "pi"],
-    ]);
-    await expect(call("session_start", { ...start, profile: "codex", model: ref })).rejects.toThrow(
-      /cannot run/,
-    );
+    const withServices = (services: ModelService[]) =>
+      tools(
+        { ownerText: "fix it" },
+        {
+          models: modelChoices({ services, roles: {} }, ["pi", "codex"]),
+          profiles: [
+            { id: "pi", name: "Pi" },
+            { id: "codex", name: "Codex" },
+          ],
+        },
+      );
+
+    it("start in Pi when Codex is installed, and Codex refuses them", async () => {
+      const { call, rec } = withServices([chatgpt]);
+      await call("session_start", start);
+      await call("session_start", { ...start, model: id });
+      expect(rec.started.map(({ model, profileId }) => [model, profileId])).toEqual([
+        [`chatgpt/${id}`, "pi"],
+        [`chatgpt/${id}`, "pi"],
+      ]);
+      await expect(
+        call("session_start", { ...start, profile: "codex", model: `chatgpt/${id}` }),
+      ).rejects.toThrow(/cannot run/);
+    });
+
+    it("go to Pi while the same model through a key goes to Codex", async () => {
+      const { call, rec } = withServices([chatgpt, relay]);
+      await call("session_start", { ...start, model: `chatgpt/${id}` });
+      await call("session_start", { ...start, model: `relay/${id}` });
+      expect(rec.started.map(({ model, profileId }) => [model, profileId])).toEqual([
+        [`chatgpt/${id}`, "pi"],
+        [`relay/${id}`, "codex"],
+      ]);
+    });
   });
 
   it("skips default models incompatible with automatic agent allocation", async () => {

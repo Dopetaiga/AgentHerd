@@ -149,4 +149,8 @@ null, numeric or object bodies. Each keeps its title. Owner messages and task re
 
 ### Subscription GPT task routing
 
-With Pi and Codex installed, start a task with a subscription GPT model. Both an explicit model name and automatic model selection launch Pi with the selected service. An explicit Codex request reports incompatibility. Covered by `packages/herder/test/tools.test.ts`.
+With Pi and Codex installed and only a ChatGPT subscription configured, start a task by model
+name, then start one without naming a model. Both use Pi with the subscription. Naming Codex
+for that subscription fails. Add the same GPT model through a compatible API key service and
+select each service in turn. The subscription still uses Pi and the API key service uses Codex.
+Covered by `packages/herder/test/tools.test.ts`.

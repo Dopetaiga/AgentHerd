@@ -1145,14 +1145,12 @@ async function pickService(
 }
 
 function modelLines(host: HerderHost, modelTiers?: () => TierPlacement): string[] {
-  const choices = host.models();
-  const models = modelsByName(choices);
+  const models = modelsByName(host.models());
   if (models.length === 0) return ["(none; configure models in AgentHerd before starting a task)"];
   const lines = models.map(
     (m) =>
       `- ${m.name}: ${m.services.join(", ")}${m.agents.length === 0 ? " (no agent can run it)" : ""}`,
   );
-  for (const { ref, agents } of choices) lines.push(`  ${ref}: ${agents.join(", ") || "no agent"}`);
   const placement = modelTiers?.();
   const guide = placement === undefined ? "" : tiersText(placement);
   if (guide) lines.push(guide);
