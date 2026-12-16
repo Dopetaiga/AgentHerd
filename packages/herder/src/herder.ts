@@ -56,13 +56,13 @@ import { checkSources, seenLinks, withoutSourceCards } from "./sources.ts";
 import { stylePrompt, withoutEndPeriods } from "./style.ts";
 import { sampleSuggestion } from "./suggest.ts";
 import {
+  agentRequest,
   herderTools,
   otherOption,
   pathsIn,
   pathsInAnswer,
   resolveProject,
   type TurnContext,
-  zcodeRequest,
 } from "./tools.ts";
 
 export interface HerderOptions {
@@ -115,7 +115,6 @@ type Job = (
   pendingId?: string;
   /** When it came, for one the last run received but did not finish. */
   resumedAt?: string;
-  /** A held turn can be retried, but it cannot recreate a ZCode grant. */
   retried?: boolean;
 };
 
@@ -538,13 +537,13 @@ export class Herder implements HerderPort {
     let prompt: string;
     let images: OwnerImage[] = [];
     // Only the immediately following job may consume the last turn's matching confirmation.
-    const confirmation = this.turn.zcodeConfirmation;
+    const confirmation = this.turn.folderConfirmation;
     if (job.kind === "owner") {
       images = job.images;
       this.lastOwnerText = job.text;
       this.lastOwnerImages = images;
       const fresh = job.resumedAt === undefined && job.retried !== true && job.handedBack !== true;
-      const zcode = fresh ? zcodeRequest(job.text) : undefined;
+      const request = fresh ? agentRequest(job.text) : undefined;
       this.turn = {
         kind: "owner",
         ownerText: job.text,
@@ -553,7 +552,7 @@ export class Herder implements HerderPort {
         asked: false,
         notified: false,
         pickedDirs: pathsIn(job.text, this.host.userHome),
-        ...(zcode === undefined ? {} : { zcode }),
+        ...(request === undefined ? {} : { agentRequest: request }),
         ...(fresh ? {} : { resumed: true }),
       };
       if (!job.recorded) this.host.recordTurn("owner", job.text);
@@ -622,7 +621,7 @@ export class Herder implements HerderPort {
         job.retried !== true && job.questionId === confirmation?.id
           ? confirmation?.folders.get(job.answer)
           : undefined;
-      const zcode =
+      const request =
         folder === undefined || confirmation === undefined
           ? undefined
           : { ...confirmation.request, folder };
@@ -638,7 +637,7 @@ export class Herder implements HerderPort {
           ...pathsInAnswer(job.answer, this.host.userHome),
           ...pathsIn(this.lastOwnerText, this.host.userHome),
         ],
-        ...(zcode === undefined ? {} : { zcode }),
+        ...(request === undefined ? {} : { agentRequest: request }),
       };
       if (!job.recorded) this.host.recordTurn("answer", job.answer);
       prompt = ownerAnswerPrompt(

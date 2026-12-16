@@ -64,10 +64,13 @@ AgentHerd 是一个桌面 App，让 Pi、Codex、Claude Code、Antigravity 和 Z
 | Antigravity | 用你自己装的 `agy`，你点名时才用 | 你 Google 账号里的模型 |
 | DeepSeek Harness | 用你自己装的 DSH 桌面版，你点名时才用 | 你在 DSH 里配好的模型 |
 | ZCode | 用你自己装的 `zcode-acp` 桥（`zcode-acp-server` 0.95.1 或更新），你点名时才用 | 你 ZCode 账号里的模型 |
+| Qwen Code | 用你自己装的 `qwen`（npm `@qwen-code/qwen-code`），你点名时才用 | 你在 Qwen Code 里配好的模型 |
 
-它们都通过 [Agent Client Protocol](https://agentclientprotocol.com) 运行。任务第一轮出错时，如果可以自动换模型，主管会试下一个。ZCode 不会被自动选来接手其他任务；用 ZCode 跑的任务也不会擅自换 Agent 或账号。
+它们都通过 [Agent Client Protocol](https://agentclientprotocol.com) 运行。任务第一轮出错时，如果可以自动换模型，主管会试下一个。ZCode 和 Qwen Code 不会自动接手其他 Agent 的任务。如果它们无法启动或恢复任务，AgentHerd 会停下来，不会把你的任务和历史对话转交给其他 Agent。
 
 先登录 ZCode，再用 `npm install -g zcode-acp-server` 安装桥。用 `/run zcode <dir> <task>` 可以直接跑，不用给 AgentHerd 配模型服务；也可以给主管配好模型，再请它用 ZCode 跑。AgentHerd 会确认会话处于 `build` 模式，并处理 ZCode 转来的审批请求。实测 ZCode 的内置读取工具（包括读取工作区外的文件）和 `ls`、`echo` 这类无害命令不会向 AgentHerd 请求审批。测试环境和覆盖范围见 [ZCode 验证记录](openspec/changes/support-zcode-acp/evidence/qualification.md)。
+
+先在 `qwen` 里配好账号和模型。用 `/run qwen <dir> <task>` 可以直接跑，也可以对主管说「用 Qwen Code 查一下今天南京的天气」（可简称 Qwen）。要继续任务，直接回复任务通知，或对主管说「继续 <任务 ID>」。任务还开着时，你也可以自己用 `/relay <task>` 接通它。
 
 ## 开始使用
 

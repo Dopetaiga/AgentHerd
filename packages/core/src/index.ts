@@ -237,6 +237,12 @@ export {
 } from "./outside-actions.ts";
 export { OWNER_TEXT_MAX } from "./owner-commands.ts";
 export {
+  type OwnerAgent,
+  ownerAgentName,
+  QWEN_PROFILE,
+  requiresOwnerRequest,
+} from "./owner-request.ts";
+export {
   ACK_WORDS_MAX,
   cutWords,
   fitsOwner,

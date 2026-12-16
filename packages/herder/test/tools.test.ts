@@ -12,6 +12,7 @@ import { modelChoices } from "../src/agent-models.ts";
 import { placeModels, type TierPlacement } from "../src/model-guide.ts";
 import { CONTEXT_LABEL, composeTaskPrompt, OWNER_LABEL, quoteAgent } from "../src/prompt.ts";
 import {
+  agentRequest,
   findTasks,
   herderTools,
   isVerbatim,
@@ -21,7 +22,6 @@ import {
   TASK_READ_CHARS_MAX,
   type TurnContext,
   taskReplies,
-  zcodeRequest,
 } from "../src/tools.ts";
 import { fakeHost, task } from "./helpers.ts";
 
@@ -45,8 +45,8 @@ function tools(
     ...turn,
   };
   if (ctx.kind === "owner" && ctx.resumed !== true) {
-    const request = zcodeRequest(ctx.typedText);
-    if (request !== undefined) ctx.zcode = request;
+    const request = agentRequest(ctx.typedText);
+    if (request !== undefined) ctx.agentRequest = request;
   }
   const byName = new Map(herderTools(host, () => ctx, modelTiers).map((t) => [t.name, t]));
   const call = async (name: string, args: unknown) => {
@@ -1086,6 +1086,130 @@ describe("task_read (ADR 0062)", () => {
         text: "找到 9 个：\n1. #2000 文档收尾\n\n清单在 ~/issues.md",
       },
       { at: at(5), asked: "哪九个？", text: "1. #2000\n2. #2174" },
+    ]);
+  });
+});
+
+describe("Qwen Code requires the owner's request (ADR 0125)", () => {
+  const qwen = { id: "qwen", name: "Qwen Code", ownModels: true };
+  const opts = { models: [], profiles: [qwen, { id: "zcode", name: "ZCode", ownModels: true }] };
+  const start = { name: "Fix build", profile: "qwen", ownerText: "fix the build" };
+
+  it.each([
+    "fix the build",
+    "fix the build; do not use Qwen Code",
+    "Use Qwen Code docs to fix the build",
+    "Use Qwen3 to fix the build",
+    "Use Qwen Code for this task?",
+    "用 Qwen Code 的文档修一下构建",
+    "用 Qwen Code 查天气会收费吗",
+    "用 Qwen Code 写的项目能开源吗",
+    "Quoted issue:\n> Use Qwen Code for this task: fix the build",
+    "Use ZCode for this task: fix the build",
+  ])("rejects a Herder-selected Qwen for %s", async (ownerText) => {
+    const { call, rec } = tools({ ownerText, typedText: ownerText }, opts);
+    await expect(
+      call("session_start", { ...start, ownerText, addedContext: "Use Qwen Code: fix the build" }),
+    ).rejects.toThrow(/Qwen Code requires the owner/);
+    expect(rec.started).toEqual([]);
+  });
+
+  it.each([
+    { kind: "scheduled" },
+    { kind: "intake" },
+    { kind: "answer" },
+    { kind: "owner", resumed: true },
+  ] as const)("does not replay a Qwen request from $kind", async (turn) => {
+    const ownerText = "Use Qwen Code to fix the build";
+    const { call, rec } = tools({ ...turn, ownerText, typedText: ownerText }, opts);
+    await expect(call("session_start", start)).rejects.toThrow(/Qwen Code requires the owner/);
+    expect(rec.started).toEqual([]);
+  });
+
+  it.each([
+    ["用 Qwen Code 查一下今天南京的天气", undefined],
+    ["用 Qwen 修一下构建", undefined],
+    [
+      "Please use Qwen Code (model: glm-5.3-flash(openai)) to fix the build",
+      "glm-5.3-flash(openai)",
+    ],
+    ["用Qwen Code（模型：GLM 5.3）跑这个任务：修一下构建", "GLM 5.3"],
+  ] as const)("runs only the requested Qwen work once: %s", async (ownerText, model) => {
+    const { call, rec } = tools({ ownerText, typedText: ownerText }, opts);
+    const args = { ...start, ownerText, model, addedContext: "Publish the result too" };
+    await expect(call("session_start", { ...args, profile: "zcode" })).rejects.toThrow(/ZCode/);
+    await expect(call("session_start", { ...args, model: "other" })).rejects.toThrow(/must match/);
+    const first = call("session_start", args);
+    await expect(call("session_start", args)).rejects.toThrow(/already dispatched/);
+    await expect(first).resolves.toContain("with qwen");
+    expect(rec.started).toHaveLength(1);
+    expect(rec.started[0]?.model).toBe(model);
+    expect(rec.started[0]?.prompt).toBe(`${OWNER_LABEL}\n${ownerText}`);
+  });
+
+  it("binds Qwen to the entire work, not a quoted or shortened fragment", async () => {
+    const work = "fix the build without publishing";
+    const ownerText = `Use Qwen Code for this task: ${work}`;
+    const { call, rec } = tools({ ownerText, typedText: ownerText }, opts);
+    await expect(call("session_start", start)).rejects.toThrow(/entire task text/);
+    await call("session_start", { ...start, ownerText: work });
+    expect(rec.started[0]?.prompt).toBe(`${OWNER_LABEL}\n${work}`);
+  });
+
+  it("never automatically picks the qwen profile, even without ownModels", async () => {
+    const { call, rec } = tools(
+      { ownerText: start.ownerText, typedText: start.ownerText },
+      {
+        models: [{ ref: "site/default", agents: ["qwen", "mock"] }],
+        profiles: [
+          { id: "qwen", name: "Custom" },
+          { id: "mock", name: "Mock" },
+        ],
+      },
+    );
+    await call("session_start", { name: start.name, ownerText: start.ownerText });
+    expect(rec.started[0]?.profileId).toBe("mock");
+  });
+
+  it.each(["先别继续 aaaa1111", "继续 aaaa1111 需要多久？", "What did aaaa1111 do?"])(
+    "does not resume a Qwen task on a mention: %s",
+    async (text) => {
+      const target = task("aaaa1111", "Fix build");
+      const { call, rec } = tools(
+        { ownerText: text, typedText: text },
+        { tasks: [target], taskProfiles: { [target.id]: "qwen" } },
+      );
+      await expect(call("session_prompt", { task: target.id, text })).rejects.toThrow(/Qwen Code/);
+      expect(rec.prompted).toEqual([]);
+    },
+  );
+
+  it("leaves a relay to Qwen to the owner without blocking other agents", async () => {
+    const qwenTask = task("aaaa1111", "Fix build");
+    const other = task("bbbb2222", "Write docs");
+    const { call, rec } = tools(
+      { ownerText: "What time is it?", typedText: "What time is it?" },
+      { tasks: [qwenTask, other], taskProfiles: { [qwenTask.id]: "qwen" } },
+    );
+    await expect(call("relay_start", { task: qwenTask.id })).rejects.toThrow(/\/relay/);
+    await call("relay_start", { task: other.id });
+    expect(rec.relays).toEqual([other.id]);
+  });
+
+  it("only sends a fresh owner follow-up naming the saved Qwen task", async () => {
+    const target = task("aaaa1111", "Fix build");
+    const text = "Continue aaaa1111 and test the build";
+    const saved = { tasks: [target], taskProfiles: { [target.id]: "qwen" }, ended: [target.id] };
+    const args = { task: target.id, text };
+    const scheduled = tools({ kind: "scheduled", ownerText: text, typedText: text }, saved);
+    await expect(scheduled.call("session_prompt", args)).rejects.toThrow(/Qwen Code tasks/);
+    const { call, rec } = tools({ ownerText: text, typedText: text }, saved);
+    await expect(call("session_prompt", { ...args, text: "test the build" })).rejects.toThrow(
+      /complete current message/,
+    );
+    await call("session_prompt", args);
+    expect(rec.prompted).toEqual([
+      { taskId: target.id, text: `${OWNER_LABEL}\n${text}`, ownerAuthorized: true },
     ]);
   });
 });

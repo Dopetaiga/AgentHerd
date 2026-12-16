@@ -40,12 +40,12 @@ function herdOn(
     script = "turns: []\n",
     closeStaleTasks,
     herder = true,
-    zcode = false,
+    agent,
   }: Partial<{
     script: string;
     closeStaleTasks: boolean;
     herder: boolean;
-    zcode: boolean;
+    agent: { id: string; name: string };
   }> = {},
 ) {
   const channel = new FakeChannel("owner");
@@ -55,7 +55,7 @@ function herdOn(
     channel,
     binding: { channelId: "fake", ownerId: "owner", data: {} },
     mode: "assist",
-    profiles: [zcode ? { ...profile(script), id: "zcode", name: "ZCode" } : profile(script)],
+    profiles: [{ ...profile(script), ...agent }],
     store,
     boardDebounceMs: 10,
     ...(herder
@@ -87,10 +87,11 @@ async function until(check: () => boolean, ms = 5000): Promise<void> {
 const AT = "2026-11-06T01:00:00.000Z";
 
 /** What a crash leaves behind: sessions and tasks still running, a relay. */
-function crashedStore(zcode = false): Store {
+function crashedStore(agent?: { id: string; name: string }): Store {
   const store = Store.open(":memory:");
   const running = (id: string, title: string, stage: Stage, at: string) => {
-    const profileId = zcode && id === "busy-1" ? "zcode" : "mock";
+    const saved = id === "busy-1" ? agent : undefined;
+    const profileId = saved?.id ?? "mock";
     store.upsertSession({
       id,
       profileId,
@@ -104,7 +105,7 @@ function crashedStore(zcode = false): Store {
         id,
         title,
         project: "proj",
-        agent: profileId === "zcode" ? "ZCode" : "Mock",
+        agent: saved?.name ?? "Mock",
         stage,
         lastReport: "",
         startedAt: at,
@@ -148,17 +149,24 @@ describe("E2E-RESTART", () => {
     expect(texts(channel)).toEqual([]);
   });
 
-  it("offers direct owner continuation for a cut-off ZCode task, not a generic resume button", async () => {
-    const store = crashedStore(true);
+  it.each([
+    { id: "zcode", name: "ZCode" },
+    { id: "qwen", name: "Qwen Code" },
+  ])("offers direct owner continuation for a cut-off $name task", async (agent) => {
+    const store = crashedStore(agent);
+    const title = "Gmail: Send email";
+    store.actions.start({ taskId: "busy-1", kind: "app", title, at: AT });
     const { channel, herd } = herdOn(store, {
-      zcode: true,
+      agent,
       script: 'agent_version: "0.95.1"\nset_mode: confirm\nturns:\n  - - message: continued\n',
     });
     await herd.start();
     const notice = channel
       .ofKind("text")
-      .find((m) => m.view.text === T.interruptedZCode("Fix the build"));
-    if (notice === undefined) throw new Error("no ZCode continuation notice");
+      .find((message) => message.view.text.includes(`${agent.name} 任务「Fix the build」`));
+    if (notice === undefined) throw new Error(`no ${agent.name} continuation notice`);
+    expect(notice.view.text).toContain(T.unsureLine(title));
+    expect(store.actions.untold("busy-1", "owner")).toEqual([]);
     expect(channel.ofKind("ask")[0]?.view.text).not.toContain("Fix the build");
     expect(herd.openTasks()).toEqual([]);
     await channel.reply(notice.ref, "Continue the build");
