@@ -243,19 +243,24 @@ describe("clean task publish", () => {
     expect(at(remote, "rev-parse", "task")).toBe(ws.startHead);
   });
 
-  it.each(["before", "after"])("excludes owner changes copied in %s the turn", async (when) => {
-    const ws = await spaces.create(taskId, project);
-    writeFileSync(join(project, "owner.txt"), "owner only\n");
-    writeFileSync(join(ws.cwd, "task.txt"), "task only\n");
-    if (when === "before") await spaces.beforeTurn(ws, taskId);
-    else await spaces.afterTurn(ws, taskId);
-    expect(read(join(ws.cwd, "owner.txt"))).toBe("owner only\n");
-    expect(await spaces.publish(ws, options(ws.cwd))).toMatchObject({
-      kind: "pushed",
-      files: ["task.txt"],
-    });
-    expect(remoteFiles()).not.toContain("owner.txt");
-  });
+  // Each sync and publish starts many Git processes; these take 5–9 s on Windows.
+  it.each(["before", "after"])(
+    "excludes owner changes copied in %s the turn",
+    { timeout: 20_000 },
+    async (when) => {
+      const ws = await spaces.create(taskId, project);
+      writeFileSync(join(project, "owner.txt"), "owner only\n");
+      writeFileSync(join(ws.cwd, "task.txt"), "task only\n");
+      if (when === "before") await spaces.beforeTurn(ws, taskId);
+      else await spaces.afterTurn(ws, taskId);
+      expect(read(join(ws.cwd, "owner.txt"))).toBe("owner only\n");
+      expect(await spaces.publish(ws, options(ws.cwd))).toMatchObject({
+        kind: "pushed",
+        files: ["task.txt"],
+      });
+      expect(remoteFiles()).not.toContain("owner.txt");
+    },
+  );
 
   it("publishes a deletion and fast-forwards a repeat publish", { timeout: 20_000 }, async () => {
     const ws = await spaces.create(taskId, project);
@@ -277,7 +282,9 @@ describe("clean task publish", () => {
     expect(remoteFiles()).toEqual([".gitignore", "a.txt", "c.txt"]);
   });
 
-  it("fast-forwards a repeat publish that reverts the last task change", async () => {
+  it("fast-forwards a repeat publish that reverts the last task change", {
+    timeout: 20_000,
+  }, async () => {
     const ws = await spaces.create(taskId, project);
     writeFileSync(join(ws.cwd, "task.txt"), "task edit\n");
     expect(await spaces.publish(ws, options(ws.cwd))).toMatchObject({

@@ -195,7 +195,8 @@ describe("E2E-RESTART", () => {
     expect(store.getState(INTERRUPTED_STATE)).toEqual(["busy-1"]);
   });
 
-  it("stopping with a task still working tells the owner first", async () => {
+  // Windows shutdown can use the 3 s close grace, taskkill and the delayed channel sends.
+  it("stopping with a task still working tells the owner first", { timeout: 15_000 }, async () => {
     const store = Store.open(":memory:");
     const first = herdOn(store, { script: "turns:\n  - - sleep: 60000\n" });
     await first.herd.start();
