@@ -445,7 +445,7 @@ export class MemoryStore {
       .map(toRow);
   }
 
-  /** Recently forgotten entries, in removal order even when several share a timestamp. */
+  /** Removal IDs follow write order even if the clock moves back. Older rows without one come last. */
   recentlyForgotten(limit: number): MemoryRow[] {
     return this.db
       .prepare(
@@ -455,7 +455,7 @@ export class MemoryStore {
            WHERE op = 'remove' GROUP BY memory_id
          ) ON memory_id = memories.id
          WHERE status = 'deleted'
-         ORDER BY updated_at DESC, removed DESC, memories.rowid DESC LIMIT ?`,
+         ORDER BY removed DESC NULLS LAST, updated_at DESC, memories.rowid DESC LIMIT ?`,
       )
       .all(limit)
       .map(toRow);

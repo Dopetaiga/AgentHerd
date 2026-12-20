@@ -34,6 +34,23 @@ function clocked(start: string): { m: MemoryStore; set: (iso: string) => void; a
 }
 
 describe("MemoryStore", () => {
+  it("keeps the last removal first in a full list after the clock moves back", () => {
+    const { m, set } = clocked("2026-11-01T12:00:00Z");
+    const { ids } = m.write(
+      Array.from({ length: 21 }, (_, i) => ({
+        op: "add" as const,
+        kind: "person" as const,
+        abstract: `Contact ${i}`,
+      })),
+      herder,
+    );
+    set("2026-11-01T12:01:00Z");
+    for (const id of ids.slice(0, 20)) m.setStatus(id, "deleted");
+    set("2026-11-01T12:00:59Z");
+    m.setStatus(ids[20] as string, "deleted");
+    expect(m.recentlyForgotten(20).map((row) => row.id)).toEqual(ids.slice(1).reverse());
+  });
+
   it("orders removals within one millisecond and counts a second removal only once", () => {
     const { m } = clocked("2026-11-01T12:00:00Z");
     const { ids } = m.write(
