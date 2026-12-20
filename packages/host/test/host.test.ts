@@ -106,6 +106,29 @@ describe("Host", () => {
     expect(redact).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps a newly forgotten old entry first in the last 20, so the owner can restore it", async () => {
+    const { home, host } = makeHost(true);
+    const db = Store.open(join(home, "herd.db"));
+    const { ids } = db.memory.write(
+      Array.from({ length: 21 }, (_, i) => ({
+        op: "add" as const,
+        kind: "person" as const,
+        abstract: `Contact ${i}`,
+      })),
+      { actor: "herder", source: "said" },
+    );
+    db.close();
+    await host.start();
+    const oldest = ids[0] as string;
+    for (const id of ids.slice(1)) host.forgetMemory(id);
+    const view = host.forgetMemory(oldest);
+    expect(view.deleted).toHaveLength(20);
+    expect(view.deleted[0]?.id).toBe(oldest);
+    const restored = host.restoreMemory(oldest);
+    expect(restored.entries.map((e) => e.id)).toEqual([oldest]);
+    expect(restored.deleted.map((e) => e.id)).toEqual(ids.slice(1).reverse());
+  });
+
   it("checks configured dream hours in local time, including midnight", () => {
     const at = (hours: number, minutes: number) => new Date(2026, 10, 25, hours, minutes);
     expect(inDreamQuietHours("22:30-07:45", at(22, 30))).toBe(true);
