@@ -28,10 +28,9 @@ export function createModelFetch(env: ProxyEnv): typeof fetch {
   let dispatcher: EnvHttpProxyAgent;
   try {
     dispatcher = new EnvHttpProxyAgent({
-      // Undici sends hostnames to SOCKS5 but only accepts the socks5: spelling.
-      // Empty strings keep it from reading a second proxy from process.env.
-      httpProxy: httpProxy?.replace(/^socks5h:/i, "socks5:") ?? "",
-      httpsProxy: httpsProxy?.replace(/^socks5h:/i, "socks5:") ?? "",
+      // Empty strings keep Undici from reading a second proxy from process.env.
+      httpProxy: proxyUrl(httpProxy),
+      httpsProxy: proxyUrl(httpsProxy),
       noProxy: direct(proxyValue(env, "no_proxy") ?? proxyValue(env, "NO_PROXY")),
     });
   } catch {
@@ -40,6 +39,14 @@ export function createModelFetch(env: ProxyEnv): typeof fetch {
   }
   return ((input: string | URL | Request, init?: RequestInit) =>
     proxyFetch(input as never, { ...init, dispatcher } as never)) as typeof fetch;
+}
+
+function proxyUrl(value: string | undefined): string {
+  if (value === undefined) return "";
+  // Undici resolves hostnames at the SOCKS5 proxy. URL accepts hostless SOCKS URLs.
+  const url = new URL(value.replace(/^socks5h:/i, "socks5:"));
+  if (!url.hostname) throw new Error("Missing proxy host");
+  return url.href;
 }
 
 function proxyValue(env: ProxyEnv, key: string): string | undefined {

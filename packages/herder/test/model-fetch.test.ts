@@ -29,6 +29,52 @@ async function proxyRecording(tunnels: string[]): Promise<number> {
   return (server.address() as AddressInfo).port;
 }
 
+/** Record complete SOCKS frames. Only the authenticated HTTP test needs a working tunnel. */
+async function socksProxy(authenticate: boolean) {
+  const auth: Buffer[] = [];
+  const requests: Buffer[] = [];
+  const server = createTcpServer((socket) => {
+    let stage = "greeting";
+    let pending = Buffer.alloc(0);
+    socket.on("data", (chunk) => {
+      pending = Buffer.concat([pending, chunk]);
+      if (stage === "greeting") {
+        if (pending.length < 2 || pending.length < 2 + pending.readUInt8(1)) return;
+        stage = authenticate ? "auth" : "connect";
+        socket.write(Buffer.from([5, authenticate ? 2 : 0]));
+      } else if (stage === "auth") {
+        if (pending.length < 2) return;
+        const passwordLengthOffset = 2 + pending.readUInt8(1);
+        if (
+          pending.length <= passwordLengthOffset ||
+          pending.length < passwordLengthOffset + 1 + pending.readUInt8(passwordLengthOffset)
+        ) {
+          return;
+        }
+        auth.push(pending);
+        stage = "connect";
+        socket.write(Buffer.from([1, 0]));
+      } else if (stage === "connect") {
+        if (pending.length < 5) return;
+        const size = pending[3] === 3 ? 1 + pending.readUInt8(4) : pending[3] === 4 ? 16 : 4;
+        if (pending.length < 4 + size + 2) return;
+        requests.push(pending);
+        stage = "http";
+        const reply = Buffer.from([5, authenticate ? 0 : 5, 0, 1, 0, 0, 0, 0, 0, 0]);
+        if (authenticate) socket.write(reply);
+        else socket.end(reply);
+      } else {
+        if (!pending.includes("\r\n\r\n")) return;
+        socket.end("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+      }
+      pending = Buffer.alloc(0);
+    });
+  });
+  open.push(server);
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  return { port: (server.address() as AddressInfo).port, auth, requests };
+}
+
 describe("model requests and the system proxy (ADR 0098)", () => {
   it("is the plain fetch when there is no proxy", () => {
     expect(createModelFetch({})).toBe(fetch);
@@ -45,36 +91,40 @@ describe("model requests and the system proxy (ADR 0098)", () => {
   it.each(["http_proxy", "HTTPS_PROXY"])(
     "sends the hostname to a socks5h proxy via %s",
     async (key) => {
-      const hosts: string[] = [];
-      const server = createTcpServer((socket) => {
-        // Accept SOCKS5 without authentication, record the domain and refuse the tunnel.
-        let greeting = true;
-        let pending = Buffer.alloc(0);
-        socket.on("data", (chunk) => {
-          pending = Buffer.concat([pending, chunk]);
-          if (greeting) {
-            if (pending.length < 2 || pending.length < 2 + pending.readUInt8(1)) return;
-            pending = pending.subarray(2 + pending.readUInt8(1));
-            greeting = false;
-            socket.write(Buffer.from([5, 0]));
-          }
-          if (pending.length < 5) return;
-          if (pending[3] !== 3) {
-            socket.end();
-            return;
-          }
-          const end = 5 + pending.readUInt8(4);
-          if (pending.length < end + 2) return;
-          hosts.push(pending.toString("ascii", 5, end));
-          socket.end(Buffer.from([5, 5, 0, 1, 0, 0, 0, 0, 0, 0]));
-        });
-      });
-      open.push(server);
-      await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-      const port = (server.address() as AddressInfo).port;
-      const doFetch = createModelFetch({ [key]: `socks5h://127.0.0.1:${port}` });
+      const proxy = await socksProxy(false);
+      const doFetch = createModelFetch({ [key]: `socks5h://127.0.0.1:${proxy.port}` });
       await expect(doFetch("https://model.invalid/v1/models")).rejects.toThrow();
-      expect(hosts).toEqual(["model.invalid"]);
+      expect(proxy.requests).toEqual([
+        Buffer.from("\x05\x01\x00\x03\x0dmodel.invalid\x01\xbb", "latin1"),
+      ]);
+    },
+  );
+
+  it("decodes SOCKS credentials once before authentication", async () => {
+    const proxy = await socksProxy(true);
+    const doFetch = createModelFetch({
+      HTTP_PROXY: `socks5h://a%3Ab:p%40%2521@127.0.0.1:${proxy.port}`,
+    });
+    const response = await doFetch("http://model.invalid/v1/models");
+    expect(await response.text()).toBe("ok");
+    expect(proxy.auth).toEqual([Buffer.from("\x01\x03a:b\x05p@%21")]);
+  });
+
+  it("sends an IPv6 literal as a 16-byte SOCKS address", async () => {
+    const proxy = await socksProxy(false);
+    const doFetch = createModelFetch({ HTTP_PROXY: `socks5h://127.0.0.1:${proxy.port}` });
+    await expect(doFetch("https://[2001:db8::1]/v1/models")).rejects.toThrow();
+    expect(proxy.requests).toEqual([
+      Buffer.from("0501000420010db800000000000000000000000101bb", "hex"),
+    ]);
+  });
+
+  it.each(["socks5h://", "socks5h:///path", "socks5://"])(
+    "rejects a missing proxy host in %s before dispatch",
+    (url) => {
+      expect(() => createModelFetch({ HTTPS_PROXY: url })).toThrow(
+        "Invalid model proxy configuration. Check HTTP_PROXY and HTTPS_PROXY.",
+      );
     },
   );
 
