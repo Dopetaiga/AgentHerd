@@ -445,6 +445,22 @@ export class MemoryStore {
       .map(toRow);
   }
 
+  /** Recently forgotten entries, in removal order even when several share a timestamp. */
+  recentlyForgotten(limit: number): MemoryRow[] {
+    return this.db
+      .prepare(
+        `SELECT ${COLUMNS} FROM memories
+         LEFT JOIN (
+           SELECT memory_id, MAX(id) AS removed FROM memory_revisions
+           WHERE op = 'remove' GROUP BY memory_id
+         ) ON memory_id = memories.id
+         WHERE status = 'deleted'
+         ORDER BY updated_at DESC, removed DESC, memories.rowid DESC LIMIT ?`,
+      )
+      .all(limit)
+      .map(toRow);
+  }
+
   /** Characters of `abstract` the active entries of a resident kind hold. */
   used(kind: ResidentKind): number {
     return this.list({ kinds: [kind] }).reduce((n, r) => n + r.abstract.length, 0);

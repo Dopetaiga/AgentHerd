@@ -34,6 +34,25 @@ function clocked(start: string): { m: MemoryStore; set: (iso: string) => void; a
 }
 
 describe("MemoryStore", () => {
+  it("orders removals within one millisecond and counts a second removal only once", () => {
+    const { m } = clocked("2026-11-01T12:00:00Z");
+    const { ids } = m.write(
+      [
+        { op: "add", kind: "person", abstract: "First" },
+        { op: "add", kind: "person", abstract: "Second" },
+      ],
+      herder,
+    );
+    const first = ids[0] as string;
+    const second = ids[1] as string;
+    m.setStatus(second, "deleted");
+    m.write([{ op: "remove", id: first }], herder);
+    expect(m.recentlyForgotten(2).map((row) => row.id)).toEqual([first, second]);
+    m.setStatus(second, "active");
+    m.setStatus(second, "deleted");
+    expect(m.recentlyForgotten(3).map((row) => row.id)).toEqual([second, first]);
+  });
+
   it("adds, replaces by superseding, removes, and keeps every change", () => {
     const store = Store.open(":memory:");
     const m = store.memory;
