@@ -65,10 +65,13 @@ Click the pet in the corner of your screen to tell the Herder what you want. The
 | DeepSeek Harness | Your own DSH desktop app, only when you ask for it | The models you set up in DSH |
 | ZCode | Your own `zcode-acp` bridge (`zcode-acp-server` 0.95.1+), only when you ask for it | The models of your ZCode account |
 | Qwen Code | Your own `qwen` (npm `@qwen-code/qwen-code`), only when you ask for it | The model you set up in Qwen Code |
+| Oh My Pi | Your own `omp`, only when you ask for it | The model you set up in Oh My Pi |
 
-They all speak [Agent Client Protocol](https://agentclientprotocol.com). When a task is eligible for automatic fallback after a first-turn failure, the Herder tries the next model. ZCode and Qwen Code never take over other agents' tasks. If either fails to start or reopen a task, AgentHerd stops instead of sending your work and history to another agent.
+They all speak [Agent Client Protocol](https://agentclientprotocol.com). When a task is eligible for automatic fallback after a first-turn failure, the Herder tries the next model. ZCode, Qwen Code and Oh My Pi never take over other agents' tasks. If one fails to start or reopen a task, AgentHerd stops instead of sending your work and history to another agent.
 
 To use ZCode, sign in to ZCode and install the bridge with `npm install -g zcode-acp-server`. Start with `/run zcode <dir> <task>`, which needs no AgentHerd model service, or name ZCode in a request to a Herder with a configured model. AgentHerd verifies `build` mode and handles the approval requests ZCode forwards. ZCode's built-in reads, including reads outside the workspace, and harmless commands such as `ls` and `echo` were observed to run without asking AgentHerd. See the [ZCode evidence record](openspec/changes/support-zcode-acp/evidence/qualification.md) for the tested setup and limits.
+
+To use Oh My Pi, set up `omp` on your PATH or set `AGENTHERD_OMP` to its executable. Start with `/run omp <dir> <task>` or say `Use Oh My Pi to fix the build`. The profile enables only read, glob, grep and bash. File changes use shell commands. MCP is disabled.
 
 To use Qwen Code, set up your account and model in `qwen`. Start with `/run qwen <dir> <task>` or tell the Herder `Use Qwen Code for this task: fix the build` (`Qwen` also works). To continue, reply to the task's notice or tell the Herder `Continue <task ID>`. For an open task, you can start a relay yourself with `/relay <task>`.
 

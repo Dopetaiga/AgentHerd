@@ -53,6 +53,7 @@ export interface AgentDef {
   homeBins?: readonly string[];
   /** Signs in and picks models itself (AgentProfile.ownModels, ADR 0104). */
   ownModels?: boolean;
+  mcp?: false;
   /**
    * The permission mode AgentHerd establishes and verifies before the first prompt of a new or
    * restored session (ZCode, ADR 0112). The task does not start without that confirmation.
@@ -328,6 +329,25 @@ export const AGENTS: AgentDef[] = [
     env: {},
     ownModels: true,
   },
+  {
+    id: "omp",
+    name: "Oh My Pi",
+    envVar: "AGENTHERD_OMP",
+    systemNames: ["omp"],
+    // OMP 19.4.8 sends shell writes through ACP but denies the write tool locally (ADR 0126).
+    acpArgs: [
+      "--mode",
+      "acp",
+      "--approval-mode",
+      "always-ask",
+      "--no-tools",
+      "--tools",
+      "read,glob,grep,bash",
+    ],
+    env: {},
+    ownModels: true,
+    mcp: false,
+  },
 ];
 
 export function agentDef(id: string): AgentDef | undefined {
@@ -356,6 +376,7 @@ export function agentProfile(
     env: { ...(script ? nodeEnv() : {}), ...def.env, ...extraEnv },
     exporter: null,
     ...(def.ownModels === true ? { ownModels: true } : {}),
+    ...(def.mcp === false ? { mcp: false } : {}),
     ...(def.mode !== undefined ? { mode: def.mode } : {}),
     ...(def.minBridgeVersion === undefined ? {} : { minBridgeVersion: def.minBridgeVersion }),
   };

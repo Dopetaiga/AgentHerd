@@ -10,7 +10,8 @@ Applied ADRs: [0003](../adr/0003-herder-on-pi-agent-core.md), [0007](../adr/0007
 [0114](../adr/0114-the-owner-sets-each-connection-action.md),
 [0115](../adr/0115-outside-actions-are-recorded.md),
 [0116](../adr/0116-the-herders-answers-name-their-sources.md),
-[0125](../adr/0125-qwen-code-the-owners-own-install.md).
+[0125](../adr/0125-qwen-code-the-owners-own-install.md),
+[0126](../adr/0126-oh-my-pi.md).
 
 AgentHerd has three roles:
 
@@ -79,7 +80,8 @@ Images in a message go the same way as its text; how the Herder and agents get t
    question with a suggested answer. An agent the owner must name (its own sign-in and models:
    Antigravity, [ADR 0104](../adr/0104-antigravity-the-owners-own-agy.md); ZCode,
    [ADR 0112](../adr/0112-zcode-the-owners-own-account-behind-zcode-acp.md); Qwen Code,
-   [ADR 0125](../adr/0125-qwen-code-the-owners-own-install.md)) runs only on the
+   [ADR 0125](../adr/0125-qwen-code-the-owners-own-install.md) and Oh My Pi,
+   [ADR 0126](../adr/0126-oh-my-pi.md)) runs only on the
    owner's explicit selection. The Herder passes the owner's work and, if requested, the agent's
    own model name. Otherwise the Herder's configured model reads the request and the agent runs
    on its own default. The Herder never picks such an agent by itself, even if it is the only
@@ -89,9 +91,10 @@ Images in a message go the same way as its text; how the Herder and agents get t
 6. **Start:** `session/new` in the project directory, then the prompt (below). The board gets a
    new row.
 
-For ZCode and Qwen Code, a fresh owner message must begin with an explicit selection and include
+For ZCode, Qwen Code and Oh My Pi, a fresh owner message must begin with an explicit selection and include
 the work, for example `Use ZCode for this task: …`, `Use Qwen Code for this task: fix the build`
-or `用 Qwen Code 查一下今天南京的天气`. `Qwen` is short for `Qwen Code`. To choose a model, put
+or `用 Qwen Code 查一下今天南京的天气`. `Qwen` is short for `Qwen Code`.
+Use `用 omp 修复构建` or `Use Oh My Pi to fix the build` for Oh My Pi. To choose a model, put
 `(model: NAME)` after the agent's name. The Herder can send the full message or the complete
 task text once, only to that agent and with the owner's model choice.
 If a folder confirmation is needed, AgentHerd sends a dedicated folder question for that agent with
@@ -99,12 +102,12 @@ real directory choices. Only the immediate owner answer to that matching card ca
 original authorization forward, and only for the selected folder. An ordinary Herder question
 cannot carry it, even if it lists directories. Unrelated turns invalidate it; answer text,
 quoted content, tool arguments and replayed messages cannot grant permission. The owner can also
-start directly with `/run zcode <dir> <task>` or `/run qwen <dir> <task>` without a Herder model.
+start directly with `/run zcode <dir> <task>`, `/run qwen <dir> <task>` or `/run omp <dir> <task>` without a Herder model.
 
-To continue or reopen either agent through the Herder, a fresh typed owner message must identify
-one saved task by title, full ID or eight-character ID. For Qwen Code it must begin with
+To continue or reopen any of these agents through the Herder, a fresh typed owner message must identify
+one saved task by title, full ID or eight-character ID. For Qwen Code and Oh My Pi it must begin with
 `Continue`, `Resume` or `继续`. The Herder can send that whole message, not a rewrite. Timers,
-intake and PR watches cannot dispatch work to either agent. A PR watch can still inform the owner.
+intake and PR watches cannot dispatch work to any of these agents. A PR watch can still inform the owner.
 The owner can reply directly to a task's notice instead of going through the Herder.
 
 ### Verbatim rule
@@ -133,7 +136,7 @@ The Herder may add, never rewrite.
 
 - Start: the owner asks the Herder ("put me through to the login fix") or picks a task on the
   board. If the request matches more than one task, the Herder asks with buttons.
-  For Qwen Code, the Herder cannot start a relay. The owner can use `/relay <task>` directly.
+  For Qwen Code and Oh My Pi, the Herder cannot start a relay. The owner can use `/relay <task>` directly.
 - During a relay, direct messages go to the session without the Herder. Agent messages come
   back with a task-name prefix. Items and reports from other tasks still arrive, each labeled
   with its task.
@@ -221,7 +224,7 @@ later task gets and which counts as the owner allowing that step.
   session, other agents get the earlier conversation as text ([ADR 0039](../adr/0039-tasks-kept-and-continued.md)).
 - Tasks cut off by a stop or crash are not restarted on their own: after the restart the Herder
   asks the owner with buttons whether to continue them ([ADR 0040](../adr/0040-ask-before-continuing-cut-off-tasks.md)).
-  ZCode and Qwen Code tasks get individual notices instead. The owner can reply to continue
+  ZCode, Qwen Code and Oh My Pi tasks get individual notices instead. The owner can reply to continue
   the task on the same agent.
   The first prompt a cut-off task gets tells it to look at the files, git and its pull requests
   before it goes on and not to do again what is done (ADR 0062). Outside steps nobody saw end are

@@ -12,6 +12,7 @@ import {
   NOTICE_LEVELS,
   type NoticeKind,
   type NoticeLevel,
+  OMP_PROFILE,
   type OwnerAgent,
   type OwnerImage,
   ownerAgentName,
@@ -171,11 +172,13 @@ export function agentRequest(text: string): AgentRequest | undefined {
   const message = text.trim();
   const opening = message.split(/[\r\n\u2028\u2029]/, 1)[0] ?? "";
   const prefix =
-    /^(?:(?:please[ \t]+)?use[ \t]+|(?:请[ \t]*)?用[ \t]*)(zcode|qwen(?:[ \t]*code)?)\b/i.exec(
+    /^(?:(?:please[ \t]+)?use[ \t]+|(?:请[ \t]*)?用[ \t]*)(zcode|qwen(?:[ \t]*code)?|omp|oh[ \t]+my[ \t]+pi)\b/i.exec(
       opening,
     );
   if (prefix === null) return undefined;
-  const profile = prefix[1]?.toLowerCase() === ZCODE_PROFILE ? ZCODE_PROFILE : QWEN_PROFILE;
+  const name = prefix[1]?.toLowerCase();
+  const profile =
+    name === ZCODE_PROFILE ? ZCODE_PROFILE : name?.startsWith("qwen") ? QWEN_PROFILE : OMP_PROFILE;
   const rest = opening.slice(prefix[0].length);
   const clause =
     /^[ \t]*(?:\(model:[ \t]*([^()]+(?:\([^()]+\))?)\)|（模型：[ \t]*([^（）]+)）)/i.exec(rest);
@@ -191,7 +194,7 @@ export function agentRequest(text: string): AgentRequest | undefined {
       afterModel,
     );
   const query =
-    profile === QWEN_PROFILE ? /^[ \t]*(?:来[ \t]*)?(?=查|看|读)/.exec(afterModel) : null;
+    profile !== ZCODE_PROFILE ? /^[ \t]*(?:来[ \t]*)?(?=查|看|读)/.exec(afterModel) : null;
   const start = framed ?? (isQuestion(afterModel) ? null : (action ?? query));
   if (start === null) return undefined;
   const work = message.slice(opening.length - afterModel.length + start[0].length).trim();
@@ -483,7 +486,7 @@ const sessionStartSchema = obj({
   profile: opt(
     str({
       description:
-        'Only when the owner names an agent (pi, codex, claude for Claude Code, antigravity for Antigravity, also when they ask for Gemini or agy; dsh for DSH or DeepSeek Harness). For zcode or qwen, the owner must start their own message with a direct instruction like "Use ZCode for this task: …" or "用 Qwen Code 修一下构建". Omit otherwise: AgentHerd picks the agent from the model and `hard`.',
+        'Only when the owner names an agent (pi, codex, claude for Claude Code, antigravity for Antigravity, also when they ask for Gemini or agy; dsh for DSH or DeepSeek Harness). For zcode, qwen or omp, the owner must start their own message with a direct instruction like "Use ZCode for this task: …" or "用 Qwen Code 修一下构建". Omit otherwise: AgentHerd picks the agent from the model and `hard`.',
     }),
   ),
   name: str({
@@ -492,7 +495,7 @@ const sessionStartSchema = obj({
   }),
   ownerText: str({
     description:
-      "The owner's request, copied exactly from their message. For ZCode or Qwen Code, copy the full original message or its entire task text; never include a button answer.",
+      "The owner's request, copied exactly from their message. For ZCode, Qwen Code or Oh My Pi, copy the full original message or its entire task text; never include a button answer.",
   }),
   addedContext: opt(str({ description: "Anything you add, sent below the owner's words" })),
   hard: opt(
@@ -504,7 +507,7 @@ const sessionStartSchema = obj({
   model: opt(
     str({
       description:
-        'Model name from session_list (e.g. deepseek-v4-pro); AgentHerd uses the first service offering it that answers. service/model picks one service. Omit to select from AgentHerd\'s configured models in tier order. For antigravity or dsh, use the native model name only when the owner names one. For zcode or qwen, pass the exact native name from the owner\'s opening instruction, e.g. "Use ZCode (model: GLM 5.3) for this task" or "用 Qwen Code（模型：GLM 5.3）跑这个任务". Otherwise omit for the agent\'s default.',
+        'Model name from session_list (e.g. deepseek-v4-pro); AgentHerd uses the first service offering it that answers. service/model picks one service. Omit to select from AgentHerd\'s configured models in tier order. For antigravity or dsh, use the native model name only when the owner names one. For zcode, qwen or omp, pass the exact native name from the owner\'s opening instruction, e.g. "Use ZCode (model: GLM 5.3) for this task" or "用 Qwen Code（模型：GLM 5.3）跑这个任务". Otherwise omit for the agent\'s default.',
     }),
   ),
   allowed: opt(
@@ -543,6 +546,12 @@ const askSchema = obj({
     bool({
       description:
         "True only to confirm the folder for the current explicit Qwen Code request. Offer only existing directory paths. AgentHerd writes the question.",
+    }),
+  ),
+  confirmOmpFolder: opt(
+    bool({
+      description:
+        "True only to confirm the folder for the current explicit Oh My Pi request. Offer only existing directory paths. AgentHerd writes the question.",
     }),
   ),
 });
@@ -878,7 +887,7 @@ export function herderTools(
             (t.agentRequest !== undefined && t.agentRequest.profile !== profile) ||
             message === "" ||
             args.text.trim() !== message ||
-            (profile === QWEN_PROFILE &&
+            (profile !== ZCODE_PROFILE &&
               (isQuestion(message) ||
                 !/^(?:(?:please\s+)?(?:continue|resume)\s+|请?继续)/i.test(message))) ||
             !namesTask(message, task, host.tasks())
@@ -945,8 +954,10 @@ export function herderTools(
         const task = oneTask(host, args.task);
         const profile = host.taskProfileId?.(task.id);
         if (profile === undefined) throw new Error("cannot verify the task's saved agent profile");
-        if (profile === QWEN_PROFILE) {
-          throw new Error("only the owner can relay to Qwen Code; suggest /relay <task>");
+        if (profile === QWEN_PROFILE || profile === OMP_PROFILE) {
+          throw new Error(
+            `only the owner can relay to ${ownerAgentName(profile)}; suggest /relay <task>`,
+          );
         }
         await host.startRelay(task.id);
         return ok(`relay to ${task.id.slice(0, 8)} started`);
@@ -994,6 +1005,7 @@ export function herderTools(
           options: string[];
           confirmZCodeFolder?: boolean;
           confirmQwenFolder?: boolean;
+          confirmOmpFolder?: boolean;
         },
       ) => {
         const t = turn();
@@ -1005,11 +1017,15 @@ export function herderTools(
         const all = [...options.slice(0, 4), other];
         const folders = new Map<string, string>();
         let question = args.question;
-        if (args.confirmZCodeFolder || args.confirmQwenFolder) {
-          if (args.confirmZCodeFolder && args.confirmQwenFolder) {
+        const confirmations: OwnerAgent[] = [];
+        if (args.confirmZCodeFolder) confirmations.push(ZCODE_PROFILE);
+        if (args.confirmQwenFolder) confirmations.push(QWEN_PROFILE);
+        if (args.confirmOmpFolder) confirmations.push(OMP_PROFILE);
+        const profile = confirmations[0];
+        if (profile !== undefined) {
+          if (confirmations.length > 1) {
             throw new Error("confirm a folder for only one agent");
           }
-          const profile = args.confirmZCodeFolder ? ZCODE_PROFILE : QWEN_PROFILE;
           const agent = ownerAgentName(profile);
           if (request?.profile !== profile)
             throw new Error(`no fresh ${agent} request needs a folder`);
