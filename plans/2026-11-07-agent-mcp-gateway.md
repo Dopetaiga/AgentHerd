@@ -5,7 +5,7 @@
 
 **Goal:** every ACP agent AgentHerd starts gets one stdio MCP server, `agentherd`, whose
 `herd_report` tool sets the task's report (state + summary) on the board. This is PR 1 of
-[docs/spec/09-agent-tools.md](../spec/09-agent-tools.md); Composio apps are PR 2.
+[docs/spec/09-agent-tools.md](../docs/spec/09-agent-tools.md); Composio apps are PR 2.
 
 **Architecture:** the host listens on a local socket (`<home>/run/mcp.sock`, Windows named pipe
 `\\.\pipe\agentherd-mcp-<hash>`). Each task gets a 32-byte token. `session/new` and `session/load`
@@ -17,12 +17,12 @@ JSON-RPC lines both ways. The host hands each message to `Herd.mcp(token, msg)`,
 **Tech stack:** TypeScript (Node strip-types: no parameter properties, no enums), vitest, biome,
 `@agentclientprotocol/sdk` 2.4.0, `node:net`.
 
-**Spec:** [09-agent-tools.md §1–§2, §4–§5](../spec/09-agent-tools.md),
-[ADR 0041](../adr/0041-agent-tools-through-a-local-mcp-gateway.md).
+**Spec:** [09-agent-tools.md §1–§2, §4–§5](../docs/spec/09-agent-tools.md),
+[ADR 0041](../docs/adr/0041-agent-tools-through-a-local-mcp-gateway.md).
 
 ## Global constraints
 
-- No TCP listener ([06-security.md §1](../spec/06-security.md)); socket/pipe only, token per task.
+- No TCP listener ([06-security.md §1](../docs/spec/06-security.md)); socket/pipe only, token per task.
 - No new dependencies.
 - Profiles may opt out with `mcp: false`; Pi (`pi-acp`) ignores `mcpServers` — harmless.
 - Errors inside `tools/call` are tool results with `isError: true`; unknown methods `-32601`.

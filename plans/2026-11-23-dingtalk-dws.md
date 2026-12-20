@@ -1,4 +1,4 @@
-## DingTalk Workspace CLI Connector Implementation Plan
+# DingTalk Workspace CLI Connector Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: load the `subagent-driven-development` skill (recommended) or the `executing-plans` skill with the `skill` tool to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -8,7 +8,8 @@
 
 **Tech Stack:** Node ≥22.18, TypeScript, pnpm 11.18.0, Vitest, Electron, DingTalk Workspace CLI v1.0.69.
 
-**Spec:** [DingTalk office tools in AgentHerd](../specs/2026-11-23-dingtalk-dws-design.md). Read `AGENTS.md`, the repo baseline and glossary, and ADRs 0041 and 0103 first.
+**Spec:** [Agent tools and apps, §3h](../docs/spec/09-agent-tools.md) and
+[ADR 0105](../docs/adr/0105-dingtalk-office-tools-use-dws.md). Read `AGENTS.md`, the repo baseline and glossary, and ADRs 0041 and 0103 first.
 
 ## Global Constraints
 

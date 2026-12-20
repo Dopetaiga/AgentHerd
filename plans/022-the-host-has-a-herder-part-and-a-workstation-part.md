@@ -10,7 +10,7 @@
 ## Status
 
 - Milestone: M3 (one Herder on every device; master document
-  [2026-12-18-one-herder-many-devices-design.md](../docs/specs/2026-12-18-one-herder-many-devices-design.md),
+  [2026-12-18-one-herder-many-devices-design.md](../docs/design/2026-12-18-one-herder-many-devices-design.md),
   decisions D2, D4, D10, D13)
 - Size: L
 - Risk: HIGH (every task's life goes through the new interface; behavior must not change)

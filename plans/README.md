@@ -37,6 +37,15 @@ States: `TODO`, `IN PROGRESS`, `DONE`, `BLOCKED: <reason>`, `REJECTED: <reason>`
 | [022](022-the-host-has-a-herder-part-and-a-workstation-part.md) | The host has a Herder part and a workstation part, with one plain-data interface between them (ADR 0128, proposed) | M3 | L | — | TODO |
 
 M3 is "one Herder on every device": the master document is
-[docs/specs/2026-12-18-one-herder-many-devices-design.md](../docs/specs/2026-12-18-one-herder-many-devices-design.md).
+[docs/design/2026-12-18-one-herder-many-devices-design.md](../docs/design/2026-12-18-one-herder-many-devices-design.md).
 Plans 020–022 are independent; later M3 plans are listed in its roadmap and written when their open
 questions are answered.
+
+## Historical plans
+
+These dated plans record past work. Their checklists describe the original implementation.
+Use the [agent tools spec](../docs/spec/09-agent-tools.md) for current behavior.
+
+- [Agent MCP gateway and herd_report](2026-11-07-agent-mcp-gateway.md)
+- [Composio apps for agents](2026-11-07-composio-apps.md)
+- [DingTalk Workspace CLI connector](2026-11-23-dingtalk-dws.md)
