@@ -11,19 +11,22 @@
 
 - Milestone: M3 (one Herder on every device; master document
   [2026-12-18-one-herder-many-devices-design.md](../docs/design/2026-12-18-one-herder-many-devices-design.md),
-  decision D8)
+  decisions D8 and D9)
 - Size: L
 - Risk: MEDIUM (owner checks and approval sources in the inbox; first run)
 - Depends on: nothing (independent of plans 020 and 022)
 - Planned at: `fa5b784` (main), 2026-12-18
+- Revised at: `c50d627`, 2026-12-20. See [ADR 0127](../docs/adr/0127-the-app-is-agentherds-own-channel.md) (Proposed).
+- [Issue #260](https://github.com/zszz3/AgentHerd/issues/260) covers stage 1 of
+  [Desktop approvals and app accounts](../docs/design/2026-12-20-desktop-approvals-and-app-accounts.md).
 
 ## Why this matters
 
 Today AgentHerd does nothing until the owner binds Feishu: the Herd does not start and the pet refuses
 every message. The owner wants AgentHerd's own app to be the way in, with Feishu optional. After this
 plan the owner installs AgentHerd, picks a Herder model and talks to the Herder in the pet; a Feishu
-binding, when added, mirrors the same conversation as today. Later plans add the phone app and other
-computers as views of this same app channel. Spec: 05-channels, 02-architecture §1.
+binding adds an entry for new messages without interrupting tasks. Later plans add the phone app
+and other computers as views of this same app channel. Spec: 05-channels, 02-architecture §1.
 
 ## Current state
 
@@ -34,10 +37,12 @@ computers as views of this same app channel. Spec: 05-channels, 02-architecture 
   `binding: config.channel`.
 - `host.ts:2155-2193`: `setupFeishu` runs `channel.setup(ui)`, writes `config.channel` (`:2183`) and
   calls `restartHerd` (`:2186`).
+  This calls `stopHerd` first. `Herd.stop` ends active tasks and records interrupted work for the
+  next start (`packages/core/src/herd.ts:745-765`). Resuming a task would start another session.
 - `host.ts:1569-1574`: `status().channel = {bound, appId, connected, error}`; `connected` and
   `channelError` are set at `:1193`, `:1350-1351`, `:1356`. `host.ts:1625`: `PetView.connected`.
-- `host.ts:407-413`: lark-cli takes the Feishu app id and secret from `config.channel` (not changed
-  here).
+- `host.ts:407-413` supplies the bot's app credentials when `lark-cli` has no app configured.
+  The separate tool sign-in starts in `packages/host/src/lark.ts:337-351`.
 
 **The pet is a tee in front of the Feishu channel** (ADR 0070, `packages/host/src/pet.ts`):
 
@@ -67,14 +72,12 @@ computers as views of this same app channel. Spec: 05-channels, 02-architecture 
 - `inbox.ts:239`: an item added with `approval !== false` gets `channelApproval`.
 - `inbox.ts:564-569`: `allow` for such an item is dropped unless `source === "channel"`, with audit
   `inbound.dropped` / `channel-approval-required`.
-- It came with WeCom (commit `ea468366`) and ADR 0103: 「Every write or uncertain operation requires
-  the existing Feishu owner decision, even if an allow rule or auto mode would otherwise permit it」.
-  DingTalk follows the same rule for writes that require confirmation
-  ([ADR 0105](../docs/adr/0105-dingtalk-office-tools-use-dws.md), amended by
-  [ADR 0114](../docs/adr/0114-the-owner-sets-each-connection-action.md)).
-- Why the pet does not count is not written down. The likely reason (not verified): the local API
-  socket is reachable by any process of the owner's user, including the agent whose write is being
-  approved, while a Feishu press comes through Feishu's servers.
+- WeCom and DingTalk calls that reach the inbox require channel approval
+  (`packages/core/src/app-calls.ts:244-264`). The owner's existing action choices still apply
+  before a card is raised ([ADR 0114](../docs/adr/0114-the-owner-sets-each-connection-action.md)).
+  Feishu document commands follow the ordinary command approval path.
+- The general local API accepts `petPress` calls. Knowing the owner's ID alone does not prove
+  that the owner clicked a button.
 
 **Exact approvals stay in the bound chat** (ADR 0124, added on main after the first draft of this
 plan):
@@ -119,8 +122,8 @@ builds `new Herd({channel: feed.wrap(new FakeChannel("owner")), binding, ...})`;
 
 ## Design (decided; do not change without the maintainer)
 
-- **Keep the tee; make the inner channel optional.** `PetFeed.wrap(inner?: Channel)`. With Feishu
-  bound, behavior is exactly today's. Without it, `PetChannel` is a channel of its own:
+- **Keep the tee and allow the host to attach Feishu later.** `PetFeed.wrap(inner?: Channel)`.
+  With a bot already bound at startup, keep existing behavior. Without it, `PetChannel` works alone:
   - `id = "app"`; refs `{channelId: "app", id: <16 random hex>}` (no `:` inside, so `herd.ts:494`
     still parses them);
   - `start` attaches the sink; `stop` detaches; `send` / `update` record the view as today; `pin`
@@ -128,14 +131,24 @@ builds `new Herd({channel: feed.wrap(new FakeChannel("owner")), binding, ...})`;
   - capabilities `buttons`, `free-text`, `update-message`, `pin`.
 - **The phone and other computers come later as more views of this app channel**, not as more
   `Channel`s. So no fan-out channel is built here.
-- **Owner id.** With Feishu bound: the Feishu binding, unchanged. Without it, the Herd's binding is
-  `{channelId: "app", ownerId: "app-owner", data: {}}`. When the owner binds Feishu later,
-  `restartHerd` switches to the Feishu binding; decisions recorded after that carry the Feishu id.
+- **One owner.** Start with the saved Feishu binding or, if absent,
+  `{channelId: "app", ownerId: "app-owner", data: {}}`. At successful attachment switch the
+  owner checks in the feed, owner commands and inbox together to the verified Feishu binding.
+  Keep earlier audit records intact. Pet input still comes from `"local"`.
+- **Bind while tasks run.** Set up the optional bot alongside the current channel. Keep the
+  existing Herd, Herder turn, ACP sessions, queue and pending cards throughout. Setup failure
+  or cancellation leaves local chat and work available. A late callback from a cancelled
+  attempt must have no effect.
+- **Share only new messages.** The boundary is successful attachment, not the QR scan. Route
+  each message by when it was created, even if delivery is delayed. Keep earlier messages,
+  their echoes, cards and subsequent updates local across retries and restarts. Never replay
+  history or reissue an old approval. A new report or request from an existing task follows
+  the new routing. The first authorized answer closes a shared card in both places.
 - **Approval sources do not change.** The pet stays `"local"`. An item that needs a channel approval
   (ADR 0103) cannot be allowed from the pet. Without Feishu there is no channel that can allow it:
   the item waits and the owner can deny or skip it (fail toward the human). Its card must not tell
-  the owner to answer in Feishu when Feishu is not bound. A paired phone becomes such a source in a
-  later plan, with signed answers.
+  the owner to answer in Feishu when Feishu is not bound. Apply the same limits to task details,
+  keyboard shortcuts and bulk actions. Keep the existing check in the inbox.
 - **Exact approvals (ADR 0124) do not change either.** Without Feishu, `PetChannel` has no
   `exactApproval` flag, so the inbox closes every exact approval as `closed` before sending it (fail
   toward the human). `PetChannel` without an inner channel must never show an exact view: `send`
@@ -147,16 +160,20 @@ builds `new Herd({channel: feed.wrap(new FakeChannel("owner")), binding, ...})`;
 
 - `PetFeed` / `PetChannel` without an inner channel; the Herd starting without Feishu; owner id.
 - The card text for channel-approval items without Feishu.
-- Desktop first run, pet status and sidebar status: Feishu optional.
-- New E2E scenarios; ADR 0127 (Proposed); spec 05, spec 02 §1, glossary, both READMEs.
+- Optional bot setup during first run and in Settings. Attach it without stopping work.
+- Keep the pet as the only local chat entry. The app can turn the pet off and back on.
+- Distinguish bot status from Feishu tool sign-in and grants in App connections.
+- New E2E scenarios, ADR 0127 (Proposed), specs 02, 05, 07 and 09, glossary and both READMEs.
 
 **Out of scope:**
 
 - Phone app, remote entries, sync, other computers.
 - A fan-out channel for more than one chat app.
 - Changing which items need a channel approval, or letting the pet give one.
+- Stage 2's private desktop confirmation path and stage 3's independent tool account setup.
+  Keep the current sign-in, account grants and per-action choices.
 - `agentherd run` in the CLI (still needs Feishu); lark-cli features (still need the Feishu app).
-- Unbinding Feishu.
+- Unbinding Feishu, a chat composer in the main window, or new tool permissions.
 
 ## Commands you will need
 
@@ -173,11 +190,9 @@ pnpm test
 
 ### Step 1: ADR 0127 (Proposed)
 
-Write `docs/adr/0127-the-app-is-agentherds-own-channel.md` (ADR 0001 format, status `Proposed`) and
-add it to `docs/adr/README.md`. Decision: the Herd runs without Feishu; the pet is the app channel;
-Feishu, when bound, is mirrored as today; approval sources unchanged. It changes ADR 0005 (Feishu
-first), ADR 0012 (the channel is the only decision surface: the app channel is one) and ADR 0070 (the
-pet as a tee: the tee only when Feishu is bound). Link the master document.
+Read [ADR 0127](../docs/adr/0127-the-app-is-agentherds-own-channel.md) and confirm that the
+implementation keeps tasks running, keeps history local and preserves approval sources.
+The proposal is already in the ADR index.
 
 **Verify:** `ls docs/adr/0127-*.md && grep -c "0127" docs/adr/README.md` → the file, and `1`.
 
@@ -189,7 +204,9 @@ In `packages/host/src/pet.ts`:
 - `send` without `inner`: make the ref, `feed.sent(ref, view)`. `update`: `feed.updated(ref, view)`.
   `pin`: no-op. `start`: `feed.attach(binding, inbound => sink(inbound, "local"))`. `stop`:
   `feed.detach`. `setup` without `inner`: throw (nothing to set up).
-- `detach` must not need `inner` (`:511`).
+- Keep the feed attached during bot setup. Route updates and pins for existing `app` refs
+  locally even after attachment. Preserve the original controls and expiry of each open card.
+  Keep `detach` usable without an inner channel. Only a full stop detaches the feed.
 - `inbound()` refusal (`:497`): the text becomes 「主管还没启动」 (the Herd is not running), not a
   Feishu message.
 
@@ -205,7 +222,7 @@ Unit tests in `packages/host/test/pet.test.ts`:
 **Verify:** `pnpm vitest run packages/host/test/pet.test.ts` → all pass, including E2E-PET-APPROVE and
 E2E-PET-CARDS unchanged.
 
-### Step 3: The host starts the Herd without Feishu
+### Step 3: Start without Feishu and attach the bot while tasks run
 
 In `packages/host/src/host.ts`:
 
@@ -218,9 +235,18 @@ In `packages/host/src/host.ts`:
   `packages/host/src/api.ts`.
 - `PetView.connected` (`host.ts:1625`): true when the Herd runs, Feishu or not.
 
-Tests in `packages/host/test/host.test.ts`: with `bound: false`, the Herd starts, `petSay` reaches it
-and `status().herd.running` is true; binding Feishu later (`setupFeishu` with the fake channel)
-restarts the Herd with the Feishu binding.
+When the owner binds the bot to a running Herd, change `setupFeishu` to attach it in place.
+Do not call `restartHerd`, stop an agent, replay a prompt or ask the owner to resume. Keep local
+input active during setup. Verify the owner and attach the bot before saving the new binding,
+accepting Feishu input or reporting success. On failure, report the error through setup and
+keep the previous local state. Check queued messages, retries, card updates and pet echoes
+against their original destinations.
+
+In `packages/host/test/host.test.ts`, use a fake channel and a mock agent. Start unbound,
+assert `status().herd.running` and verify `petSay` reaches the Herder. Bind during an active
+task. Check that the same agent session continues and completes once.
+Cover cancellation, failed attachment and a successful retry. Check that non-owner input is
+dropped and only the current binding can answer new Feishu cards.
 
 **Verify:** `pnpm vitest run packages/host/test` → all pass.
 
@@ -235,23 +261,36 @@ restarts the Herd with the Feishu binding.
 
 Test (core or host): with the app binding, an item added with `approval: true` shows no 「飞书」 in
 its card; `allow` from the pet is dropped with audit `channel-approval-required`; `deny` closes it.
+Check that neither a task detail button, a shortcut nor a bulk answer can grant this request.
 
 **Verify:** `pnpm vitest run packages/core/test packages/host/test` → all pass.
 
 ### Step 5: Desktop app
 
 - `store.ts:225-228`: onboarding needs a Herder model only.
-- First run: the Feishu step becomes optional with a skip; `FirstRun.tsx:183-188` no longer blocks;
-  the copy at `:228` and `:278` says the Herder answers in the pet, and in Feishu when bound.
+- Keep the optional Feishu bot step between figure selection and model setup. Offer scan and
+  skip. Skipping cancels a pending scan and continues to model setup. Explain that the owner
+  can chat in the pet and bind the bot later in Settings.
 - `pet-state.ts:307-310`, `SidebarStatus.tsx:51-52`, `labels.ts:132`: show the Herd's state from
   `status.herd.running`; show Feishu's state only when Feishu is bound.
-- `FeishuSection` stays as a settings section, titled as optional.
+- Keep the existing Show desktop pet switch in Settings. Turning the pet off hides the chat
+  without stopping the Herd. Turning it back on restores access to the same conversation.
+  Update the pet's offline and empty states in `Pet.tsx` so they never require a bot.
+- In `FeishuSection` label the optional **Feishu bot** in Settings. Show its binding and
+  connection for chat, reports and approvals. Explain before binding that only new messages
+  will be shared and running tasks will continue.
+- In `pages/connections/ConnectionDrawer.tsx` show **Feishu tools** under App connections.
+  Show the tool account and granted access to documents, calendars and other actions separately.
+  Bot setup grants no user scopes. Signing out of the tools leaves the bot connected.
+  When `lark-cli` has no app configured and needs the bot's app credentials, explain the
+  prerequisite and point to Settings. Keep the existing sign-in and grant flow.
 - Update `dev-bridge.ts` mocks.
 
 **Verify:** `pnpm vitest run apps/desktop/test` → all pass (update `pet-state.test.ts` and first-run
 tests for the new texts). Manual: `pnpm --filter @agentherd/desktop dev` with an empty
 `AGENTHERD_HOME`: finish the first run without Feishu, send a message in the pet, get an answer.
-Record the result in `plans/README.md`.
+Turn off the pet, reopen it from Settings and continue the conversation. Check the bot and
+tool account states separately. Record the result in `plans/README.md`.
 
 ### Step 6: E2E scenarios
 
@@ -261,7 +300,11 @@ Add rows to `docs/spec/07-delivery.md` and their tests:
 | --- | --- |
 | E2E-APP-NO-FEISHU | Without Feishu the Herd starts; a message in the pet reaches the Herder and its answer shows in the pet; a mock agent's permission request is allowed from the pet (ADR 0127) |
 | E2E-APP-CHANNEL-APPROVAL | Without Feishu an item that needs a channel approval cannot be allowed from the pet and can be denied; its card does not mention Feishu; an exact approval closes as `closed` without being shown (ADR 0127, ADR 0103, ADR 0124) |
-| E2E-APP-FEISHU-LATER | Started without Feishu, then bound: the pet and the fake Feishu channel show the same cards, and an answer in either closes both (ADR 0127, ADR 0070) |
+| E2E-APP-FEISHU-LATER | Bind with a mock task running. The same agent session finishes once without a restart or resume prompt. Both entries receive its new report. The first valid answer to a new shared card closes both copies. |
+| E2E-APP-FEISHU-HISTORY | Queue a message and open a local card before binding. Delay delivery across binding. Old messages, echoes and card updates stay local, even on retry or restart. Binding preserves the open card's actions. A closed card stays closed. |
+| E2E-APP-FEISHU-CANCEL | Cancel a scan or fail to connect. The pet still works, the same task continues and a late callback cannot bind the bot. |
+| E2E-APP-PET-REOPEN | Skip bot setup, chat, turn off the pet, then reopen it from Settings. The conversation and running task remain available. |
+| E2E-APP-FEISHU-TOOLS | Bind the bot while tools are signed out. No tool access is granted. Sign in to the tools and sign out again. Bot chat still works. |
 
 Update E2E-PET-APPROVE (`:89`): "a stopped channel is refused" becomes "a stopped Herd is refused".
 
@@ -269,10 +312,11 @@ Update E2E-PET-APPROVE (`:89`): "a stopped channel is refused" becomes "a stoppe
 
 ### Step 7: Docs
 
-- Spec 05: a section for the app channel (refs, capabilities, owner id, approval sources). Spec 02
-  §1: the pet and app are a channel of their own.
-- Glossary: **Channel** = "Where the Herd talks with the owner: the app channel (pet, app), Feishu";
-  the "Feishu first" wording goes.
+- Spec 05: describe the app channel, live binding, delivery of new messages, owner checks
+  and approval sources. Spec 02 §1: show the pet as the local chat entry. Spec 09: distinguish
+  the bot from Feishu account sign-in and tool permissions.
+- Glossary: define **Channel** as the way the Herd talks with the owner through the pet or
+  a bound chat app. Keep the desktop window's management role clear.
 - `README.md` and `README.zh-CN.md`, same commit: Feishu optional (lines 7, 40, 77, 85, 96 on
   `fa5b784`).
 - Master document: add a progress line.
@@ -283,22 +327,24 @@ Update E2E-PET-APPROVE (`:89`): "a stopped channel is refused" becomes "a stoppe
 
 - Unit: `packages/host/test/pet.test.ts` (Step 2), `packages/host/test/host.test.ts` (Step 3), the
   channel-approval test (Step 4), desktop tests (Step 5).
-- E2E: E2E-APP-NO-FEISHU, E2E-APP-CHANNEL-APPROVAL, E2E-APP-FEISHU-LATER; E2E-PET-APPROVE,
-  E2E-PET-CARDS, E2E-OWNER-ONLY unchanged.
+- E2E: run every scenario in Step 6, plus E2E-PET-CARDS and E2E-OWNER-ONLY.
 
 ## Done criteria
 
 - [ ] With no Feishu binding, the Herd runs and the owner talks to it in the pet.
-- [ ] With Feishu bound, behavior is unchanged.
+- [ ] Binding keeps running tasks in their original sessions. Failed or cancelled setup leaves local work intact.
+- [ ] The bot receives only new messages and eligible cards. Earlier content stays local.
+- [ ] The owner can reopen the pet from Settings. Bot and tool access have separate status and controls.
 - [ ] Channel-approval items still cannot be allowed from the pet.
 - [ ] First run completes without Feishu.
-- [ ] ADR 0127 in the index; spec 05, 02, 07, glossary and both READMEs updated.
+- [ ] ADR 0127 in the index. Specs 05, 02, 07, 09, glossary and both READMEs updated.
 - [ ] `plans/README.md` state updated; a progress line in the master document.
 
 ## STOP conditions
 
-- Core needs a change beyond the binding it is given (for example capability checks, or a second
-  owner id).
+- Binding would require stopping the Herd, replacing a live session or sending local history.
+- Core would need a second owner, new capability checks, weaker source checks or changes beyond the binding,
+  delivery routing and card presentation described above.
 - A test shows the pet can allow a channel-approval item, or a change would allow it.
 - A ref is parsed somewhere other than `herd.ts:494` in a way the `app` refs break.
 - Starting the Herd without Feishu fails for a reason other than the channel (for example the
@@ -309,8 +355,8 @@ Update E2E-PET-APPROVE (`:89`): "a stopped channel is refused" becomes "a stoppe
 
 - `PetFeed` / `PetChannel` keep their names to keep the diff small; renaming them to `AppFeed` /
   `AppChannel` is a later refactor.
-- The local API socket is reachable by any process of the owner's user. This plan does not change
-  which approvals the pet may give; whether the pet should give ordinary approvals at all is a
-  question for the security work of phase 1 (paired devices, signed answers).
-- Owner id `app-owner` is a constant. When several devices join (phase 1), each device's inbound is
+- Keep ordinary pet approvals. Review the private confirmation path separately before giving
+  any desktop entry more authority. Device pairing and signed answers belong to the multi-device work.
+- Owner id `app-owner` identifies local input while unbound. It grants no tool access.
+  When several devices join (phase 1), each device's inbound is
   checked against the herd's paired devices, not against one id.
