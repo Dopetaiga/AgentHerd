@@ -10,7 +10,7 @@
 ## Status
 
 - Milestone: M3 (one Herder on every device; master document
-  [2026-12-18-one-herder-many-devices-design.md](../docs/specs/2026-12-18-one-herder-many-devices-design.md),
+  [2026-12-18-one-herder-many-devices-design.md](../docs/design/2026-12-18-one-herder-many-devices-design.md),
   decisions D3, D14)
 - Size: L
 - Risk: MEDIUM (every write to herd.db goes through the new layer; behavior must not change)

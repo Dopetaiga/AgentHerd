@@ -10,7 +10,7 @@
 ## Status
 
 - Milestone: M3 (one Herder on every device; master document
-  [2026-12-18-one-herder-many-devices-design.md](../docs/specs/2026-12-18-one-herder-many-devices-design.md),
+  [2026-12-18-one-herder-many-devices-design.md](../docs/design/2026-12-18-one-herder-many-devices-design.md),
   decision D8)
 - Size: L
 - Risk: MEDIUM (owner checks and approval sources in the inbox; first run)
@@ -69,7 +69,9 @@ computers as views of this same app channel. Spec: 05-channels, 02-architecture 
   `inbound.dropped` / `channel-approval-required`.
 - It came with WeCom (commit `ea468366`) and ADR 0103: 「Every write or uncertain operation requires
   the existing Feishu owner decision, even if an allow rule or auto mode would otherwise permit it」.
-  DingTalk follows it (`docs/specs/2026-11-23-dingtalk-dws-design.md`).
+  DingTalk follows the same rule for writes that require confirmation
+  ([ADR 0105](../docs/adr/0105-dingtalk-office-tools-use-dws.md), amended by
+  [ADR 0114](../docs/adr/0114-the-owner-sets-each-connection-action.md)).
 - Why the pet does not count is not written down. The likely reason (not verified): the local API
   socket is reachable by any process of the owner's user, including the agent whose write is being
   approved, while a Feishu press comes through Feishu's servers.
