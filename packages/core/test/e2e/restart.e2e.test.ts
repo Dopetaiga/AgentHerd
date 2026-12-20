@@ -152,6 +152,7 @@ describe("E2E-RESTART", () => {
   it.each([
     { id: "zcode", name: "ZCode" },
     { id: "qwen", name: "Qwen Code" },
+    { id: "omp", name: "Oh My Pi" },
   ])("offers direct owner continuation for a cut-off $name task", async (agent) => {
     const store = crashedStore(agent);
     const title = "Gmail: Send email";

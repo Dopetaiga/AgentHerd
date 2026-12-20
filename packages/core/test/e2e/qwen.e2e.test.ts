@@ -36,7 +36,7 @@ afterEach(async () => {
  * The built-in Qwen Code profile's fields (ADR 0125), with the mock agent in place of the CLI.
  * Its diagnostics land in `log`: the wrapper mirrors mock-agent's CLI.
  */
-function qwenProfile(home: string, script: string, log: string): AgentProfile {
+function mockProfile(home: string, script: string, log: string): AgentProfile {
   const scriptFile = join(home, `${Math.random().toString(36).slice(2)}.yaml`);
   writeFileSync(scriptFile, script);
   const wrap = join(home, `${Math.random().toString(36).slice(2)}.mjs`);
@@ -163,7 +163,7 @@ turns:
   -${request("c3", WIPE, "delete", "allow")}
     - message: "WIPED"
 `;
-    const { herd, channel } = await boot(home, [qwenProfile(home, script, log)]);
+    const { herd, channel } = await boot(home, [mockProfile(home, script, log)]);
 
     // No mode confirmation: the profile has no `mode`, so none is requested.
     const { taskId, turn } = await herd.startTask("qwen", home, "Show the folder");
@@ -207,10 +207,42 @@ turns:
   });
 });
 
+it("E2E-AGENT-OMP sends a command to the owner and returns reject_once on denial", async () => {
+  const home = mkdtempSync(join(tmpdir(), "agentherd-omp-"));
+  const log = join(home, "omp.log");
+  const script = `turns:
+  - - request_permission:
+        toolCall:
+          id: shell
+          kind: execute
+          title: Delete files
+          command: ${JSON.stringify(WIPE)}
+        options:
+          - { id: allow_once, kind: allow_once, name: Allow once }
+          - { id: allow_always, kind: allow_always, name: Always allow }
+          - { id: reject_once, kind: reject_once, name: Reject }
+          - { id: reject_always, kind: reject_always, name: Always reject }
+        expect: deny
+        on_reject: end_turn
+    - message: "WIPED"
+`;
+  const { herd, channel } = await boot(home, [
+    { ...mockProfile(home, script, log), id: "omp", name: "Oh My Pi" },
+  ]);
+  const { taskId, turn } = await herd.startTask("omp", home, "Delete files");
+  const view = (await channel.waitFor(isOpenItem)).view as ItemView;
+  expect(view.body).toContain("Remove-Item");
+  await channel.tap(view.itemId, "deny");
+  await turn;
+  expect(answers(log)).toEqual([{ toolCallId: "shell", outcome: "deny", optionId: "reject_once" }]);
+  expect(herd.transcript(taskId).entries.some((e) => e.text === "WIPED")).toBe(false);
+});
+
 describe("E2E-AGENT-QWEN-ACCOUNT", () => {
   function profile(home: string, id: string): AgentProfile {
     const script = 'turns:\n  - - message: "Done"\n    - end_turn: end_turn\n';
-    const agent = qwenProfile(home, script, join(home, `${id}.log`));
+    const agent = mockProfile(home, script, join(home, `${id}.log`));
+    if (id === "omp") return { ...agent, id, name: "Oh My Pi" };
     return id === "qwen" ? agent : { ...agent, id, name: "Pi", ownModels: false };
   }
 
@@ -226,6 +258,8 @@ describe("E2E-AGENT-QWEN-ACCOUNT", () => {
   }
 
   it.each([
+    { original: "omp", other: "pi", error: /Oh My Pi is not installed/ },
+    { original: "pi", other: "omp", error: /no agent is installed/ },
     { original: "pi", other: "qwen", error: /no agent is installed/ },
     { original: "qwen", other: "pi", error: /Qwen Code is not installed/ },
   ])("never replays $original history to $other", async ({ original, other, error }) => {
@@ -251,6 +285,8 @@ describe("E2E-AGENT-QWEN-ACCOUNT", () => {
   });
 
   it.each([
+    { original: "pi", other: "omp" },
+    { original: "omp", other: "pi" },
     { original: "pi", other: "qwen" },
     { original: "qwen", other: "pi" },
   ])("never switches from $original to $other on launch failure", async ({ original, other }) => {

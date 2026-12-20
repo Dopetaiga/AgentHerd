@@ -140,6 +140,7 @@ describe("Herder", () => {
   it.each([
     { id: "zcode", name: "ZCode", confirm: "confirmZCodeFolder" },
     { id: "qwen", name: "Qwen Code", confirm: "confirmQwenFolder" },
+    { id: "omp", name: "Oh My Pi", confirm: "confirmOmpFolder" },
   ])("carries the $name request once across its folder answer", async (agent) => {
     const { herder, rec, faux } = setup({
       profiles: [{ id: agent.id, name: agent.name, ownModels: true }],

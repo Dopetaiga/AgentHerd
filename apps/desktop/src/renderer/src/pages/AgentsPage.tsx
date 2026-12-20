@@ -33,6 +33,7 @@ const DESCRIPTIONS: Record<string, string> = {
   dsh: "DeepSeek Harness 桌面版自带的 dsh。用你在 DSH 里配好的模型和登录，不用模型页里的。只在你说「用 DSH」时才用。",
   zcode:
     "ZCode（GLM 编程 Agent，经社区维护的 zcode-acp 桥）。用你自己的 ZCode 账号和它的模型，不用模型页里的；只在你说「用 ZCode」时才用。任务里的写文件和命令会先来问你。",
+  omp: "用你在 Oh My Pi 里配置的账号和模型。说「用 omp 修复构建」即可指定。通过 bash 修改文件，通过 AgentHerd 的 MCP 服务汇报进度、使用已连接的工具。验证只检查连接。",
   qwen: "阿里的 Qwen Code CLI（qwen）。用你在 Qwen Code 里配好的模型，不用模型页里的。只在你说「用 Qwen Code」或「用 Qwen」时才用。AgentHerd 用它的 default 模式启动它，每一步写文件和命令都要先获批准。",
 };
 
@@ -50,6 +51,7 @@ const GET: Record<string, string> = {
   dsh: "你电脑上没找到 DeepSeek Harness 桌面版。装好并在里面配好模型后，重开 AgentHerd 就能用。",
   zcode:
     "你电脑上没找到 zcode-acp 桥。自己安装（npm install -g zcode-acp-server）并登录后，重开 AgentHerd 就能用。它会自己找 ZCode 后端：PATH 上的 zcode，或 ZCode 桌面版自带的那个；也可以用环境变量 ZCODE_BIN 指定。",
+  omp: "没找到 omp。安装 Oh My Pi 并配置模型后，确保能在终端运行 omp，或用 AGENTHERD_OMP 指定可执行文件路径，再重开 AgentHerd。",
   qwen: "你电脑上没找到 qwen。装好 Qwen Code（npm install -g @qwen-code/qwen-code）并配好它的模型后，重开 AgentHerd 就能用。",
 };
 
@@ -279,11 +281,7 @@ export function AgentsPage() {
     <div className="flex flex-col gap-7">
       <Section
         title="编程 Agent"
-        hint={
-          ready === 0
-            ? "不用选 Agent：订阅模型用 Pi，其他 GPT 模型优先用 Codex，复杂的编程任务用 Claude Code，其余用 Pi。Pi 和 Codex 跟着 App 装好；Claude Code 用你电脑上的，没有再下载。Antigravity 用你自己装的 agy，DeepSeek Harness 用你装的 DSH 桌面版，ZCode 用你自己装的 zcode-acp 桥，Qwen Code 用你自己装的 qwen，都只在你点名时用。"
-            : `${ready} 个可以用。不用选：订阅模型用 Pi，其他 GPT 模型优先用 Codex，复杂的编程任务用 Claude Code，其余用 Pi。Pi 和 Codex 跟着 App 装好；Claude Code 用你电脑上的，没有再下载。Antigravity 用你自己装的 agy，DeepSeek Harness 用你装的 DSH 桌面版，ZCode 用你自己装的 zcode-acp 桥，Qwen Code 用你自己装的 qwen，都只在你点名时用。`
-        }
+        hint={`${ready === 0 ? "" : `${ready} 个可以用。`}不用选 Agent：订阅模型用 Pi，其他 GPT 模型优先用 Codex，复杂的编程任务用 Claude Code，其余用 Pi。Pi 和 Codex 跟着 App 装好；Claude Code 用你电脑上的，没有再下载。Antigravity、DeepSeek Harness、ZCode、Qwen Code 和 Oh My Pi 需要你自己安装，只在你点名时用。`}
       >
         <Group>
           {agents.map((a) => (

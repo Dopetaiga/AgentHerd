@@ -78,9 +78,12 @@ const report = (state: string, summary: string) => ({
 });
 
 describe("E2E-MCP-HERD-REPORT", () => {
-  it("a herd_report during a turn sets the stage and the board line", async () => {
-    const { herd, tokens } = await setup(profile(SLOW));
-    const run = herd.run("mock", dir, "Deploy the mail monitor");
+  it.each([
+    { id: "mock", name: "Mock" },
+    { id: "omp", name: "Oh My Pi", ownModels: true },
+  ])("a $id herd_report during a turn sets the stage and the board line", async (agent) => {
+    const { herd, tokens } = await setup(profile(SLOW, agent));
+    const run = herd.run(agent.id, dir, "Deploy the mail monitor");
     await until(() => tokens.length > 0 && herd.tasks()[0]?.stage === "working");
     const token = tokens[0] as string;
     const answer = await herd.mcp(token, report("blocked", "need the Gmail keys"));

@@ -1090,6 +1090,32 @@ describe("task_read (ADR 0062)", () => {
   });
 });
 
+describe("Oh My Pi requires the owner's request", () => {
+  const opts = { models: [], profiles: [{ id: "omp", name: "Oh My Pi", ownModels: true }] };
+  it.each(["用 omp 修复构建", "Use Oh My Pi to fix the build", "用OMP查一下日志"])(
+    "accepts %s once",
+    async (ownerText) => {
+      const { call, rec } = tools({ ownerText, typedText: ownerText }, opts);
+      const start = { name: "Build", profile: "omp", ownerText };
+      await call("session_start", start);
+      expect(rec.started[0]?.profileId).toBe("omp");
+      await expect(call("session_start", start)).rejects.toThrow(/already dispatched/);
+    },
+  );
+
+  it.each([
+    "用 omp 修复构建可以吗？",
+    "Use omp docs to fix the build",
+    "Use Pi to fix the build",
+    "Use ompx to fix the build",
+  ])("rejects %s", async (ownerText) => {
+    const { call } = tools({ ownerText, typedText: ownerText }, opts);
+    await expect(
+      call("session_start", { name: "Build", profile: "omp", ownerText }),
+    ).rejects.toThrow(/Oh My Pi requires the owner/);
+  });
+});
+
 describe("Qwen Code requires the owner's request (ADR 0125)", () => {
   const qwen = { id: "qwen", name: "Qwen Code", ownModels: true };
   const opts = { models: [], profiles: [qwen, { id: "zcode", name: "ZCode", ownModels: true }] };
@@ -1156,20 +1182,23 @@ describe("Qwen Code requires the owner's request (ADR 0125)", () => {
     expect(rec.started[0]?.prompt).toBe(`${OWNER_LABEL}\n${work}`);
   });
 
-  it("never automatically picks the qwen profile, even without ownModels", async () => {
-    const { call, rec } = tools(
-      { ownerText: start.ownerText, typedText: start.ownerText },
-      {
-        models: [{ ref: "site/default", agents: ["qwen", "mock"] }],
-        profiles: [
-          { id: "qwen", name: "Custom" },
-          { id: "mock", name: "Mock" },
-        ],
-      },
-    );
-    await call("session_start", { name: start.name, ownerText: start.ownerText });
-    expect(rec.started[0]?.profileId).toBe("mock");
-  });
+  it.each(["qwen", "omp"])(
+    "never automatically picks the %s profile, even without ownModels",
+    async (id) => {
+      const { call, rec } = tools(
+        { ownerText: start.ownerText, typedText: start.ownerText },
+        {
+          models: [{ ref: "site/default", agents: [id, "mock"] }],
+          profiles: [
+            { id, name: "Custom" },
+            { id: "mock", name: "Mock" },
+          ],
+        },
+      );
+      await call("session_start", { name: start.name, ownerText: start.ownerText });
+      expect(rec.started[0]?.profileId).toBe("mock");
+    },
+  );
 
   it.each(["先别继续 aaaa1111", "继续 aaaa1111 需要多久？", "What did aaaa1111 do?"])(
     "does not resume a Qwen task on a mention: %s",

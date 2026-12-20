@@ -13,6 +13,7 @@ import type { AgentConnection } from "@agentherd/acp-client";
 import { FakeChannel } from "@agentherd/channel-fake";
 import { type AgentProfile, ZCODE_BRIDGE_MIN_VERSION } from "@agentherd/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { parse } from "yaml";
 import { Agents } from "../src/agents.ts";
 import { writeAntigravitySettings } from "../src/antigravity-home.ts";
 import {
@@ -220,6 +221,7 @@ describe("catalog", () => {
       ["zcode", undefined],
       // The owner's own Qwen Code (ADR 0125): no version of AgentHerd's.
       ["qwen", undefined],
+      ["omp", undefined],
     ]);
     // Claude Code is never in the app (ADR 0069).
     expect(AGENTS.filter((a) => a.onRequest === true).map((a) => a.id)).toEqual(["claude"]);
@@ -250,6 +252,7 @@ describe("catalog", () => {
       PI_VERSION,
       CODEX_ACP_VERSION,
       CLAUDE_ACP_VERSION,
+      undefined,
       undefined,
       undefined,
       undefined,
@@ -411,6 +414,7 @@ describe("Agents (ADR 0067)", () => {
       ["dsh", undefined, undefined, undefined, false],
       ["zcode", undefined, undefined, undefined, false],
       ["qwen", undefined, undefined, undefined, false],
+      ["omp", undefined, undefined, undefined, false],
     ]);
     agents.remove("codex");
     expect(agents.find("codex")).toMatchObject({ source: "system" });
@@ -419,6 +423,7 @@ describe("Agents (ADR 0067)", () => {
     expect(() => agents.remove("pi")).toThrow(/not downloaded/);
     const none = new Agents({ env: { PATH: "" }, exists: () => false, onChange() {} });
     expect(none.views([], {}).map((v) => v.state)).toEqual([
+      "missing",
       "missing",
       "missing",
       "missing",
@@ -490,6 +495,7 @@ describe("Host agents", () => {
         ["dsh", "missing", undefined, undefined],
         ["zcode", "missing", undefined, undefined],
         ["qwen", "missing", undefined, undefined],
+        ["omp", "missing", undefined, undefined],
       ]);
       expect(host.status().profiles).toEqual(["pi"]);
       expect(() => host.removeAgent("pi")).toThrow(/not downloaded/);
@@ -502,6 +508,7 @@ describe("Host agents", () => {
         ["dsh", false],
         ["zcode", false],
         ["qwen", false],
+        ["omp", false],
       ]);
       expect(() => host.installAgent("codex")).toThrow(/comes with the app/);
     } finally {
@@ -923,6 +930,55 @@ describe("ZCode (ADR 0112)", () => {
     expect(agentEnv("zcode", { ZCODE_BIN: "" }, exists, "win32", () => [])).toEqual({});
     // No other agent receives these variables.
     expect(agentEnv("codex", { ZCODE_BIN: "x" }, exists, "win32", () => [])).toEqual({});
+  });
+});
+
+it("starts Oh My Pi with read tools and approval-gated shell commands", () => {
+  const dir = "C:\\tools";
+  const bin = win32.join(dir, "omp.exe");
+  const agents = new Agents({
+    env: { PATH: dir },
+    exists: (p) => p === bin,
+    platform: "win32",
+    onChange() {},
+  });
+  expect(agents.find("omp")).toEqual({ path: bin, source: "system" });
+  const def = AGENTS.find((d) => d.id === "omp");
+  if (def === undefined) throw new Error("no omp");
+  const overlay = fileURLToPath(new URL("../src/omp-mcp.yml", import.meta.url));
+  expect(agentProfile(def, bin)).toEqual({
+    id: "omp",
+    name: "Oh My Pi",
+    command: [
+      bin,
+      "--mode",
+      "acp",
+      "--approval-mode",
+      "always-ask",
+      "--config",
+      overlay,
+      "--only-mcp",
+      "agentherd",
+      "--no-tools",
+      "--tools",
+      "read,glob,grep,bash",
+    ],
+    env: { OMP_MCP_STARTUP_TIMEOUT_MS: "5000" },
+    exporter: null,
+    ownModels: true,
+  });
+  expect(parse(readFileSync(overlay, "utf8"))).toEqual({
+    mcp: { acpServers: [] },
+    tools: {
+      approval: {
+        mcp__agentherd_herd_ack: "allow",
+        mcp__agentherd_herd_report: "allow",
+        mcp__agentherd_tool_search: "allow",
+        mcp__agentherd_tool_show: "allow",
+        mcp__agentherd_tool_call: "allow",
+        mcp__agentherd_docs_check: "allow",
+      },
+    },
   });
 });
 

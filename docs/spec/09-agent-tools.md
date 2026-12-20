@@ -40,6 +40,9 @@ flowchart LR
 - A profile with `mcp: false` gets `mcpServers: []` as before. The Pi bridge (`packages/pi-acp`,
   ADR 0060) queries `tools/list` on stdio `mcpServers` when a session starts or loads and
   registers their tools in Pi via `extension/mcp.ts`.
+- Oh My Pi receives this server over ACP. A launch overlay permits the gateway entry points
+  under OMP’s always-ask policy. Connected actions still go through §3. The host allows
+  5 seconds for MCP startup ([ADR 0126](../adr/0126-oh-my-pi.md)).
 - The relay script does no MCP itself: it reads newline-delimited JSON-RPC from stdin, sends each
   message to the socket with the token, and writes the answers to stdout. When the socket closes
   it exits.

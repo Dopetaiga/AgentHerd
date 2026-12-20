@@ -237,6 +237,7 @@ export {
 } from "./outside-actions.ts";
 export { OWNER_TEXT_MAX } from "./owner-commands.ts";
 export {
+  OMP_PROFILE,
   type OwnerAgent,
   ownerAgentName,
   QWEN_PROFILE,
