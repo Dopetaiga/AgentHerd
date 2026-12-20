@@ -71,7 +71,7 @@ AgentHerd 是一个桌面 App，让 Pi、Codex、Claude Code、Antigravity 和 Z
 
 先登录 ZCode，再用 `npm install -g zcode-acp-server` 安装桥。用 `/run zcode <dir> <task>` 可以直接跑，不用给 AgentHerd 配模型服务；也可以给主管配好模型，再请它用 ZCode 跑。AgentHerd 会确认会话处于 `build` 模式，并处理 ZCode 转来的审批请求。实测 ZCode 的内置读取工具（包括读取工作区外的文件）和 `ls`、`echo` 这类无害命令不会向 AgentHerd 请求审批。测试环境和覆盖范围见 [ZCode 验证记录](openspec/changes/support-zcode-acp/evidence/qualification.md)。
 
-把 `omp` 加入 PATH，或用 `AGENTHERD_OMP` 指定可执行文件路径。用 `/run omp <dir> <task>` 直接运行，或说「用 omp 修复构建」。仅启用 read、glob、grep 和 bash，文件修改通过命令执行，不启用 MCP。
+把 `omp` 加入 PATH，或用 `AGENTHERD_OMP` 指定可执行文件路径。用 `/run omp <dir> <task>` 直接运行，或说「用 omp 修复构建」。本地工具限于 read、glob、grep 和 bash，文件修改通过命令执行。Oh My Pi 可以通过 AgentHerd 的 MCP 服务汇报进度、使用已连接的工具，操作沿用现有审批规则。
 
 先在 `qwen` 里配好账号和模型。用 `/run qwen <dir> <task>` 可以直接跑，也可以对主管说「用 Qwen Code 查一下今天南京的天气」（可简称 Qwen）。要继续任务，直接回复任务通知，或对主管说「继续 <任务 ID>」。任务还开着时，你也可以自己用 `/relay <task>` 接通它。
 

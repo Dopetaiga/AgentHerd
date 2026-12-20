@@ -227,7 +227,7 @@ it("E2E-AGENT-OMP sends a command to the owner and returns reject_once on denial
     - message: "WIPED"
 `;
   const { herd, channel } = await boot(home, [
-    { ...mockProfile(home, script, log), id: "omp", name: "Oh My Pi", mcp: false },
+    { ...mockProfile(home, script, log), id: "omp", name: "Oh My Pi" },
   ]);
   const { taskId, turn } = await herd.startTask("omp", home, "Delete files");
   const view = (await channel.waitFor(isOpenItem)).view as ItemView;
@@ -242,7 +242,7 @@ describe("E2E-AGENT-QWEN-ACCOUNT", () => {
   function profile(home: string, id: string): AgentProfile {
     const script = 'turns:\n  - - message: "Done"\n    - end_turn: end_turn\n';
     const agent = mockProfile(home, script, join(home, `${id}.log`));
-    if (id === "omp") return { ...agent, id, name: "Oh My Pi", mcp: false };
+    if (id === "omp") return { ...agent, id, name: "Oh My Pi" };
     return id === "qwen" ? agent : { ...agent, id, name: "Pi", ownModels: false };
   }
 

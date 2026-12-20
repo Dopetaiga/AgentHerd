@@ -13,6 +13,7 @@ import type { AgentConnection } from "@agentherd/acp-client";
 import { FakeChannel } from "@agentherd/channel-fake";
 import { type AgentProfile, ZCODE_BRIDGE_MIN_VERSION } from "@agentherd/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { parse } from "yaml";
 import { Agents } from "../src/agents.ts";
 import { writeAntigravitySettings } from "../src/antigravity-home.ts";
 import {
@@ -944,6 +945,7 @@ it("starts Oh My Pi with read tools and approval-gated shell commands", () => {
   expect(agents.find("omp")).toEqual({ path: bin, source: "system" });
   const def = AGENTS.find((d) => d.id === "omp");
   if (def === undefined) throw new Error("no omp");
+  const overlay = fileURLToPath(new URL("../src/omp-mcp.yml", import.meta.url));
   expect(agentProfile(def, bin)).toEqual({
     id: "omp",
     name: "Oh My Pi",
@@ -953,14 +955,30 @@ it("starts Oh My Pi with read tools and approval-gated shell commands", () => {
       "acp",
       "--approval-mode",
       "always-ask",
+      "--config",
+      overlay,
+      "--only-mcp",
+      "agentherd",
       "--no-tools",
       "--tools",
       "read,glob,grep,bash",
     ],
-    env: {},
+    env: { OMP_MCP_STARTUP_TIMEOUT_MS: "5000" },
     exporter: null,
     ownModels: true,
-    mcp: false,
+  });
+  expect(parse(readFileSync(overlay, "utf8"))).toEqual({
+    mcp: { acpServers: [] },
+    tools: {
+      approval: {
+        mcp__agentherd_herd_ack: "allow",
+        mcp__agentherd_herd_report: "allow",
+        mcp__agentherd_tool_search: "allow",
+        mcp__agentherd_tool_show: "allow",
+        mcp__agentherd_tool_call: "allow",
+        mcp__agentherd_docs_check: "allow",
+      },
+    },
   });
 });
 

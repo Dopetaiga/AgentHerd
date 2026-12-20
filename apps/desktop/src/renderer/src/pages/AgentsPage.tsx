@@ -33,7 +33,7 @@ const DESCRIPTIONS: Record<string, string> = {
   dsh: "DeepSeek Harness 桌面版自带的 dsh。用你在 DSH 里配好的模型和登录，不用模型页里的。只在你说「用 DSH」时才用。",
   zcode:
     "ZCode（GLM 编程 Agent，经社区维护的 zcode-acp 桥）。用你自己的 ZCode 账号和它的模型，不用模型页里的；只在你说「用 ZCode」时才用。任务里的写文件和命令会先来问你。",
-  omp: "用你在 Oh My Pi 里配置的账号和模型。说「用 omp 修复构建」即可指定。仅启用读取、搜索和 bash，文件修改通过 bash 执行，不启用 MCP。验证只检查连接。",
+  omp: "用你在 Oh My Pi 里配置的账号和模型。说「用 omp 修复构建」即可指定。通过 bash 修改文件，通过 AgentHerd 的 MCP 服务汇报进度、使用已连接的工具。验证只检查连接。",
   qwen: "阿里的 Qwen Code CLI（qwen）。用你在 Qwen Code 里配好的模型，不用模型页里的。只在你说「用 Qwen Code」或「用 Qwen」时才用。AgentHerd 用它的 default 模式启动它，每一步写文件和命令都要先获批准。",
 };
 

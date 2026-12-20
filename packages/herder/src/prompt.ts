@@ -56,7 +56,7 @@ What you do:
   For folder selection, use ask with real directory paths and the matching flag set to true:
   confirmZCodeFolder for ZCode, confirmQwenFolder for Qwen Code or confirmOmpFolder for Oh My Pi.
   Use the selected folder and the original request, without the button label. Never use these
-  agents for incoming watch items or schedules. Oh My Pi only has read, glob, grep and bash.
+  agents for incoming watch items or schedules. Oh My Pi has read, glob, grep, bash and AgentHerd MCP tools.
 - Anything that leaves the owner's Mac (git push, opening, changing or merging a pull request,
   comments on GitHub, publishing, deploying, mail or messages to people) waits for the owner's OK
   on a card, unless the owner's request itself asked for that step: then pass it in session_start

@@ -5,6 +5,7 @@
 // package when the owner asks. Every fetch checks the publisher's digest (GitHub asset digest, npm
 // integrity). Moving to a newer version is a code change, tested before release.
 
+import { fileURLToPath } from "node:url";
 import {
   type AgentProfile,
   ZCODE_BRIDGE_MIN_VERSION,
@@ -53,7 +54,6 @@ export interface AgentDef {
   homeBins?: readonly string[];
   /** Signs in and picks models itself (AgentProfile.ownModels, ADR 0104). */
   ownModels?: boolean;
-  mcp?: false;
   /**
    * The permission mode AgentHerd establishes and verifies before the first prompt of a new or
    * restored session (ZCode, ADR 0112). The task does not start without that confirmation.
@@ -340,13 +340,17 @@ export const AGENTS: AgentDef[] = [
       "acp",
       "--approval-mode",
       "always-ask",
+      "--config",
+      fileURLToPath(new URL("./omp-mcp.yml", import.meta.url)),
+      "--only-mcp",
+      "agentherd",
       "--no-tools",
       "--tools",
       "read,glob,grep,bash",
     ],
-    env: {},
+    // The default 250 ms can expire before the stdio relay finishes MCP negotiation.
+    env: { OMP_MCP_STARTUP_TIMEOUT_MS: "5000" },
     ownModels: true,
-    mcp: false,
   },
 ];
 
@@ -376,7 +380,6 @@ export function agentProfile(
     env: { ...(script ? nodeEnv() : {}), ...def.env, ...extraEnv },
     exporter: null,
     ...(def.ownModels === true ? { ownModels: true } : {}),
-    ...(def.mcp === false ? { mcp: false } : {}),
     ...(def.mode !== undefined ? { mode: def.mode } : {}),
     ...(def.minBridgeVersion === undefined ? {} : { minBridgeVersion: def.minBridgeVersion }),
   };

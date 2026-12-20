@@ -308,9 +308,10 @@ The built-in `omp` profile looks for `AGENTHERD_OMP` first, then `omp` on PATH.
 It uses the owner's account and model. Verification opens an ACP session without a model call.
 The same explicit selection and recovery rules as Qwen Code apply. A task stays on its original account.
 
-AgentHerd starts `omp --mode acp --approval-mode always-ask --no-tools --tools read,glob,grep,bash`.
+AgentHerd starts `omp --mode acp --approval-mode always-ask --config <omp-mcp.yml> --only-mcp agentherd --no-tools --tools read,glob,grep,bash`.
 File changes use shell commands. OMP's permission requests follow the regular approval pipeline.
-Reads can run without a request. Native editing, subagents and MCP tools are unavailable.
+Reads can run without a request. Native editing and subagents are unavailable.
+The task can report progress and use connected tools through the [MCP gateway](09-agent-tools.md).
 See [ADR 0126](../adr/0126-oh-my-pi.md) for the checks and their limits.
 
 ### Task folders
