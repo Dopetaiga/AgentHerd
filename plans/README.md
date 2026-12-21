@@ -32,7 +32,7 @@ States: `TODO`, `IN PROGRESS`, `DONE`, `BLOCKED: <reason>`, `REJECTED: <reason>`
 | [017](017-import-pi-desktop.md) | Import model services from PI-Desktop (ADR 0027) | M2 | S | 010 | DONE (manual run pending) |
 | [018](018-model-tiers.md) | Model tiers arranged by dragging (ADR 0028) | M2 | S | 016 | DONE (manual run pending) |
 | [019](019-tool-catalog-entry-tools.md) | One catalog, and the Herder and tasks reach every tool through `tool_search`, `tool_show` and `tool_call`; the Herder can open a connection (ADR 0110) | M2 | L | — | DONE |
-| [020](020-every-herd-db-write-is-kept-in-a-change-log.md) | Every write to herd.db is kept in an append-only change log, and a copy rebuilt from the log equals herd.db (ADR 0129, proposed) | M3 | L | — | DONE (manual run pending) |
+| [020](020-every-herd-db-write-is-kept-in-a-change-log.md) | Every write to herd.db is kept in an append-only change log, and a copy rebuilt from the log equals herd.db (ADR 0129, proposed) | M3 | L | — | DONE |
 | [021](021-the-herd-runs-without-feishu.md) | Chat in the pet without Feishu. Bind the bot later without interrupting tasks or sending history ([ADR 0127](../docs/adr/0127-the-app-is-agentherds-own-channel.md), proposed) | M3 | L | — | TODO |
 | [022](022-the-host-has-a-herder-part-and-a-workstation-part.md) | The host has a Herder part and a workstation part, with one plain-data interface between them (ADR 0128, proposed) | M3 | L | — | TODO |
 

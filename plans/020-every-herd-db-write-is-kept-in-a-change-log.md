@@ -223,12 +223,12 @@ equal (record the result in `plans/README.md` as "manual run done" or "pending")
 
 ## Done criteria
 
-- [ ] Every write to herd.db appears in `change_log` in the same transaction.
-- [ ] A copy rebuilt from the newest base and the log equals herd.db in the unit tests, the E2E runs
+- [x] Every write to herd.db appears in `change_log` in the same transaction.
+- [x] A copy rebuilt from the newest base and the log equals herd.db in the unit tests, the E2E runs
       and the manual run.
-- [ ] The Herder's requests are unchanged on the same scripted run.
-- [ ] ADR 0129 is in the index; spec 02 §5 describes the log.
-- [ ] `plans/README.md` state updated.
+- [x] The Herder's requests are unchanged on the same scripted run.
+- [x] ADR 0129 is in the index; spec 02 §5 describes the log.
+- [x] `plans/README.md` state updated.
 
 ## STOP conditions
 

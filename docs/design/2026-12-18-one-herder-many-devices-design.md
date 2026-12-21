@@ -386,4 +386,6 @@ Add to `docs/spec/glossary.md` with the first ADR of this work. **Relay** and "w
   and stopped on a conflict (seen once in three runs of the old code on a copy of the owner's
   herd.db). The base now takes its seq from the image's own log, and its temp file has a name of
   its own. Four runs of the new code with a writer and a process that drops and rewrites the base
-  rebuilt equal. Still pending: a live run with Herder turns on a copied home.
+  rebuilt equal. The live run on a copied home (real Feishu, Herder model and Pi; questions, a
+  memory, a task, an approval, a restart) was done before this merge and rebuilt equal after both
+  stops; its log grew to 3.3 MB in 30 minutes, 87 % of it `herder.context` (see PR #254).
