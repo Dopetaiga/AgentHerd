@@ -201,8 +201,9 @@ later task gets and which counts as the owner allowing that step.
   for coding agents, in the system prompt and in every nudge
   ([ADR 0119](../adr/0119-the-herders-prompt-says-each-thing-once.md)): summaries keep the owner's
   unfinished requests verbatim with their refs and an `Open objectives:` line, and the names,
-  folders and models of the tasks they mention; `search_context` and `decompress` bring folded
-  parts back. The working window is the owner's pick on the 上下文 tab (64K, 128K by default, 256K or the
+  folders and models of the tasks they mention. A request inside a summary is history: the Herder
+  acts on it only when the owner confirms it in their current message, except for the
+  `Open objectives:` line. `search_context` and `decompress` bring folded parts back. The working window is the owner's pick on the 上下文 tab (64K, 128K by default, 256K or the
   model's whole window), never more than the model's own
   ([ADR 0097](../adr/0097-the-owner-picks-the-herders-working-window.md)). At 90 % of it AgentHerd folds the oldest
   whole turns itself (never the current one); a "context too long" error folds about half and
