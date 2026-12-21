@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FakeChannel } from "@agentherd/channel-fake";
 import {
-  type Herd,
+  Herd,
   type HerderHost,
   type Inbox,
   MemoryStore,
@@ -503,6 +503,53 @@ turns:
     expect(start).toHaveBeenCalledTimes(1);
     await running(host).tell("connected");
     expect(fresh.messages[0]?.view).toMatchObject({ text: "connected" });
+  });
+
+  it("stops a replacement bot's Herd that was still starting when the owner reconnects", async () => {
+    const broken = new FakeChannel();
+    vi.spyOn(broken, "start").mockRejectedValue(new Error("invalid credentials"));
+    let startups = 0;
+    const { host } = makeHost(true, [], {}, (attempt) =>
+      attempt || startups++ > 0 ? new FakeChannel() : broken,
+    );
+    await host.start();
+    expect(host.status().herd.running).toBe(false);
+    const live = new Set<Herd>();
+    const { start, stop } = Herd.prototype;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let starts = 0;
+    const started = vi.spyOn(Herd.prototype, "start").mockImplementation(async function (
+      this: Herd,
+    ) {
+      live.add(this);
+      if (++starts === 1) await held;
+      return start.call(this);
+    });
+    const stopped = vi.spyOn(Herd.prototype, "stop").mockImplementation(async function (
+      this: Herd,
+    ) {
+      live.delete(this);
+      return stop.call(this);
+    });
+    try {
+      // The replacement bot is attached and its Herd is starting; the reconnect button shows.
+      host.setupFeishu();
+      await until(() => starts === 1);
+      const reconnected = host.reconnect();
+      await new Promise((r) => setTimeout(r, 20));
+      release();
+      await reconnected;
+      expect([...live]).toEqual([running(host)]);
+      expect(host.status().channel.connected).toBe(true);
+      await host.stop();
+      expect(live.size).toBe(0);
+    } finally {
+      started.mockRestore();
+      stopped.mockRestore();
+    }
   });
 
   it("does not hand another bot the previous owner's pending cards", async () => {

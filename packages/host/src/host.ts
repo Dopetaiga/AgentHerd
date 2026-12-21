@@ -324,6 +324,8 @@ export class Host implements HostApi {
   private readonly listeners = new Set<(event: HostEvent) => void>();
   private herd: Herd | undefined;
   private startingHerd: Herd | undefined;
+  /** Settles when the Herd in `startingHerd` has started or failed. */
+  private herdStarting: Promise<void> | undefined;
   private petChannel: PetChannel | undefined;
   private toolCatalog: ToolCatalog | undefined;
   /** The 上下文 tab as last built, by its key (ADR 0095). */
@@ -1217,6 +1219,9 @@ export class Host implements HostApi {
 
   private async stopHerd(): Promise<void> {
     if (this.scan) this.cancelSetup();
+    // A Herd still starting (a replacement bot's, or an earlier reconnect's) is stopped after its
+    // start, so two never run on herd.db. On quit startHerd stops it itself; quit does not wait.
+    if (!this.stopped) await this.herdStarting;
     this.petChannel = undefined;
     const herd = this.herd;
     this.herd = undefined;
@@ -1380,6 +1385,10 @@ export class Host implements HostApi {
     });
     herd.registry.onChange(() => this.emitTasks());
     this.startingHerd = herd;
+    let settle!: () => void;
+    this.herdStarting = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
     try {
       await herd.start();
       if (this.stopped) {
@@ -1404,6 +1413,8 @@ export class Host implements HostApi {
       await herd.stop().catch(() => {});
     } finally {
       this.startingHerd = undefined;
+      this.herdStarting = undefined;
+      settle();
     }
     this.emitStatus();
     this.emitTasks();
