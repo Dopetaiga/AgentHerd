@@ -1242,7 +1242,10 @@ export class Host implements HostApi {
     await this.startHerd(this.config());
   }
 
-  private async startHerd(config: CliConfig, ready?: PetChannel): Promise<void> {
+  private async startHerd(
+    config: CliConfig,
+    recovery?: { pet: PetChannel; signal: AbortSignal; bind: () => void },
+  ): Promise<void> {
     this.profileList = this.buildProfiles(config);
     this.refreshHerderChoice();
     if (this.stopped) {
@@ -1251,15 +1254,15 @@ export class Host implements HostApi {
     }
     const locale = config.locale ?? DEFAULT_LOCALE;
     const herder = this.herderFactory();
-    const channel =
-      ready ??
-      this.petFeed.wrap(config.channel === undefined ? undefined : this.opts.createChannel(locale));
+    // Recovery starts locally. Startup notices must not reach a candidate bot.
+    const binding = recovery ? undefined : config.channel;
+    const channel = recovery?.pet ?? this.petFeed.wrap(binding && this.opts.createChannel(locale));
     const herd = new Herd({
       home: this.opts.home,
       userHome: this.opts.userHome ?? homedir(),
       channel,
       sendLocal: (view, id) => channel.sendLocal(view, id),
-      binding: config.channel ?? { channelId: "app", ownerId: "app-owner", data: {} },
+      binding: binding ?? { channelId: "app", ownerId: "app-owner", data: {} },
       exactApprovalEnv: this.toolEnv(),
       mode: config.mode ?? "assist",
       locale,
@@ -1391,7 +1394,7 @@ export class Host implements HostApi {
     });
     try {
       await herd.start();
-      if (this.stopped) {
+      if (this.stopped || recovery?.signal.aborted) {
         await herd.stop();
         return;
       }
@@ -1399,7 +1402,8 @@ export class Host implements HostApi {
       this.petChannel = channel;
       this.writeWaitingProfile();
       this.startMemoryWorker(herd);
-      this.connected = config.channel !== undefined;
+      if (recovery) recovery.bind();
+      else this.connected = binding !== undefined;
       this.channelError = undefined;
       this.log(
         `[herd] connected; agents: ${this.profileList.map((p) => p.id).join(", ") || "none"}`,
@@ -1410,6 +1414,9 @@ export class Host implements HostApi {
       this.connected = false;
       this.channelError = (error as Error).message;
       this.log(`[herd] could not connect: ${this.channelError}`);
+      const worker = this.memoryWorker;
+      this.memoryWorker = undefined;
+      await worker?.stop();
       await herd.stop().catch(() => {});
     } finally {
       this.startingHerd = undefined;
@@ -2307,24 +2314,27 @@ export class Host implements HostApi {
       ) {
         throw new Error("Finish pending work before replacing the bot");
       }
-      const next = { ...this.config(), channel: binding };
-      const key = secret && `feishu:${secret.appId}`;
-      const previous = key && this.opts.secrets.get(key);
-      if (key && secret) this.opts.secrets.set(key, secret.value);
-      try {
-        writeConfig(this.opts.home, next);
-      } catch (error) {
-        if (key) {
-          if (previous === undefined) this.opts.secrets.delete(key);
-          else this.opts.secrets.set(key, previous);
+      const bind = () => {
+        const next = { ...this.config(), channel: binding };
+        const key = secret && `feishu:${secret.appId}`;
+        const previous = key && this.opts.secrets.get(key);
+        if (key && secret) this.opts.secrets.set(key, secret.value);
+        try {
+          writeConfig(this.opts.home, next);
+        } catch (error) {
+          if (key) {
+            if (previous === undefined) this.opts.secrets.delete(key);
+            else this.opts.secrets.set(key, previous);
+          }
+          throw error;
         }
-        throw error;
-      }
-      if (running) this.connected = true;
-      pet.bind(channel, binding);
-      if (!running) {
-        // An invalid saved bot can prevent startup. There is no session to replace here.
-        await this.startHerd(next, pet);
+        this.connected = true;
+        pet.bind(channel, binding);
+      };
+      if (running) {
+        bind();
+      } else {
+        await this.startHerd(this.config(), { pet, signal: scan.signal, bind });
         if (!current()) return;
         if (!this.herd) throw new Error(this.channelError ?? "The Herd is not running");
       }

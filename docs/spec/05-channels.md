@@ -88,6 +88,9 @@ The owner can bind the bot in Settings while the Herd runs. The host verifies th
 connects it before switching the binding. The current Herder turn, agent sessions, queues
 and open requests stay in place. Cancellation or failure leaves the current entry working.
 A late callback from a cancelled attempt cannot bind the bot or supply owner input.
+If an invalid saved bot prevented startup, the Herd starts locally before switching bots.
+Startup notices stay local. Cancellation or startup failure leaves the previous binding
+and credentials intact and disconnects the candidate bot.
 
 - **One owner.** The pet, owner commands and inbox switch together to the verified owner ID.
   Earlier decisions keep the ID recorded at the time. The core drops and logs input from

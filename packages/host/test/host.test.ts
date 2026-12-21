@@ -493,17 +493,87 @@ turns:
   it("can replace an invalid saved bot when there is no running session", async () => {
     const broken = new FakeChannel();
     vi.spyOn(broken, "start").mockRejectedValue(new Error("invalid credentials"));
-    const fresh = new FakeChannel();
+    const fresh = new FakeChannel("replacement");
     const start = vi.spyOn(fresh, "start");
-    const { host } = makeHost(true, [], {}, (attempt) => (attempt ? fresh : broken));
+    const { host, home } = makeHost(true, [], {}, (attempt) => (attempt ? fresh : broken));
     await host.start();
     expect(host.status().herd.running).toBe(false);
     host.setupFeishu();
     await until(() => host.status().channel.connected);
     expect(start).toHaveBeenCalledTimes(1);
+    expect(readConfig(home).channel?.ownerId).toBe("replacement");
     await running(host).tell("connected");
     expect(fresh.messages[0]?.view).toMatchObject({ text: "connected" });
+    await fresh.say("/help");
+    expect(fresh.ofKind("text")).toHaveLength(2);
   });
+
+  it.each(["cancel", "fail"])(
+    "E2E-APP-FEISHU-CANCEL: keeps the saved bot when replacement startup ends in %s",
+    async (outcome) => {
+      const broken = new FakeChannel();
+      vi.spyOn(broken, "start").mockRejectedValue(new Error("invalid credentials"));
+      const fresh = new FakeChannel("replacement");
+      const stop = vi.spyOn(fresh, "stop");
+      let active!: () => boolean;
+      const { host, home, secrets } = makeHost(true, [], {}, (attempt) => {
+        if (!attempt) return broken;
+        active = attempt.active;
+        vi.spyOn(fresh, "setup").mockImplementation(async (ui) => {
+          ui.showStatus("verifying");
+          await attempt.saveSecret("fixture", "candidate");
+          return { channelId: "fake", ownerId: "replacement", data: { appId: "fixture" } };
+        });
+        return fresh;
+      });
+      const saved = readConfig(home).channel;
+      secrets.set("feishu:fixture", "previous");
+      await host.start();
+      expect(host.status().herd.running).toBe(false);
+      const start = Herd.prototype.start;
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let waiting = false;
+      const startup = vi.spyOn(Herd.prototype, "start").mockImplementationOnce(async function (
+        this: Herd,
+      ) {
+        await start.call(this);
+        await this.tell("startup notice");
+        waiting = true;
+        await held;
+        if (outcome === "fail") throw new Error("replacement startup failed");
+      });
+      try {
+        host.setupFeishu();
+        await until(() => waiting);
+        expect(host.setupState().phase).toBe("verifying");
+        expect(readConfig(home).channel).toEqual(saved);
+        expect(secrets.get("feishu:fixture")).toBe("previous");
+        expect(active()).toBe(false);
+        await fresh.say("/help");
+        expect(fresh.messages).toEqual([]);
+        if (outcome === "cancel") host.cancelSetup();
+        release();
+        await until(() =>
+          outcome === "cancel" ? stop.mock.calls.length > 0 : host.setupState().phase === "failed",
+        );
+        expect(host.setupState().phase).toBe(outcome === "cancel" ? "idle" : "failed");
+        expect(host.status().channel.connected).toBe(false);
+        expect(host.status().herd.running).toBe(false);
+        expect(active()).toBe(false);
+        expect(readConfig(home).channel).toEqual(saved);
+        expect(secrets.get("feishu:fixture")).toBe("previous");
+        expect(fresh.messages).toEqual([]);
+        expect(stop).toHaveBeenCalledTimes(1);
+        await expect(fresh.say("/help")).rejects.toThrow("fake channel is not started");
+      } finally {
+        release();
+        startup.mockRestore();
+      }
+    },
+  );
 
   it("stops a replacement bot's Herd that was still starting when the owner reconnects", async () => {
     const broken = new FakeChannel();
