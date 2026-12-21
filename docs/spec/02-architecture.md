@@ -171,6 +171,54 @@ right; dark is the base palette in `tokens.css`, light replaces values only.
 All TypeScript is erasable syntax only (`erasableSyntaxOnly`), so Node runs the sources
 directly with type stripping; there is no build step for packages.
 
+### Moving the home
+
+There is no button to move the home. An owner who wants the data on another drive sets
+`AGENTHERD_HOME` and copies the home by hand. 设置 → 关于 → 数据目录 shows the home in use.
+
+1. Finish or stop every task, so `<home>/worktrees/` is empty. Git records a worktree's absolute
+   path, so a copied worktree does not work.
+2. Quit AgentHerd, including the tray icon, and every `agentherd` CLI. Nothing may write
+   `herd.db` during the copy.
+3. Create the new folder private to the owner first, then copy the whole home into it, file by
+   file. Keep `herd.db` together with any `herd.db-wal` and `herd.db-shm`, and keep `log/`: the
+   change log needs both (ADR 0129). Do not copy `herd.db` with `VACUUM INTO`; it can renumber
+   rows.
+4. Set `AGENTHERD_HOME` for the owner's account and start AgentHerd again. Check 数据目录, the
+   tasks, the rules and the Herder's conversation.
+5. Keep the old home until the new one works, then delete it. To go back, remove the variable
+   and start again; the old home has nothing written after the copy.
+
+Windows, in PowerShell. A new folder outside the user profile inherits the drive's permissions,
+which can let other accounts read `secrets.json`; `icacls` limits it to the owner, `SYSTEM` and
+administrators, as in the user profile. `robocopy` does not copy permissions by default, so the
+copies take the folder's. A `robocopy` exit code below 8 means success.
+
+```powershell
+New-Item -ItemType Directory D:\AgentHerd
+icacls D:\AgentHerd /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F"
+robocopy "$env:USERPROFILE\.agentherd" D:\AgentHerd /E
+setx AGENTHERD_HOME D:\AgentHerd
+```
+
+`setx` reaches programs started after it, not a terminal that is already open. To go back:
+`[Environment]::SetEnvironmentVariable("AGENTHERD_HOME", $null, "User")`.
+
+macOS. `cp -p` keeps the modes (700 home, 600 `secrets.json`). The app started from Finder or the
+Dock reads `launchctl` variables, the CLI reads the shell profile. A `launchctl setenv` value
+does not survive a restart **(verify)**; set it again after each login, before AgentHerd starts.
+The drive must be mounted before AgentHerd starts.
+
+```sh
+mkdir -m 700 /Volumes/Data/AgentHerd
+cp -Rp ~/.agentherd/ /Volumes/Data/AgentHerd/
+launchctl setenv AGENTHERD_HOME /Volumes/Data/AgentHerd
+echo 'export AGENTHERD_HOME=/Volumes/Data/AgentHerd' >> ~/.zshrc
+```
+
+The Herder's guard list protects the home `AGENTHERD_HOME` names as well as `~/.agentherd`
+(04-herder §"Guard list").
+
 ## 6. Cost
 
 - ACP sessions cost one agent process each, as they would without AgentHerd.
