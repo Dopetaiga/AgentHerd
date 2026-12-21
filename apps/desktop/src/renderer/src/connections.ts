@@ -9,6 +9,7 @@ import type {
   FeedSource,
   FeedView,
   LarkView,
+  MijiaView,
   PluginCatalogEntry,
   PluginView,
   SocialKind,
@@ -28,6 +29,7 @@ export type DrawerTarget =
   | { kind: "lark" }
   | { kind: "wecom" }
   | { kind: "dingtalk" }
+  | { kind: "mijia" }
   | { kind: "obsidian" }
   | { kind: "westock" }
   | { kind: "danjuan" }
@@ -219,6 +221,7 @@ export interface ConnectionsSnapshot {
   lark: LarkView | undefined;
   wecom: WecomView | undefined;
   dingtalk: DingTalkView | undefined;
+  mijia: MijiaView | undefined;
   obsidianVault: string;
   apps: AppsView | undefined;
   westock: WestockView | undefined;
@@ -423,6 +426,36 @@ export function buildMyConnections(snap: ConnectionsSnapshot): MyConnectionsResu
         disconnectable: true,
       });
     }
+  }
+
+  const state = snap.mijia?.state;
+  if (
+    state === "waiting" ||
+    state === "connected" ||
+    state === "error" ||
+    state === "cleanup-required"
+  ) {
+    const problem = state === "error" || state === "cleanup-required";
+    const tone = problem ? "amber" : state === "connected" ? "green" : "blue";
+    const labels = {
+      waiting: "等待扫码",
+      connected: "已连接",
+      error: "连接失败",
+      "cleanup-required": "待清理",
+    };
+    (problem ? attention : active).push({
+      key: "mijia",
+      target: { kind: "mijia" },
+      name: "米家",
+      tile: "米",
+      tone,
+      badgeText: labels[state],
+      badgeTone: tone,
+      subtitle: "实验性只读 · 查看设备和状态，重启后需重新扫码",
+      attention: problem,
+      quickAction: "manage-only",
+      disconnectable: true,
+    });
   }
 
   // 5. Obsidian
@@ -673,6 +706,19 @@ export function buildDirectoryEntries(
       target: { kind: "dingtalk" },
     });
   }
+
+  entries.push({
+    key: "builtin:mijia",
+    kind: "builtin",
+    name: "米家",
+    tile: "米",
+    meta: "实验性 · 扫码授权",
+    description: "只读设备列表和状态，需自行安装 Do1e 运行时",
+    active: snap.mijia?.state === "connected",
+    expired: snap.mijia?.state === "error" || snap.mijia?.state === "cleanup-required",
+    unavailable: snap.mijia?.state === "unavailable",
+    target: { kind: "mijia" },
+  });
 
   entries.push({
     key: "builtin:obsidian",

@@ -6,12 +6,18 @@ import { isAbsolute, join, posix, resolve, win32 } from "node:path";
 import {
   type HerderHost,
   headTail,
+  type LiveOwnerTurn,
   NOTICE_ABOUT,
   NOTICE_KINDS,
   NOTICE_LEVELS,
   type NoticeKind,
   type NoticeLevel,
+  OMP_PROFILE,
+  type OwnerAgent,
   type OwnerImage,
+  ownerAgentName,
+  QWEN_PROFILE,
+  requiresOwnerRequest,
   type Task,
   type TranscriptEntry,
 } from "@agentherd/core";
@@ -47,6 +53,8 @@ export interface TurnContext {
   typedText: string;
   /** The owner's images this turn; tasks started or messaged for the owner get them. */
   images: OwnerImage[];
+  /** This is never a model argument. */
+  liveOwnerTurn?: LiveOwnerTurn;
   asked: boolean;
   /** A held retry, recovered message, or handed-back task reply is not fresh owner work. */
   resumed?: boolean;
@@ -61,14 +69,13 @@ export interface TurnContext {
   trial?: boolean;
   /** Letters this turn filed (ADR 0099). */
   filed?: Set<number>;
-  /** A fresh ZCode request, or the same request scoped to the owner's selected folder. */
-  zcode?: ZCodeRequest;
+  agentRequest?: AgentRequest;
   /** Set before calling the host, even when the host may fail to start or promptly return. */
-  zcodeDispatched?: boolean;
-  zcodeConfirmation?: {
+  agentDispatched?: boolean;
+  folderConfirmation?: {
     id: string;
     folders: ReadonlyMap<string, string>;
-    request: ZCodeRequest;
+    request: AgentRequest;
   };
 }
 
@@ -148,21 +155,33 @@ export function isVerbatim(part: string, whole: string): boolean {
   return p !== "" && normalize(whole).includes(p);
 }
 
-interface ZCodeRequest {
+interface AgentRequest {
+  profile: OwnerAgent;
   message: string;
   work: string;
   model?: string;
   folder?: string;
 }
 
+function isQuestion(text: string): boolean {
+  return /^[^:：]*[?？]/.test(text) || /[吗么呢][。！!\s]*$/.test(text);
+}
+
 /** Read a fresh selection from the opening line and bind it to the whole task that follows. */
-export function zcodeRequest(text: string): ZCodeRequest | undefined {
+export function agentRequest(text: string): AgentRequest | undefined {
   const message = text.trim();
   const opening = message.split(/[\r\n\u2028\u2029]/, 1)[0] ?? "";
-  const prefix = /^(?:(?:please[ \t]+)?use[ \t]+zcode\b|(?:请[ \t]*)?用[ \t]*zcode)/i.exec(opening);
+  const prefix =
+    /^(?:(?:please[ \t]+)?use[ \t]+|(?:请[ \t]*)?用[ \t]*)(zcode|qwen(?:[ \t]*code)?|omp|oh[ \t]+my[ \t]+pi)\b/i.exec(
+      opening,
+    );
   if (prefix === null) return undefined;
+  const name = prefix[1]?.toLowerCase();
+  const profile =
+    name === ZCODE_PROFILE ? ZCODE_PROFILE : name?.startsWith("qwen") ? QWEN_PROFILE : OMP_PROFILE;
   const rest = opening.slice(prefix[0].length);
-  const clause = /^[ \t]*(?:\(model:[ \t]*([^()]+)\)|（模型：[ \t]*([^（）]+)）)/i.exec(rest);
+  const clause =
+    /^[ \t]*(?:\(model:[ \t]*([^()]+(?:\([^()]+\))?)\)|（模型：[ \t]*([^（）]+)）)/i.exec(rest);
   const model = (clause?.[1] ?? clause?.[2])?.trim();
   if (model === "") return undefined;
   const afterModel = rest.slice(clause?.[0].length ?? 0);
@@ -174,11 +193,13 @@ export function zcodeRequest(text: string): ZCodeRequest | undefined {
     /^(?:[ \t]+to[ \t]+(?=(?:run|fix|check|build|implement|test|review|debug|analyze)\b)|[ \t]*(?:来[ \t]*)?(?=跑|运行|修|做|处理|执行|完成|改|写|分析|测试|解决))/i.exec(
       afterModel,
     );
-  const start = framed ?? (/^[^:：]*[?？]/.test(afterModel) ? null : action);
+  const query =
+    profile !== ZCODE_PROFILE ? /^[ \t]*(?:来[ \t]*)?(?=查|看|读)/.exec(afterModel) : null;
+  const start = framed ?? (isQuestion(afterModel) ? null : (action ?? query));
   if (start === null) return undefined;
   const work = message.slice(opening.length - afterModel.length + start[0].length).trim();
   if (!/[\p{L}\p{N}]/u.test(work)) return undefined;
-  return { message, work, ...(model === undefined ? {} : { model }) };
+  return { profile, message, work, ...(model === undefined ? {} : { model }) };
 }
 
 /** The owner must identify one saved task, not leave the target to the Herder. */
@@ -465,7 +486,7 @@ const sessionStartSchema = obj({
   profile: opt(
     str({
       description:
-        'Only when the owner names an agent (pi, codex, claude for Claude Code, antigravity for Antigravity, also when they ask for Gemini or agy; dsh for DSH or DeepSeek Harness). For zcode, the owner must start their own message with a direct instruction like "Use ZCode for this task" or "用 ZCode 跑这个任务". Omit otherwise: AgentHerd picks the agent from the model and `hard`.',
+        'Only when the owner names an agent (pi, codex, claude for Claude Code, antigravity for Antigravity, also when they ask for Gemini or agy; dsh for DSH or DeepSeek Harness). For zcode, qwen or omp, the owner must start their own message with a direct instruction like "Use ZCode for this task: …" or "用 Qwen Code 修一下构建". Omit otherwise: AgentHerd picks the agent from the model and `hard`.',
     }),
   ),
   name: str({
@@ -474,19 +495,19 @@ const sessionStartSchema = obj({
   }),
   ownerText: str({
     description:
-      "The owner's request, copied exactly from their message. For ZCode, copy the full original message or its entire task text; never include a button answer.",
+      "The owner's request, copied exactly from their message. For ZCode, Qwen Code or Oh My Pi, copy the full original message or its entire task text; never include a button answer.",
   }),
   addedContext: opt(str({ description: "Anything you add, sent below the owner's words" })),
   hard: opt(
     bool({
       description:
-        "true for a hard coding task: a large change across files, design work, a bug nobody has found yet. It goes to Claude Code with an Anthropic-style model when there is one. Omit for simple tasks (small fixes, looking things up, writing text, running commands): Pi does those. GPT models always go to Codex.",
+        "true for a hard coding task: a large change across files, design work, a bug nobody has found yet. It goes to Claude Code with an Anthropic-style model when there is one. Omit for simple tasks (small fixes, looking things up, writing text, running commands): Pi does those. GPT models prefer Codex when the service supports it. Subscription models run in Pi.",
     }),
   ),
   model: opt(
     str({
       description:
-        'Model name from session_list (e.g. deepseek-v4-pro); AgentHerd uses the first service offering it that answers. service/model picks one service. Omit to select from AgentHerd\'s configured models in tier order. For antigravity or dsh, use the native model name only when the owner names one. For zcode, pass the exact native name from the owner\'s opening instruction, e.g. "Use ZCode (model: GLM 5.3) for this task" or "用 ZCode（模型：GLM 5.3）跑这个任务". Otherwise omit for the agent\'s default.',
+        'Model name from session_list (e.g. deepseek-v4-pro); AgentHerd uses the first service offering it that answers. service/model picks one service. Omit to select from AgentHerd\'s configured models in tier order. For antigravity or dsh, use the native model name only when the owner names one. For zcode, qwen or omp, pass the exact native name from the owner\'s opening instruction, e.g. "Use ZCode (model: GLM 5.3) for this task" or "用 Qwen Code（模型：GLM 5.3）跑这个任务". Otherwise omit for the agent\'s default.',
     }),
   ),
   allowed: opt(
@@ -519,6 +540,18 @@ const askSchema = obj({
     bool({
       description:
         "True only to confirm the folder for the current explicit ZCode request. Offer only existing directory paths. AgentHerd writes the question.",
+    }),
+  ),
+  confirmQwenFolder: opt(
+    bool({
+      description:
+        "True only to confirm the folder for the current explicit Qwen Code request. Offer only existing directory paths. AgentHerd writes the question.",
+    }),
+  ),
+  confirmOmpFolder: opt(
+    bool({
+      description:
+        "True only to confirm the folder for the current explicit Oh My Pi request. Offer only existing directory paths. AgentHerd writes the question.",
     }),
   ),
 });
@@ -562,7 +595,7 @@ export function herderTools(
           ...(open.length === 0 ? ["(none)"] : open.map(taskLine)),
           "Ended tasks, newest first (kept across restarts; session_prompt continues one in the same folder and model):",
           ...(ended.length === 0 ? ["(none)"] : ended.map(taskLine)),
-          `Agents: AgentHerd picks one (GPT models run in Codex; hard coding tasks, session_start hard, in Claude Code with an Anthropic-style model; the rest in Pi). Installed: ${host
+          `Agents: AgentHerd picks one (GPT models prefer Codex when supported; subscription models run in Pi; hard coding tasks, session_start hard, in Claude Code with an Anthropic-style model; the rest in Pi). Installed: ${host
             .profiles()
             .map(
               (p) =>
@@ -632,8 +665,8 @@ export function herderTools(
           throw new Error("tasks start only when the owner asks; offer it with ask");
         const hard = args.hard === true;
         const named = args.profile?.trim() || undefined;
-        const zcode = named === ZCODE_PROFILE;
-        if (!zcode && !isVerbatim(args.ownerText, t.ownerText)) {
+        const explicit = named !== undefined && requiresOwnerRequest(named);
+        if (!explicit && !isVerbatim(args.ownerText, t.ownerText)) {
           throw new Error("ownerText must be the owner's words copied exactly from their message");
         }
         const ids = host.profiles().map((p) => p.id);
@@ -642,28 +675,31 @@ export function herderTools(
         }
         // Own-model profiles use native names, not AgentHerd's configured model list.
         const own =
-          zcode ||
+          explicit ||
           (named !== undefined && host.profiles().find((p) => p.id === named)?.ownModels === true);
         const askedModel = args.model?.trim() || undefined;
-        const request = zcode ? t.zcode : undefined;
-        if (zcode) {
-          if (request === undefined || (t.kind !== "owner" && t.kind !== "answer")) {
+        const request = explicit ? t.agentRequest : undefined;
+        if (explicit) {
+          const agent = ownerAgentName(named);
+          if (request?.profile !== named || (t.kind !== "owner" && t.kind !== "answer")) {
             throw new Error(
-              'ZCode requires the owner to start their message with "Use ZCode for this task" or "用 ZCode 跑这个任务" followed by the work; they can also use /run zcode <dir> <task>',
+              `${agent} requires the owner to start their message with "Use ${agent} for this task" or "用 ${agent} 跑这个任务" followed by the work; they can also use /run ${named} <dir> <task>`,
             );
           }
-          if (t.zcodeDispatched || t.asked) {
-            throw new Error("this ZCode request was already dispatched or is awaiting the owner");
+          if (t.agentDispatched || t.asked) {
+            throw new Error(
+              `this ${agent} request was already dispatched or is awaiting the owner`,
+            );
           }
           if (askedModel !== request.model) {
             throw new Error(
-              'the ZCode model must match the owner\'s explicit choice in "Use ZCode (model: NAME) for this task"; omit the model for the default when they did not select one',
+              `the ${agent} model must match the owner's explicit choice in "Use ${agent} (model: NAME) for this task"; omit the model for the default when they did not select one`,
             );
           }
           const copied = args.ownerText.trim();
           if (copied !== request.message && copied !== request.work) {
             throw new Error(
-              "ZCode ownerText must be the full original request or its entire task text",
+              `${agent} ownerText must be the full original request or its entire task text`,
             );
           }
         }
@@ -679,7 +715,7 @@ export function herderTools(
           // with only such agents installed, an unnamed task has no agent.
           const pickable = host
             .profiles()
-            .filter((p) => p.id !== ZCODE_PROFILE && p.ownModels !== true)
+            .filter((p) => !requiresOwnerRequest(p.id) && p.ownModels !== true)
             .map((p) => p.id);
           if (named === undefined && pickable.length === 0) {
             throw new Error("no configured model can run this task; configure models in AgentHerd");
@@ -721,7 +757,9 @@ export function herderTools(
         const given = args.project?.trim() || undefined;
         const cwd = given === undefined ? undefined : resolveProject(host, given);
         if (request?.folder !== undefined && cwd !== request.folder) {
-          throw new Error("ZCode requires the folder selected for this request");
+          throw new Error(
+            `${ownerAgentName(request.profile)} requires the folder selected for this request`,
+          );
         }
         if (cwd !== undefined && !t.pickedDirs.some((d) => samePath(d, cwd))) {
           throw new Error(
@@ -762,7 +800,7 @@ export function herderTools(
           );
         }
         const lessons =
-          zcode || host.memory === undefined
+          explicit || host.memory === undefined
             ? []
             : await pastLessons(
                 host.memory,
@@ -771,7 +809,7 @@ export function herderTools(
                 host.memoryComplete,
               );
         // Model-written context must not expand the work authorized for the owner's account.
-        const added = zcode
+        const added = explicit
           ? ""
           : [
               args.addedContext?.trim() ?? "",
@@ -792,9 +830,9 @@ export function herderTools(
           named: named ?? null,
           ownModels: own,
         });
-        if (zcode) t.zcodeDispatched = true;
+        if (explicit) t.agentDispatched = true;
         const taskId =
-          allowed.length > 0
+          allowed.length > 0 || t.liveOwnerTurn !== undefined
             ? await host.startTask(
                 profile,
                 cwd,
@@ -802,7 +840,8 @@ export function herderTools(
                 prompt,
                 model,
                 t.images.length === 0 ? undefined : t.images,
-                allowed,
+                allowed.length === 0 ? undefined : allowed,
+                t.liveOwnerTurn,
               )
             : t.images.length === 0
               ? await host.startTask(profile, cwd, title, prompt, model)
@@ -837,29 +876,35 @@ export function herderTools(
         const task = anyTask(host, args.task);
         const profile = host.taskProfileId?.(task.id);
         if (profile === undefined) throw new Error("cannot verify the task's saved agent profile");
-        if (profile === ZCODE_PROFILE) {
+        const explicit = requiresOwnerRequest(profile);
+        if (explicit) {
+          const message = t.typedText.trim();
           if (
             t.kind !== "owner" ||
             t.resumed === true ||
             t.asked ||
-            t.zcodeDispatched ||
-            t.typedText.trim() === "" ||
-            args.text.trim() !== t.typedText.trim() ||
-            !namesTask(t.typedText, task, host.tasks())
+            t.agentDispatched ||
+            (t.agentRequest !== undefined && t.agentRequest.profile !== profile) ||
+            message === "" ||
+            args.text.trim() !== message ||
+            (profile !== ZCODE_PROFILE &&
+              (isQuestion(message) ||
+                !/^(?:(?:please\s+)?(?:continue|resume)\s+|请?继续)/i.test(message))) ||
+            !namesTask(message, task, host.tasks())
           ) {
             throw new Error(
-              "ZCode tasks require the owner's complete current message naming the task",
+              `${ownerAgentName(profile)} tasks require the owner's complete current message naming the task`,
             );
           }
-          t.zcodeDispatched = true;
+          t.agentDispatched = true;
         }
-        const verbatim = profile === ZCODE_PROFILE || isVerbatim(args.text, t.ownerText);
+        const verbatim = explicit || isVerbatim(args.text, t.ownerText);
         const name = args.name?.trim();
         if (name !== undefined && name !== "") host.renameTask(task.id, name);
         const text = verbatim
           ? `${"[Owner's message]"}\n${args.text.trim()}`
           : `${HERDER_LABEL}\n${args.text.trim()}`;
-        if (profile === ZCODE_PROFILE) {
+        if (explicit) {
           host.promptTask(task.id, text, t.images.length === 0 ? undefined : t.images, true);
         } else if (t.images.length === 0) host.promptTask(task.id, text);
         else host.promptTask(task.id, text, t.images);
@@ -907,6 +952,13 @@ export function herderTools(
         if (turn().kind === "event" || turn().kind === "letters")
           throw new Error("only the owner can start a relay");
         const task = oneTask(host, args.task);
+        const profile = host.taskProfileId?.(task.id);
+        if (profile === undefined) throw new Error("cannot verify the task's saved agent profile");
+        if (profile === QWEN_PROFILE || profile === OMP_PROFILE) {
+          throw new Error(
+            `only the owner can relay to ${ownerAgentName(profile)}; suggest /relay <task>`,
+          );
+        }
         await host.startRelay(task.id);
         return ok(`relay to ${task.id.slice(0, 8)} started`);
       },
@@ -948,19 +1000,35 @@ export function herderTools(
       parameters: askSchema,
       execute: async (
         _id: string,
-        args: { question: string; options: string[]; confirmZCodeFolder?: boolean },
+        args: {
+          question: string;
+          options: string[];
+          confirmZCodeFolder?: boolean;
+          confirmQwenFolder?: boolean;
+          confirmOmpFolder?: boolean;
+        },
       ) => {
         const t = turn();
         if (t.kind === "event") throw new Error(SPEAK_IN_REPLY);
-        const request = t.kind === "owner" && !t.zcodeDispatched ? t.zcode : undefined;
+        const request = t.kind === "owner" && !t.agentDispatched ? t.agentRequest : undefined;
         if (request !== undefined && t.asked) throw new Error("this turn already asked the owner");
         const other = otherOption(host.locale);
         const options = args.options.map((o) => o.trim()).filter((o) => o !== "" && o !== other);
         const all = [...options.slice(0, 4), other];
         const folders = new Map<string, string>();
         let question = args.question;
-        if (args.confirmZCodeFolder === true) {
-          if (request === undefined) throw new Error("no fresh ZCode request needs a folder");
+        const confirmations: OwnerAgent[] = [];
+        if (args.confirmZCodeFolder) confirmations.push(ZCODE_PROFILE);
+        if (args.confirmQwenFolder) confirmations.push(QWEN_PROFILE);
+        if (args.confirmOmpFolder) confirmations.push(OMP_PROFILE);
+        const profile = confirmations[0];
+        if (profile !== undefined) {
+          if (confirmations.length > 1) {
+            throw new Error("confirm a folder for only one agent");
+          }
+          const agent = ownerAgentName(profile);
+          if (request?.profile !== profile)
+            throw new Error(`no fresh ${agent} request needs a folder`);
           for (const option of all.slice(0, -1)) {
             const folder = resolveDirPath(option, host.userHome);
             if (folder !== undefined && folder !== "/" && isDirectory(folder)) {
@@ -969,20 +1037,20 @@ export function herderTools(
           }
           if (folders.size === 0 || folders.size !== all.length - 1) {
             throw new Error(
-              "ZCode folder confirmation requires existing directory paths as options",
+              `${agent} folder confirmation requires existing directory paths as options`,
             );
           }
           question =
             host.locale === "en"
-              ? "Which folder should ZCode use for the task you just requested?"
-              : "刚才指定用 ZCode 的任务，要在哪个目录运行？";
+              ? `Which folder should ${agent} use for the task you just requested?`
+              : `刚才指定用 ${agent} 的任务，要在哪个目录运行？`;
         }
         // Reserve the question before awaiting the host, including parallel tool calls.
         if (request !== undefined) t.asked = true;
         host.recordTurn("ask", `${question}\n${all.map((o) => `- ${o}`).join("\n")}`);
         const id = await host.ask(question, all);
         if (id !== undefined && request !== undefined && folders.size > 0) {
-          t.zcodeConfirmation = { id, folders, request };
+          t.folderConfirmation = { id, folders, request };
         }
         t.asked = true;
         return ok("asked; the answer comes as a new message");

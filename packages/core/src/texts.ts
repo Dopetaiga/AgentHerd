@@ -77,6 +77,7 @@ export interface CoreTexts {
   fileAttached(name: string, path: string): string;
   /** A message longer than OWNER_TEXT_MAX: how much was left out and where the whole is (ADR 0083). */
   longMessage(more: number, path: string): string;
+  messageSaveFailed: string;
   runAccepted: (title: string) => string;
   herderFailed: (message: string) => string;
   /** The Herder now runs on another model (ADR 0037). */
@@ -241,7 +242,7 @@ export interface CoreTexts {
   stoppingTasks(titles: string[]): string;
   /** Sent on start, when there is no Herder to ask, for tasks the last stop or crash cut off. */
   interruptedTasks(titles: string[]): string;
-  interruptedZCode(title: string): string;
+  interruptedAgent(agent: string, title: string): string;
   noRuleMatched: string;
   massDelete: string;
   guardHit: (reason: string) => string;
@@ -331,6 +332,7 @@ const zh: CoreTexts = {
   imageAttached: (path) => `[主人发来一张图片，已保存在 ${path}]`,
   fileAttached: (name, path) => `[主人发来一个文件「${name}」，已保存在 ${path}]`,
   longMessage: (more, path) => `[消息太长，后面 ${more} 个字没有放进来；整段存在 ${path}]`,
+  messageSaveFailed: "消息保存失败，任务未启动。请重新发送。",
   noProject: "无项目",
   workspaceConflict: (f) =>
     `这些文件你和任务都改了，保留了你的版本，任务的改动没有放进去：\n${f.map((x) => `· ${x}`).join("\n")}`,
@@ -469,7 +471,8 @@ const zh: CoreTexts = {
     `AgentHerd 正在停止，下面的任务还没做完，会被中断：\n${t.map((x) => `· ${x}`).join("\n")}`,
   interruptedTasks: (t) =>
     `AgentHerd 上次停止时，下面的任务还没做完，已经中断：\n${t.map((x) => `· ${x}`).join("\n")}`,
-  interruptedZCode: (title) => `ZCode 任务「${title}」在重启前中断了。直接回复这条消息即可继续。`,
+  interruptedAgent: (agent, title) =>
+    `${agent} 任务「${title}」在重启前中断了。直接回复这条消息即可继续。`,
   noRuleMatched: "没有规则自动处理这个请求",
   massDelete: "一次删除大量文件，需要你确认",
   guardHit: (reason) => `碰到保护名单：${reason}`,
@@ -553,6 +556,7 @@ const en: CoreTexts = {
   fileAttached: (name, path) => `[The owner sent a file "${name}", saved at ${path}]`,
   longMessage: (more, path) =>
     `[The message is too long: ${more} more characters were left out; the whole of it is saved at ${path}]`,
+  messageSaveFailed: "Could not save your message. No task was started. Please send it again.",
   noProject: "no project",
   workspaceConflict: (f) =>
     `You and the task both changed these files. Your version was kept; the task's changes were not put in:\n${f.map((x) => `- ${x}`).join("\n")}`,
@@ -702,8 +706,8 @@ const en: CoreTexts = {
     `AgentHerd is stopping. These tasks are not finished and will be interrupted:\n${t.map((x) => `- ${x}`).join("\n")}`,
   interruptedTasks: (t) =>
     `These tasks were still working when AgentHerd last stopped and were interrupted:\n${t.map((x) => `- ${x}`).join("\n")}`,
-  interruptedZCode: (title) =>
-    `ZCode task “${title}” was interrupted. Reply to this message to continue.`,
+  interruptedAgent: (agent, title) =>
+    `${agent} task “${title}” was interrupted. Reply to this message to continue.`,
   noRuleMatched: "no rule matched",
   massDelete: "deletes a lot at once; needs your confirmation",
   guardHit: (reason) => `guard list: ${reason}`,

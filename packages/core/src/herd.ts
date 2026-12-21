@@ -5,10 +5,15 @@
 
 import { join } from "node:path";
 import type { AgentProfile, Inbound, Item, Mode, Rule } from "@agentherd/protocol";
-import { DEFAULT_LOCALE, normalizeZcodeProfile, ZCODE_PROFILE } from "@agentherd/protocol";
+import { DEFAULT_LOCALE, normalizeZcodeProfile } from "@agentherd/protocol";
 import type { OutboundStep } from "@agentherd/rules";
 import { readActionChoices } from "./action-choices.ts";
-import { approveAppCalls, blockDeniedOfficePreflight, recordAppCalls } from "./app-calls.ts";
+import {
+  approveAppCalls,
+  approveExactAppCall,
+  blockDeniedOfficePreflight,
+  recordAppCalls,
+} from "./app-calls.ts";
 import { Board } from "./board.ts";
 import { type Clock, systemClock } from "./clock.ts";
 import { GitHubWatch } from "./github-watch.ts";
@@ -41,6 +46,7 @@ import { noticeLevels, setNoticeLevel } from "./notices.ts";
 import { Outbox } from "./outbox.ts";
 import { type OutsideAction, shortTitle, UNSURE_SHOWN } from "./outside-actions.ts";
 import { OwnerCommands } from "./owner-commands.ts";
+import { ownerAgentName, requiresOwnerRequest } from "./owner-request.ts";
 import { Registry } from "./registry.ts";
 import { Relay, type RelayState } from "./relay.ts";
 import type { SocialPlatform } from "./social-watch.ts";
@@ -114,6 +120,7 @@ export class Herd {
       ...(opts.remindMinutes === undefined ? {} : { remindMinutes: opts.remindMinutes }),
       ...(opts.timeoutMinutes === undefined ? {} : { timeoutMinutes: opts.timeoutMinutes }),
       ...(opts.secrets === undefined ? {} : { secrets: opts.secrets }),
+      ...(opts.exactApprovalEnv === undefined ? {} : { exactApprovalEnv: opts.exactApprovalEnv }),
       texts: this.texts,
       onAnswered: (item, answer, how) => this.toldApproval(item, answer, how),
     });
@@ -155,6 +162,8 @@ export class Herd {
           ...(opts.apps === undefined ? {} : { apps: opts.apps }),
           ...(opts.catalog === undefined ? {} : { catalog: opts.catalog }),
           approve: (taskId, calls) => approveAppCalls(this.ctx, taskId, calls),
+          approveExact: (taskId, call, preview, expiresAt, signal) =>
+            approveExactAppCall(this.ctx, taskId, call, preview, expiresAt, signal),
           checkPreflight: (taskId, call) => blockDeniedOfficePreflight(this.ctx, taskId, call),
           denied: (title) => this.texts.appDenied(title),
           recordApps: (taskId, calls) => recordAppCalls(this.ctx, taskId, calls),
@@ -332,8 +341,8 @@ export class Herd {
           }),
       sources: () => this.ctx.sources.list(),
       checkModel: async (ref) => this.opts.agentModels?.check?.(ref) ?? { ok: true },
-      startTask: async (profileId, cwd, title, prompt, model, images, allowed) => {
-        const { taskId, turn } = await this.startTask(
+      startTask: async (profileId, cwd, title, prompt, model, images, allowed, liveOwnerTurn) => {
+        const { taskId, turn } = await this.runner.startTask(
           profileId,
           cwd,
           title,
@@ -342,6 +351,7 @@ export class Herd {
           images,
           allowed,
           "herder",
+          this.started && this.owner.consumeLiveTurn(liveOwnerTurn),
         );
         turn.catch(() => {});
         return taskId;
@@ -509,7 +519,6 @@ export class Herd {
     await send(this.ctx, { kind: "relay", taskId, taskLabel: task.title, active: false });
   }
 
-  /** Offer continuation without starting work. ZCode needs a direct reply to its own notice. */
   private async askToResume(): Promise<void> {
     const ids = this.interrupted;
     this.interrupted = [];
@@ -519,8 +528,12 @@ export class Herd {
     for (const id of ids.slice(0, RESUME_ASK_MAX)) {
       const f = this.ctx.following.get(id);
       if (f === undefined) continue;
-      if (f.profile.id === ZCODE_PROFILE) {
-        await say(this.ctx, this.texts.interruptedZCode(f.task.title), f.task.title, undefined, id);
+      if (requiresOwnerRequest(f.profile.id)) {
+        const notice = [
+          this.texts.interruptedAgent(ownerAgentName(f.profile.id), f.task.title),
+          ...this.unsureLines(id),
+        ].join("\n");
+        await say(this.ctx, notice, f.task.title, undefined, id);
       } else {
         tasks.push(f.task);
       }

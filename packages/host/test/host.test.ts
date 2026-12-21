@@ -5,6 +5,7 @@ import { FakeChannel } from "@agentherd/channel-fake";
 import {
   type Herd,
   type HerderHost,
+  type Inbox,
   MemoryStore,
   PROFILE_FIELDS,
   type SecretStore,
@@ -36,7 +37,7 @@ afterEach(async () => {
   for (const c of cleanups.splice(0)) await c();
 });
 
-function makeHost(bound = false, profileIds: string[] = []) {
+function makeHost(bound = false, profileIds: string[] = [], env: Record<string, string> = {}) {
   // Short path: Unix socket paths are limited to about 104 bytes on macOS.
   const home = mkdtempSync(join(tmpdir(), "ah-"));
   if (bound) writeConfig(home, { channel: { channelId: "fake", ownerId: "owner", data: {} } });
@@ -48,7 +49,7 @@ function makeHost(bound = false, profileIds: string[] = []) {
     home,
     userHome: home,
     secrets,
-    env: {},
+    env,
     log: (line) => logs.push(line),
     profiles: () =>
       profileIds.map((id) => ({ id, name: id, command: [id], env: {}, exporter: null })),
@@ -105,6 +106,29 @@ describe("Host", () => {
     expect(redact).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps a newly forgotten old entry first in the last 20, so the owner can restore it", async () => {
+    const { home, host } = makeHost(true);
+    const db = Store.open(join(home, "herd.db"));
+    const { ids } = db.memory.write(
+      Array.from({ length: 21 }, (_, i) => ({
+        op: "add" as const,
+        kind: "person" as const,
+        abstract: `Contact ${i}`,
+      })),
+      { actor: "herder", source: "said" },
+    );
+    db.close();
+    await host.start();
+    const oldest = ids[0] as string;
+    for (const id of ids.slice(1)) host.forgetMemory(id);
+    const view = host.forgetMemory(oldest);
+    expect(view.deleted).toHaveLength(20);
+    expect(view.deleted[0]?.id).toBe(oldest);
+    const restored = host.restoreMemory(oldest);
+    expect(restored.entries.map((e) => e.id)).toEqual([oldest]);
+    expect(restored.deleted.map((e) => e.id)).toEqual(ids.slice(1).reverse());
+  });
+
   it("checks configured dream hours in local time, including midnight", () => {
     const at = (hours: number, minutes: number) => new Date(2026, 10, 25, hours, minutes);
     expect(inDreamQuietHours("22:30-07:45", at(22, 30))).toBe(true);
@@ -125,6 +149,45 @@ describe("Host", () => {
     expect(s.mode).toBe("assist");
     expect(t.host.tasks()).toEqual({ tasks: [], items: [] });
   });
+
+  it.each(["source", "text"] as const)(
+    "uses the Host's configured redaction policy for exact preview %s",
+    async (field) => {
+      const marker = "fixture-chalkboard";
+      const { host, home, channels } = makeHost(true, [], { FIXTURE_SECRET: marker });
+      await host.start();
+      const { herd } = host as unknown as { herd: { ctx: { inbox: Inbox }; store: Store } };
+      const signal = new AbortController();
+      const item = {
+        id: "fixture-preview-check",
+        sessionId: "fixture-task",
+        profileId: "fixture-profile",
+        cwd: home,
+        kind: "permission",
+        state: "open",
+        createdAt: new Date().toISOString(),
+        title: "Fixture review",
+        body: "",
+        risk: "medium",
+      } as const;
+      const preview = { text: "Fixture preview", source: ["Fixture lamp"] };
+      if (field === "text") preview.text = marker;
+      else preview.source = [marker];
+      try {
+        const pending = herd.ctx.inbox.approveExact(
+          item,
+          preview,
+          Date.now() + 2_000,
+          signal.signal,
+        );
+        expect(await pending).toBe("closed");
+        expect(herd.store.getItem(item.id)).toBeUndefined();
+        expect(channels[0]?.messages.some(({ view }) => view.kind === "item")).toBe(false);
+      } finally {
+        signal.abort();
+      }
+    },
+  );
 
   it("binds the channel through setup and connects", async () => {
     const t = makeHost();
@@ -359,6 +422,20 @@ describe("Host", () => {
     expect(() => t.host.updateSettings({ mode: "auto" })).toThrow(/observe or assist/);
   });
 
+  it("keeps the pet in place by default and remembers the roaming setting", () => {
+    const { host, home } = makeHost();
+    expect(host.status().pet.roam).toBe(false);
+    writeConfig(home, { pet: { figure: "claude" } });
+    expect(host.status().pet.roam).toBe(false);
+    host.updateSettings({ pet: { roam: true } });
+    expect(host.status().pet.roam).toBe(true);
+    host.updateSettings({ pet: { roam: false } });
+    expect(host.status().pet.roam).toBe(false);
+    expect(() => host.updateSettings({ pet: { roam: "yes" as never } })).toThrow(
+      /pet.roam must be true or false/,
+    );
+  });
+
   it("shows the desktop pet by default, saves its figure and passes the owner's words on (ADR 0070)", async () => {
     const t = makeHost(true);
     expect(t.host.status().pet).toEqual(DEFAULT_PET);
@@ -451,18 +528,17 @@ describe("Host", () => {
     expect(t.host.status().pet).toMatchObject({
       onTop: "always",
       overFullscreen: false,
-      roam: true,
     });
     expect(
-      t.host.updateSettings({ pet: { onTop: "busy", overFullscreen: true, roam: false } }).pet,
-    ).toMatchObject({ onTop: "busy", overFullscreen: true, roam: false });
+      t.host.updateSettings({ pet: { onTop: "busy", overFullscreen: true } }).pet,
+    ).toMatchObject({
+      onTop: "busy",
+      overFullscreen: true,
+    });
     expect(() => t.host.updateSettings({ pet: { onTop: "never" as never } })).toThrow(
       /pet.onTop must be one of always, busy/,
     );
-    expect(() => t.host.updateSettings({ pet: { roam: "yes" as never } })).toThrow(
-      /pet.roam must be true or false/,
-    );
-    t.host.updateSettings({ pet: { onTop: "always", overFullscreen: false, roam: true } });
+    t.host.updateSettings({ pet: { onTop: "always", overFullscreen: false } });
 
     await t.host.petSay("在吗");
     const chat = t.channels[0];

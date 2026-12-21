@@ -10,7 +10,16 @@ Write the body in Chinese or English. Write "无 / None" in a section that does 
 
 ## 关联 / Related
 
-<!-- Closes #N 或 Refs #N；没有 issue 写「无」/ Closes #N or Refs #N, or "None" -->
+<!--
+新增功能（feat）：必须先提 Feature Issue，等维护者或项目协作者在 Issue 中明确同意后，才能开始开发或提交 PR。
+请在此用 Closes #N 或 Refs #N 关联已获批的 Issue。未经事先同意的功能 PR 可能会被直接关闭。
+非新增功能（如 fix、docs）：无需事先获批。有相关 Issue 请关联，没有则写「无」。
+
+New features (feat): Open a Feature Issue first. Wait for a maintainer or project collaborator to explicitly
+approve it in the issue before you start development or open a PR. Link the approved issue here with
+Closes #N or Refs #N. We may close a feature PR if development began before approval.
+Other changes (e.g. fix, docs): No prior approval needed. Link a related issue or write "None".
+-->
 
 ## 为什么 / Why
 

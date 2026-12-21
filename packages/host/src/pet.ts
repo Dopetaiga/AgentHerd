@@ -1,8 +1,8 @@
 // The desktop pet (ADR 0070): a tee in front of the chat channel. Everything AgentHerd sends to
-// the owner still goes to Feishu; the pet sees the same views, shows the latest one in its bubble
-// with the buttons of whatever waits for the owner, and passes what the owner types or presses
-// there back in as the owner's own message or button press; what the owner typed is quoted on top
-// of the Herder's next chat answer rather than sent alone, so the chat app does not ring for it.
+// the owner still goes to Feishu; the pet sees the same views except exact approvals, which must
+// stay in chat. The pet shows the latest view with the buttons of whatever waits for the owner,
+// and passes what the owner types or presses back in as the owner's own message or button press.
+// What the owner typed is quoted on top of the Herder's next chat answer so chat does not ring for it.
 // The expanded pet shows the Herder's conversation kept in herd.db (`historyOf`), so it reaches
 // back past restarts, with the cards sent to the owner (reports, approvals, questions) kept in
 // herd.db too (ADR 0072). It never writes text of its own and makes no model calls.
@@ -89,6 +89,10 @@ function key(ref: MessageRef): string {
   return `${ref.channelId}:${ref.id}`;
 }
 
+function isExactApproval(view: View): boolean {
+  return view.kind === "item" && view.exactApproval !== undefined;
+}
+
 /**
  * The views the pet shows as cards: reports, approvals, questions, offers with buttons, and
  * Herder replies whose herd-ui offers choices (ADR 0074).
@@ -96,7 +100,7 @@ function key(ref: MessageRef): string {
 export function isCardView(view: View): view is PetCardView {
   return (
     view.kind === "report" ||
-    view.kind === "item" ||
+    (view.kind === "item" && !isExactApproval(view)) ||
     view.kind === "ask" ||
     (view.kind === "text" &&
       view.target !== undefined &&
@@ -249,7 +253,7 @@ function shownAsCard(turn: HerderTurn, views: readonly PetCardView[]): boolean {
     if (view.kind === "ask" && turn.role === "ask" && text.startsWith(plain(view.text))) {
       return true;
     }
-    if (view.kind === "report" && turn.taskId === view.taskId) {
+    if (view.kind === "report" && typeof view.body === "string" && turn.taskId === view.taskId) {
       if (turn.role === "herder" && text === plain(view.body)) return true;
       if (turn.role === "event" && text === plain(`${view.title}: ${view.body}`)) return true;
     }
@@ -261,12 +265,16 @@ function shownAsCard(turn: HerderTurn, views: readonly PetCardView[]): boolean {
   return false;
 }
 
+function storedBody(body: unknown, max: number): string {
+  return typeof body === "string" ? cut(body, max) : "";
+}
+
 /** A card as the pet gets it: long texts cut, the app has the rest. */
 function forPet(view: PetCardView): PetCardView {
   if (view.kind === "report") {
     return {
       ...view,
-      body: cut(view.body, PET_CARD_TEXT_MAX),
+      body: storedBody(view.body, PET_CARD_TEXT_MAX),
       ...(view.fullReply === undefined
         ? {}
         : { fullReply: cut(view.fullReply, PET_CARD_TEXT_MAX) }),
@@ -275,10 +283,10 @@ function forPet(view: PetCardView): PetCardView {
   if (view.kind === "item") {
     return {
       ...view,
-      body: cut(view.body, 2000),
+      body: storedBody(view.body, 2000),
       ...(view.lines === undefined
         ? {}
-        : { lines: view.lines.map((l) => ({ ...l, body: cut(l.body, 600) })) }),
+        : { lines: view.lines.map((l) => ({ ...l, body: storedBody(l.body, 600) })) }),
     };
   }
   if (view.kind === "text") return { ...view, text: cut(view.text, maxFor(view.text, 2000)) };
@@ -563,6 +571,7 @@ export class PetFeed {
 class PetChannel implements Channel {
   readonly id: string;
   readonly capabilities: ChannelCapability[];
+  readonly exactApproval?: true;
   private readonly inner: Channel;
   private readonly feed: PetFeed;
 
@@ -571,6 +580,7 @@ class PetChannel implements Channel {
     this.feed = feed;
     this.id = inner.id;
     this.capabilities = inner.capabilities;
+    if (inner.exactApproval === true) this.exactApproval = true;
   }
 
   setup(ui: SetupUI): Promise<ChannelBinding> {
@@ -597,6 +607,8 @@ class PetChannel implements Channel {
   }
 
   async send(view: View, opts?: SendOptions): Promise<MessageRef> {
+    // Exact previews and their controls belong only to the bound chat, not the pet.
+    if (isExactApproval(view)) return this.inner.send(view, opts);
     const lines = this.feed.takeEcho(this.inner, view);
     if (lines === undefined) {
       const ref = await this.inner.send(view, opts);
@@ -618,6 +630,7 @@ class PetChannel implements Channel {
   }
 
   async update(ref: MessageRef, view: View): Promise<void> {
+    if (isExactApproval(view)) return this.inner.update(ref, view);
     const echo = this.feed.echoOf(ref);
     await this.inner.update(ref, echo === undefined ? view : withEcho(view, echo));
     this.feed.updated(ref, view);

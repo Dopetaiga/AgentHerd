@@ -9,6 +9,7 @@ import type {
   HerderHost,
   HerderPort,
   LetterDelivery,
+  LiveOwnerTurn,
   OwnerImage,
   Schedule,
   VoiceRequest,
@@ -55,13 +56,13 @@ import { checkSources, seenLinks, withoutSourceCards } from "./sources.ts";
 import { stylePrompt, withoutEndPeriods } from "./style.ts";
 import { sampleSuggestion } from "./suggest.ts";
 import {
+  agentRequest,
   herderTools,
   otherOption,
   pathsIn,
   pathsInAnswer,
   resolveProject,
   type TurnContext,
-  zcodeRequest,
 } from "./tools.ts";
 
 export interface HerderOptions {
@@ -96,7 +97,13 @@ export interface HerderModel {
 }
 
 type Job = (
-  | { kind: "owner"; text: string; images: OwnerImage[]; handedBack?: boolean }
+  | {
+      kind: "owner";
+      text: string;
+      images: OwnerImage[];
+      handedBack?: boolean;
+      liveOwnerTurn?: LiveOwnerTurn;
+    }
   | { kind: "answer"; question: string; answer: string; ownerText?: string; questionId?: string }
   | { kind: "intake"; text: string; auto: boolean; trial?: boolean }
   | { kind: "scheduled"; schedule: Schedule }
@@ -108,7 +115,6 @@ type Job = (
   pendingId?: string;
   /** When it came, for one the last run received but did not finish. */
   resumedAt?: string;
-  /** A held turn can be retried, but it cannot recreate a ZCode grant. */
   retried?: boolean;
 };
 
@@ -318,7 +324,12 @@ export class Herder implements HerderPort {
     }
   }
 
-  ownerMessage(text: string, images: OwnerImage[] = [], handedBack = false): void {
+  ownerMessage(
+    text: string,
+    images: OwnerImage[] = [],
+    handedBack = false,
+    liveOwnerTurn?: LiveOwnerTurn,
+  ): void {
     if (this.stopped) return;
     const id = this.keep({
       id: randomUUID(),
@@ -327,7 +338,14 @@ export class Herder implements HerderPort {
       text,
       images: images.map(({ mimeType, path }) => ({ mimeType, path })),
     });
-    this.enqueue({ kind: "owner", text, images, pendingId: id, handedBack });
+    this.enqueue({
+      kind: "owner",
+      text,
+      images,
+      pendingId: id,
+      handedBack,
+      ...(liveOwnerTurn === undefined ? {} : { liveOwnerTurn }),
+    });
   }
 
   ownerAnswer(question: string, answer: string, questionId?: string): void {
@@ -519,13 +537,13 @@ export class Herder implements HerderPort {
     let prompt: string;
     let images: OwnerImage[] = [];
     // Only the immediately following job may consume the last turn's matching confirmation.
-    const confirmation = this.turn.zcodeConfirmation;
+    const confirmation = this.turn.folderConfirmation;
     if (job.kind === "owner") {
       images = job.images;
       this.lastOwnerText = job.text;
       this.lastOwnerImages = images;
       const fresh = job.resumedAt === undefined && job.retried !== true && job.handedBack !== true;
-      const zcode = fresh ? zcodeRequest(job.text) : undefined;
+      const request = fresh ? agentRequest(job.text) : undefined;
       this.turn = {
         kind: "owner",
         ownerText: job.text,
@@ -534,7 +552,7 @@ export class Herder implements HerderPort {
         asked: false,
         notified: false,
         pickedDirs: pathsIn(job.text, this.host.userHome),
-        ...(zcode === undefined ? {} : { zcode }),
+        ...(request === undefined ? {} : { agentRequest: request }),
         ...(fresh ? {} : { resumed: true }),
       };
       if (!job.recorded) this.host.recordTurn("owner", job.text);
@@ -603,7 +621,7 @@ export class Herder implements HerderPort {
         job.retried !== true && job.questionId === confirmation?.id
           ? confirmation?.folders.get(job.answer)
           : undefined;
-      const zcode =
+      const request =
         folder === undefined || confirmation === undefined
           ? undefined
           : { ...confirmation.request, folder };
@@ -619,7 +637,7 @@ export class Herder implements HerderPort {
           ...pathsInAnswer(job.answer, this.host.userHome),
           ...pathsIn(this.lastOwnerText, this.host.userHome),
         ],
-        ...(zcode === undefined ? {} : { zcode }),
+        ...(request === undefined ? {} : { agentRequest: request }),
       };
       if (!job.recorded) this.host.recordTurn("answer", job.answer);
       prompt = ownerAnswerPrompt(
@@ -869,7 +887,24 @@ export class Herder implements HerderPort {
    * @returns whether the turn finished.
    */
   private async runWithRetries(job: Job, prompt: string, images: OwnerImage[]): Promise<boolean> {
-    let result = await this.attempt(prompt, images);
+    const live =
+      job.kind === "owner" &&
+      !job.handedBack &&
+      !job.retried &&
+      job.resumedAt === undefined &&
+      !this.stopped
+        ? job.liveOwnerTurn
+        : undefined;
+    if (job.kind === "owner") delete job.liveOwnerTurn;
+    const endLive = live?.begin();
+    if (live !== undefined) this.turn.liveOwnerTurn = live;
+    let result: Attempt;
+    try {
+      result = await this.attempt(prompt, images);
+    } finally {
+      delete this.turn.liveOwnerTurn;
+      endLive?.();
+    }
     // Too long for the model after all (the count is an estimate): fold old turns, try once more.
     if (!result.ok && result.overflow && !result.acted && this.context.foldForOverflow()) {
       this.host.audit("herder.context.overflow", { message: result.message });

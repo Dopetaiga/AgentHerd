@@ -15,6 +15,7 @@ import type { AppToolInfo, AppTools, McpTool } from "./mcp-gateway.ts";
 export interface CatalogSource {
   /** What the owner calls it (`小红书`); absent for a source with no on/off switch. */
   connection?: string;
+  reservedNames?: readonly string[];
   /** The tools it publishes now; undefined when it is off. */
   tools?(): AppTools | undefined;
   /** Skills it carries (ADR 0094): their `SKILL.md` is read through `tool_show`. */
@@ -101,6 +102,7 @@ export function rowLine(row: CatalogRow): string {
 
 export class ToolCatalog {
   private readonly sources: readonly CatalogSource[];
+  private readonly reserved = new Map<string, CatalogSource>();
   private readonly notes: () => readonly string[];
   private readonly now: () => number;
   /** Listed tools, by source, and the tools of every source in order. */
@@ -114,6 +116,9 @@ export class ToolCatalog {
     opts: { notes?: () => readonly string[]; now?: () => number } = {},
   ) {
     this.sources = sources;
+    for (const source of sources) {
+      for (const name of source.reservedNames ?? []) this.reserved.set(name, source);
+    }
     this.notes = opts.notes ?? (() => []);
     this.now = opts.now ?? Date.now;
   }
@@ -141,6 +146,7 @@ export class ToolCatalog {
         continue;
       }
       for (const tool of listed) {
+        if ((this.reserved.get(tool.name) ?? source) !== source) continue;
         if (tools.has(tool.name)) continue;
         tools.set(tool.name, tool);
         entries.push({ name: tool.name, apps });
@@ -187,7 +193,9 @@ export class ToolCatalog {
 
   /** Skills of every source that carries them. */
   skills(): CatalogSkill[] {
-    return this.sources.flatMap((s) => s.skills?.() ?? []);
+    return this.sources
+      .flatMap((source) => source.skills?.() ?? [])
+      .filter((skill) => !this.reserved.has(skill.name));
   }
 
   /** Whether a connection is on: its source answers with tools. */
@@ -255,7 +263,9 @@ export class ToolCatalog {
       if (apps === undefined) continue;
       let count = 0;
       try {
-        count = (await apps.list()).length;
+        count = (await apps.list()).filter(
+          (tool) => (this.reserved.get(tool.name) ?? source) === source,
+        ).length;
       } catch {
         continue;
       }
@@ -278,6 +288,7 @@ export class ToolCatalog {
       if (source.connection === undefined) continue;
       if (source.tools?.() !== undefined) continue;
       const name = source.connection.toLowerCase();
+      if (source.reservedNames?.includes(query)) return source.connection;
       if (wanted.some((w) => name.includes(w) || w.includes(name))) return source.connection;
     }
     return undefined;
@@ -464,6 +475,12 @@ export function fileText(file: CatalogFile): string {
   return `${file.path} (${file.size} bytes, sha256 ${file.sha256})\n\n${file.text}`;
 }
 
+export function connectionHint(connection: string): string {
+  return connection === "米家"
+    ? "only the owner can connect it in 应用连接 → 发现与扩展 → 米家"
+    : "connection_open turns it on";
+}
+
 /** `tool_search`'s answer, the same words for the gateway and the Herder. */
 export function searchAnswer(
   query: string,
@@ -484,7 +501,7 @@ export function searchAnswer(
       : shown;
   }
   if (off !== undefined) {
-    return `No tool matches "${query}" because ${off} is off; connection_open turns it on.`;
+    return `No tool matches "${query}" because ${off} is off; ${connectionHint(off)}.`;
   }
   return toolkit === undefined
     ? `No tool matches "${query}". Try one word, or tool_search with no query to see what is on.`

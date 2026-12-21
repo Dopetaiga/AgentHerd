@@ -120,6 +120,7 @@ const baseSnap: ConnectionsSnapshot = {
   lark: larkReady,
   wecom: wecomOff,
   dingtalk: dingtalkUnavailable,
+  mijia: undefined,
   obsidianVault: "",
   apps: appsNoKey,
   westock: westockOn,
@@ -172,6 +173,20 @@ const sampleCatalog: PluginCatalogEntry[] = [
 ];
 
 describe("connections workspace helpers", () => {
+  it("keeps Mi Home discoverable and lists only live scans or problems in 我的连接", () => {
+    const entries = buildDirectoryEntries(baseSnap, []);
+    expect(entries.find((entry) => entry.key === "builtin:mijia")).toMatchObject({
+      active: false,
+      target: { kind: "mijia" },
+    });
+    const live = buildMyConnections({ ...baseSnap, mijia: { state: "connected" } });
+    expect(live.active.find((item) => item.key === "mijia")).toMatchObject({
+      disconnectable: true,
+    });
+    const failed = buildMyConnections({ ...baseSnap, mijia: { state: "cleanup-required" } });
+    expect(failed.attention.map((item) => item.key)).toContain("mijia");
+  });
+
   it("separates expired/failed items into attention and only lists active items in 我的连接", () => {
     const res = buildMyConnections(baseSnap);
     expect(res.attention.map((i) => i.name)).toEqual(["知乎"]);

@@ -1,0 +1,12 @@
+# ACP supplies the task's server. Do not load additional servers by name from disk.
+mcp:
+  acpServers: []
+tools:
+  approval:
+    # Only the gateway entry points. AgentHerd approves the underlying actions.
+    mcp__agentherd_herd_report: allow
+    mcp__agentherd_herd_ack: allow
+    mcp__agentherd_tool_search: allow
+    mcp__agentherd_tool_show: allow
+    mcp__agentherd_tool_call: allow
+    mcp__agentherd_docs_check: allow

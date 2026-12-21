@@ -5,6 +5,7 @@
 // package when the owner asks. Every fetch checks the publisher's digest (GitHub asset digest, npm
 // integrity). Moving to a newer version is a code change, tested before release.
 
+import { fileURLToPath } from "node:url";
 import {
   type AgentProfile,
   ZCODE_BRIDGE_MIN_VERSION,
@@ -313,6 +314,43 @@ export const AGENTS: AgentDef[] = [
     ownModels: true,
     mode: ZCODE_REQUIRED_MODE,
     minBridgeVersion: ZCODE_BRIDGE_MIN_VERSION,
+  },
+  {
+    id: "qwen",
+    name: "Qwen Code",
+    envVar: "AGENTHERD_QWEN",
+    // The owner's own Qwen Code (npm @qwen-code/qwen-code, ADR 0125): `qwen --acp` serves ACP with
+    // the model set up in Qwen Code itself. Not shipped or downloaded.
+    systemNames: ["qwen"],
+    // default: every edit, and every command that does more than read, asks over ACP. Without the
+    // argument Qwen Code starts in its own `auto` mode, where a shell write inside the workspace
+    // runs with no request (openspec/changes/support-qwen-code-acp).
+    acpArgs: ["--acp", "--approval-mode", "default"],
+    env: {},
+    ownModels: true,
+  },
+  {
+    id: "omp",
+    name: "Oh My Pi",
+    envVar: "AGENTHERD_OMP",
+    systemNames: ["omp"],
+    // OMP 19.4.8 sends shell writes through ACP but denies the write tool locally (ADR 0126).
+    acpArgs: [
+      "--mode",
+      "acp",
+      "--approval-mode",
+      "always-ask",
+      "--config",
+      fileURLToPath(new URL("./omp-mcp.yml", import.meta.url)),
+      "--only-mcp",
+      "agentherd",
+      "--no-tools",
+      "--tools",
+      "read,glob,grep,bash",
+    ],
+    // The default 250 ms can expire before the stdio relay finishes MCP negotiation.
+    env: { OMP_MCP_STARTUP_TIMEOUT_MS: "5000" },
+    ownModels: true,
   },
 ];
 

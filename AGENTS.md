@@ -4,7 +4,7 @@ Instructions for coding agents (and humans) who change this repo. This file is t
 `CLAUDE.md` is a short mirror; both carry the same `Policy-Sync` line. Change both in the
 same commit.
 
-Policy-Sync: 2026-11-18.1
+Policy-Sync: 2026-12-20.1
 
 ## 1. Non-negotiable
 
@@ -23,6 +23,9 @@ These rules protect the user's machine, data and trust. Never set them aside.
    and the tests in the same change.
 8. **Git:** work on a branch, push it and open a pull request. Never commit straight to
    `main`. Never use `git reset --hard`, `git push --force`, `--no-verify`.
+9. **New features (`feat`):** Open a [Feature Issue](https://github.com/zszz3/AgentHerd/issues/new?template=feature.yml)
+   with the problem, use case and expected behavior. Do not start development or open a PR
+   until a maintainer or project collaborator explicitly approves the proposal in the issue.
 
 ## 2. Defaults
 
@@ -33,7 +36,7 @@ in your report.
 
 1. `docs/spec/00-baseline.md`, then the spec pages for the area you change.
 2. ADRs listed under "Applied ADRs" at the top of those pages.
-3. The plan you are executing, if any (`plans/`).
+3. The relevant design in `docs/design/` and the plan in `plans/`, if any.
 4. `docs/spec/glossary.md` before you name anything.
 
 ### Docs stay in sync with code
@@ -92,7 +95,10 @@ English speakers can file and review. This is the one exception to "English ever
 - **Risk** is ticked when the change touches the guard list, rules, approvals, `packages/protocol`,
   secrets or agent config export, with one line on why it stays safe.
 - A body is Chinese or English. Agents write it in the maintainer's language.
-- One PR, one logical change. Link the issue with `Closes #N` or `Refs #N`.
+- One PR, one logical change. A `feat` PR must link the approved issue with `Closes #N` or
+  `Refs #N`. We may close a feature PR if development began before approval.
+- For `fix`, `docs` and other changes that add no feature, no prior approval is needed.
+  Link a related issue or write `无 / None` if there is none. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ### When unsure
 
@@ -104,6 +110,7 @@ English speakers can file and review. This is the one exception to "English ever
 | Path | Content |
 | --- | --- |
 | `docs/spec/` | What the product does (numbered pages) |
+| `docs/design/` | How a feature fits together across specs, ADRs and plans |
 | `docs/adr/` | Why it is built this way |
 | `plans/` | Executable implementation plans and their states |
 | `.github/` | Bilingual issue forms and the pull request template |

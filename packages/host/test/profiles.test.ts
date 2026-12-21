@@ -47,6 +47,8 @@ describe("findAgent", () => {
       "/b/claude-agent-acp",
     );
     expect(findAgent("dsh", { PATH: "/b" }, has("/b/dsh"), "darwin")).toBe("/b/dsh");
+    expect(findAgent("omp", { PATH: "/b" }, has("/b/omp"), "darwin")).toBe("/b/omp");
+    expect(findAgent("qwen", { PATH: "/b" }, has("/b/qwen"), "darwin")).toBe("/b/qwen");
   });
 });
 
@@ -77,7 +79,7 @@ describe("resolveProfile", () => {
   });
   it("lists known profiles for an unknown id", () => {
     expect(() => resolveProfile("nope", { configured: [] })).toThrow(
-      /known: mock, pi, codex, claude, antigravity, dsh, zcode\)/,
+      /known: mock, pi, codex, claude, antigravity, dsh, zcode, qwen, omp\)/,
     );
   });
 });

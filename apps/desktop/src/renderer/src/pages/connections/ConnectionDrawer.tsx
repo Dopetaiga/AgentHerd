@@ -5,12 +5,14 @@ import type {
   DanjuanView,
   DingTalkView,
   LarkView,
+  MijiaView,
   RemoteHost,
   SocialView,
   WecomView,
 } from "@agentherd/host/api";
 import { Activity, Check, Link2, Loader2, LogOut, RefreshCw } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
+import { MijiaConnection } from "../../components/MijiaSection";
 import { Badge, Button, inputClass, Switch } from "../../components/ui";
 import {
   type DrawerTarget,
@@ -812,6 +814,8 @@ export function ConnectionDrawer({
   dingtalkBusy,
   dingtalkProblem,
   onDingTalkRun,
+  mijia,
+  onMijiaView,
   onOpenSocialModal,
   onOpenLarkModal,
   onGrantLark,
@@ -828,6 +832,8 @@ export function ConnectionDrawer({
   dingtalkBusy: boolean;
   dingtalkProblem: string;
   onDingTalkRun: (req: (h: RemoteHost) => Promise<DingTalkView>) => void;
+  mijia: MijiaView | undefined;
+  onMijiaView: (view: MijiaView) => void;
   onOpenSocialModal: (social: SocialView) => void;
   onOpenLarkModal: (lark: LarkView) => void;
   /** Ask for only these 飞书 areas on top of the current sign-in. */
@@ -882,6 +888,24 @@ export function ConnectionDrawer({
             busy={dingtalkBusy}
             problem={dingtalkProblem}
             onRun={onDingTalkRun}
+            onClose={onClose}
+          />
+        );
+      case "mijia":
+        return (
+          <DrawerShell
+            header={<h2 className="font-semibold text-ink">米家 · 实验性只读</h2>}
+            body={
+              <>
+                <MijiaConnection view={mijia} onView={onMijiaView} />
+                {mijia?.state === "connected" && <ActionsCard connection={{ kind: "mijia" }} />}
+              </>
+            }
+            footer={
+              <span className="text-ink-muted text-xs">
+                登录仅在本次运行期间有效，重启后需要重新扫码。
+              </span>
+            }
             onClose={onClose}
           />
         );

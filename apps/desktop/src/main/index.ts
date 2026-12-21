@@ -5,6 +5,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import type {
   HostEvent,
   HostMethod,
@@ -22,9 +23,12 @@ import { isTheme, type Theme, themeFrom, themeText } from "../shared/theme.ts";
 import { docArticle, docHtml, docPicture, insideDocs } from "./docs-files.ts";
 import { ensureHost, ownsHost, stopOwnedHost } from "./host-process.ts";
 import { MenuBar } from "./menu-bar.ts";
+import { desktopMijiaTransport, registerDesktopMijia } from "./mijia-desktop.ts";
 import { Notifier } from "./notifier.ts";
 import { PetWindow } from "./pet-window.ts";
 import { Shortcuts } from "./shortcuts.ts";
+
+const desktopMijia = registerDesktopMijia(desktopMijiaTransport);
 
 app.setName("AgentHerd");
 app.setAppUserModelId("com.agentherd.desktop");
@@ -79,6 +83,7 @@ function send(channel: string, payload: unknown): void {
 
 function setConnected(value: boolean): void {
   connected = value;
+  desktopMijia.connection(value);
   send("host:connection", value);
   menuBar?.update({ connected: value });
 }
@@ -407,8 +412,9 @@ function createWindow(): void {
   });
   created.webContents.on("will-navigate", (event) => event.preventDefault());
   const devUrl = process.env.ELECTRON_RENDERER_URL;
-  if (devUrl !== undefined) void created.loadURL(devUrl);
-  else void created.loadFile(join(import.meta.dirname, "../renderer/index.html"));
+  const renderer = pathToFileURL(join(import.meta.dirname, "../renderer/index.html")).href;
+  desktopMijia.watch(created, devUrl === undefined ? renderer : undefined);
+  void created.loadURL(devUrl ?? renderer);
   const capture = process.env.AGENTHERD_CAPTURE;
   if (capture !== undefined) void captureAndQuit(capture);
 }

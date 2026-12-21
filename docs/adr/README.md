@@ -2,6 +2,15 @@
 
 Format and rules: [ADR 0001](0001-record-architecture-decisions.md).
 
+## Mi Home experiment
+
+| ADR | Title | Status |
+| --- | --- | --- |
+| [0123](0123-mijia-uses-an-external-read-only-worker.md) | Test Mi Home reads through a separate, owner-installed worker and the shared tool catalog | Proposed; write design in 0124 |
+| [0124](0124-mijia-writes-require-exact-owner-confirmation.md) | Keep production Mi Home read-only; exercise distinct exact owner confirmation paths with inert fixtures | Proposed |
+
+## Project decisions
+
 | ADR | Title | Status |
 | --- | --- | --- |
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
@@ -112,7 +121,7 @@ Format and rules: [ADR 0001](0001-record-architecture-decisions.md).
 | [0106](0106-dsh-the-owners-own-desktop-app.md) | DeepSeek Harness is a built-in agent again: the owner's own DSH desktop app (`dsh acp` from the installed app, before `PATH`), read-only so writes ask; it has its own models (a named model is matched to its model ids), and runs only when the owner names it | Accepted |
 | [0107](0107-model-services-already-on-this-computer.md) | Model services other apps on this computer are set up with (Claude Code, CC Switch, Codex, DeepSeek Harness, Pi, OpenCode, environment variables) are found by reading their settings only, offered as small chips on the 模型 page with a 探测 button and a × to put one away, and added with their key when the owner taps one | Accepted |
 | [0108](0108-documents-the-owner-reads.md) | Documents the owner reads are Markdown files in `~/.agentherd/docs` (a folder per subject, YAML on top, html/svg fenced blocks), kept in Git, checked by a `DOCS_CHECK` tool tasks call, and shown on a 文档 page that is always editable like Feishu docs (autosave, one Git commit after the owner pauses); main serves files beside an article only from inside that folder, and HTML runs in a sandboxed frame | Accepted |
-| [0109](0109-the-pet-plays-and-strolls.md) | The pet plays and strolls: seventeen figures (Clawd, 丰川祥子, 高松灯 and 若叶睦 in; five out), a double click, quick pokes and head pats give short reactions (a single click waits 260 ms), and a calm pet takes short strolls inside the work area unless 「自由走动」 is off; small moves every 8 to 18 s, sleep after 10 minutes | Accepted |
+| [0109](0109-the-pet-plays-and-strolls.md) | The pet plays and strolls: seventeen figures (Clawd, 丰川祥子, 高松灯 and 若叶睦 in; five out), a double click, quick pokes and head pats give short reactions (a single click waits 260 ms), and a calm pet takes short strolls inside the work area when 「自由走动」 is on; small moves every 8 to 18 s, sleep after 10 minutes | Accepted; stroll default changed by 0121 |
 | [0110](0110-one-tool-catalog-and-three-entry-tools.md) | One tool catalog behind three entry tools (`tool_search`, `tool_show`, `tool_call`): tasks see `herd_report`, `herd_ack`, `DOCS_CHECK` and the three, whatever the owner connects; read-only tools (`isReadOnly`) reach the Herder, everything else only a task; search covers what is on now; the Herder gets `connection_open` (asks the owner first, never closes) and gives up `feed_read`, `stock_quote`, `fund_holdings`, `plugin_call` and `plugin_skill`; the prompt lists which connections are open, not their tools; the Skills over MCP extension is not implemented yet | Accepted; the Herder skips a read the owner set to 问我 (0114) |
 | [0111](0111-a-task-push-publishes-a-clean-branch.md) | With owner approval, AgentHerd publishes a clean task branch and denies the original Git push from the task copy | Accepted |
 | [0112](0112-zcode-the-owners-own-account-behind-zcode-acp.md) | ZCode is a built-in agent: the owner's own `zcode-acp server` bridge drives the owner's ZCode backend and account (bridge discovery and `ZCODE_BIN` pass-through), the session's `build` mode is set and confirmed from the running session before any prompt, and it runs only when the owner names it — recovery neither substitutes it nor leaves the owner's account without a choice | Accepted |
@@ -123,3 +132,7 @@ Format and rules: [ADR 0001](0001-record-architecture-decisions.md).
 | [0117](0117-memory-comes-back-by-example-requests.md) | Every memory entry but the profile carries 2–3 example requests in the owner's words; a turn brings an entry only when it is close (cosine ≥ 0.65) to one of them or to the entry, with no keyword match, and keeps what it brought for 10 minutes; older entries get examples from the memory model; general know-how nobody here taught is not kept | Accepted |
 | [0118](0118-the-profile-card-keeps-three-fields.md) | The owner's profile card keeps three fields, 称呼, 身份 and 回答方式; entries of 在做, 作息, 喜好 and 在意 are deleted when the database is opened, and the Herder and reviews no longer write them | Accepted |
 | [0119](0119-the-herders-prompt-says-each-thing-once.md) | The Herder's system prompt is grouped and says each thing once; details that only matter when the owner names them live in the tool that uses them; the Herder folds by its own short rules instead of billion-context's rules for coding agents (also in nudges); a test keeps the prompt under 22,000 characters | Accepted |
+| [0121](0121-the-desktop-pet-stays-in-place-by-default.md) | The desktop pet stays in place by default and respects saved roaming settings | Accepted |
+| [0125](0125-qwen-code-the-owners-own-install.md) | Qwen Code is a built-in agent: the owner's own `qwen --acp --approval-mode default`, so every edit and command asks through ACP; the profile has no `mode`, because Qwen Code confirms a mode only with a notice of its own, so the approval mode is the one the launch argument asks for and is not checked at run time; it signs in and picks models itself, runs only when the owner names it, and keeps the notes it writes about a task under AgentHerd's home | Proposed |
+| [0126](0126-oh-my-pi.md) | Oh My Pi uses the owner’s local account on explicit request. Shell commands handle writes under the always-ask policy. The task uses the AgentHerd MCP gateway. | Proposed |
+| [0127](0127-the-app-is-agentherds-own-channel.md) | The pet works without Feishu. Binding the bot keeps tasks running and shares only new messages. | Proposed |

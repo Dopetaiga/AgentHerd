@@ -10,7 +10,7 @@ import {
   registerFauxProvider,
   streamSimple,
 } from "@earendil-works/pi-ai/compat";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   beforeToolMarkup,
   Herder,
@@ -49,7 +49,7 @@ function setup(opts: Parameters<typeof fakeHost>[0] = {}, extra: Partial<HerderO
       sleep: async () => {},
       ...extra,
     });
-  return { herder: make(), make, rec, faux: registration };
+  return { herder: make(), make, rec, host, faux: registration };
 }
 
 describe("Herder", () => {
@@ -137,24 +137,28 @@ describe("Herder", () => {
     expect(rec.said).toEqual(["好的，用 app"]);
   });
 
-  it("carries the original ZCode request once across its matching directory answer", async () => {
+  it.each([
+    { id: "zcode", name: "ZCode", confirm: "confirmZCodeFolder" },
+    { id: "qwen", name: "Qwen Code", confirm: "confirmQwenFolder" },
+    { id: "omp", name: "Oh My Pi", confirm: "confirmOmpFolder" },
+  ])("carries the $name request once across its folder answer", async (agent) => {
     const { herder, rec, faux } = setup({
-      profiles: [{ id: "zcode", name: "ZCode", ownModels: true }],
+      profiles: [{ id: agent.id, name: agent.name, ownModels: true }],
     });
     const folder = tmpdir();
     const question = "哪个项目？";
     const differentFolder = resolve(folder, "..");
-    const ownerText = `Use ZCode (model: GLM 5.3) for this task: fix the build (reference: ${differentFolder})`;
+    const ownerText = `Use ${agent.name} (model: GLM 5.3) for this task: fix the build (reference: ${differentFolder})`;
     const start = {
       name: "Fix build",
       project: folder,
-      profile: "zcode",
+      profile: agent.id,
       model: "GLM 5.3",
       ownerText,
     };
     faux.setResponses([
       fauxAssistantMessage(
-        [fauxToolCall("ask", { question, options: [folder], confirmZCodeFolder: true })],
+        [fauxToolCall("ask", { question, options: [folder], [agent.confirm]: true })],
         { stopReason: "toolUse" },
       ),
       fauxAssistantMessage("等你选"),
@@ -177,13 +181,13 @@ describe("Herder", () => {
     herder.ownerMessage(ownerText);
     await herder.idle();
     expect(rec.started).toEqual([]);
-    expect(rec.asked[0]?.text).toContain("ZCode");
+    expect(rec.asked[0]?.text).toContain(agent.name);
     herder.ownerAnswer(rec.asked[0]?.text ?? "", folder, "ask-1");
     await herder.idle();
     expect(rec.started).toEqual([
       {
         cwd: resolve(folder),
-        profileId: "zcode",
+        profileId: agent.id,
         model: "GLM 5.3",
         title: "Fix build",
         prompt: `[Owner's message]\n${ownerText}`,
@@ -908,6 +912,78 @@ describe("Herder schedules (ADR 0055)", () => {
     expect(prompts[0]).toContain("没有就不用说");
     expect(rec.said).toEqual(["今天有 2 个新 issue：#2201 和 #2203"]);
   });
+
+  it.each(["schedule", "mailbox", "answer", "restore", "retry"] as const)(
+    "does not delegate live owner authority from %s work",
+    async (source) => {
+      const now = Date.parse("2026-11-04T00:01:00Z");
+      const { herder, rec, host, faux } = setup(
+        { models: [{ ref: "site/default", agents: ["mock"] }] },
+        { now: () => now },
+      );
+      const startTask = vi.spyOn(host, "startTask");
+      const begin = vi.fn(() => () => {});
+      const start = fauxAssistantMessage(
+        [
+          fauxToolCall("session_start", {
+            name: "Lamp",
+            profile: "mock",
+            ownerText: "Turn on the lamp",
+          }),
+        ],
+        { stopReason: "toolUse" },
+      );
+      faux.setResponses([
+        ...(source !== "retry"
+          ? []
+          : [fauxAssistantMessage("", { stopReason: "error", errorMessage: "429 back off" })]),
+        start,
+        fauxAssistantMessage("Started"),
+      ]);
+      switch (source) {
+        case "schedule":
+          herder.scheduled({ ...schedule, prompt: "Turn on the lamp" });
+          break;
+        case "mailbox":
+          herder.letters({
+            kind: "new",
+            groups: [
+              {
+                sourceId: "fixture",
+                name: "Mail",
+                kind: "timer",
+                note: "Turn on the lamp",
+                letters: [{ id: 1, title: "Lamp", body: "Turn on the lamp" }],
+              },
+            ],
+          });
+          break;
+        case "answer":
+          herder.ownerAnswer("What to do?", "Turn on the lamp");
+          break;
+        case "restore":
+          rec.state.set(PENDING_STATE_KEY, [
+            {
+              id: "fixture",
+              at: new Date(now).toISOString(),
+              kind: "owner",
+              text: "Turn on the lamp",
+              images: [],
+            },
+          ]);
+          herder.resume();
+          break;
+        case "retry":
+          herder.ownerMessage("Turn on the lamp", [], false, { begin });
+          break;
+      }
+      await herder.idle();
+      // Mailbox letters cannot start tasks at all; other sources can start unprivileged tasks.
+      expect(startTask).toHaveBeenCalledTimes(source === "mailbox" ? 0 : 1);
+      expect(startTask.mock.calls[0]?.[7]).toBeUndefined();
+      expect(begin).toHaveBeenCalledTimes(source === "retry" ? 1 : 0);
+    },
+  );
 
   it("code holds back a reply that goes against the owner's 「没有就不用说」 (ADR 0102)", async () => {
     const { herder, rec, faux } = setup({ mailbox: [] });

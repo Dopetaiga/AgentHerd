@@ -4,23 +4,28 @@
 
 import { agentherdHome, runHost } from "../src/index.ts";
 
-/** The message port of an Electron utility process; absent under plain Node. */
-interface ParentPort {
-  on(event: "message", listener: (message: { data: unknown }) => void): void;
-}
+type ParentPort = import("../src/mijia-desktop-bridge.ts").DesktopParentPort;
+const parentPort = (process as { parentPort?: ParentPort }).parentPort;
+let stopWhenReady = false;
+let requestStop = () => {
+  stopWhenReady = true;
+};
+process.on("SIGINT", () => requestStop());
+process.on("SIGTERM", () => requestStop());
+// The desktop app asks by message: on Windows a killed process gets no signal, it just dies.
+parentPort?.on("message", (message) => {
+  const data = message.data as { type?: unknown } | null;
+  if (data?.type === "stop") requestStop();
+});
 
 const running = await runHost({ home: agentherdHome() });
 let stopping = false;
-const stop = () => {
+const stopDesktop =
+  parentPort && !stopWhenReady ? running.host.attachDesktopMijia(parentPort) : undefined;
+requestStop = () => {
   if (stopping) return;
+  stopDesktop?.();
   stopping = true;
   void running.stop().then(() => process.exit(0));
 };
-process.on("SIGINT", stop);
-process.on("SIGTERM", stop);
-// The desktop app asks by message: on Windows a killed process gets no signal, it just dies.
-const parentPort = (process as { parentPort?: ParentPort }).parentPort;
-parentPort?.on("message", (message) => {
-  const data = message.data as { type?: unknown } | null;
-  if (data?.type === "stop") stop();
-});
+if (stopWhenReady) requestStop();

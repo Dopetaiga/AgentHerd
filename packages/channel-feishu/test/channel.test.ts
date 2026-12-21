@@ -162,6 +162,7 @@ describe("FeishuChannel card callback", () => {
   it("returns the updated card in the callback response instead of patching", async () => {
     let onCardAction: ((p: unknown) => Promise<Record<string, unknown>>) | null = null;
     const patched: string[] = [];
+    const received: Inbound[] = [];
     const api: FeishuApi = {
       connect: async (h) => {
         onCardAction = h.onCardAction;
@@ -183,6 +184,7 @@ describe("FeishuChannel card callback", () => {
     await channel.start(
       { channelId: "feishu", ownerId: "ou_owner", data: { appId: "cli_1" } },
       async (inbound) => {
+        received.push(inbound);
         if (inbound.kind === "action") {
           await channel.update(
             { channelId: "feishu", id: "om_1" },
@@ -206,6 +208,7 @@ describe("FeishuChannel card callback", () => {
       context: { open_message_id: "om_1" },
     });
     expect(patched).toEqual([]);
+    expect(received[0]).toMatchObject({ cardRef: { channelId: "feishu", id: "om_1" } });
     expect(JSON.stringify(response.card)).toContain("Allowed by you");
     // After the callback is answered, updates patch again.
     await channel.update({ channelId: "feishu", id: "om_1" }, { kind: "text", text: "later" });
@@ -351,6 +354,16 @@ describe("FeishuChannel images", () => {
       message_type: type,
       content: JSON.stringify(content),
     },
+  });
+
+  it("marks only native text, not identical text reconstructed from a post", async () => {
+    const download = async () => ({ data: PNG });
+    const text = await receive(file("text", { text: "hello" }), download);
+    const content = [[{ tag: "text", text: "hello" }]];
+    const post = await receive(file("post", { content }), download);
+    expect(text[0]).toMatchObject({ text: "hello", nativeText: true });
+    expect(post[0]).toMatchObject({ text: "hello" });
+    expect(post[0]).not.toHaveProperty("nativeText");
   });
 
   it("downloads a file message and passes it on with its name", async () => {

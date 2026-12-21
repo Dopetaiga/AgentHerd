@@ -748,6 +748,8 @@ function installFakeBridge(): void {
           canRemove: false,
         };
   const dsh = missing("dsh", "DeepSeek Harness");
+  const omp = missing("omp", "Oh My Pi");
+  const qwen = missing("qwen", "Qwen Code");
   let agents: AgentView[] =
     sim === "no-agent"
       ? [
@@ -756,6 +758,8 @@ function installFakeBridge(): void {
           claudeMissing,
           antigravity,
           dsh,
+          qwen,
+          omp,
         ]
       : [
           bundled("pi", "Pi", "1.5.0"),
@@ -763,6 +767,8 @@ function installFakeBridge(): void {
           claudeMissing,
           antigravity,
           dsh,
+          qwen,
+          omp,
         ];
   const setAgents = (next: AgentView[]): AgentView[] => {
     agents = next;
@@ -850,6 +856,7 @@ function installFakeBridge(): void {
       return delay({ image: PLACEHOLDER_QR, url: "https://open.feishu.cn/example" }, 800);
     },
     connectionActions: (ref) => {
+      if (ref.kind === "mijia") return delay([]);
       const on =
         ref.kind === "lark"
           ? lark.state === "ready"
@@ -941,6 +948,12 @@ function installFakeBridge(): void {
     },
     cancelDingTalkLogin: clearDingTalk,
     disconnectDingTalk: clearDingTalk,
+    mijia: () => delay({ state: "unavailable" }),
+    startMijiaLogin: () => delay({ state: "unavailable" }),
+    pollMijiaLogin: () => delay({ state: "unavailable" }),
+    cancelMijiaLogin: () => delay({ state: "unavailable" }),
+    disconnectMijia: () => delay({ state: "unavailable" }),
+    mijiaDevices: () => delay([]),
     pet: () => delay(pet),
     petSay: (text, paths = []) => {
       if (!pet.connected)

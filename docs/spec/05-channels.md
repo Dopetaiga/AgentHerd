@@ -1,7 +1,8 @@
 # 05. Channels
 
 Applied ADRs: [0005](../adr/0005-channel-abstraction-feishu-first.md), [0019](../adr/0019-relay-verbatim-board-and-reports.md),
-[0115](../adr/0115-outside-actions-are-recorded.md).
+[0115](../adr/0115-outside-actions-are-recorded.md),
+[0124](../adr/0124-mijia-writes-require-exact-owner-confirmation.md).
 
 A **channel** is the chat app through which AgentHerd reaches the owner. The core does not
 know which chat app is in use. v1 ships one channel: **Feishu** (the same code serves Lark,
@@ -18,6 +19,7 @@ interface Channel {
   start(binding: ChannelBinding, sink: InboundSink): Promise<void>;
   stop(): Promise<void>;
   send(view: View, opts?: { key?: string }): Promise<MessageRef>; // same key: sent once (ADR 0115)
+  exactApproval?: true;                        // complete literal preview and card-bound actions
   update(ref: MessageRef, view: View): Promise<void>; // in place, no new notification
   pin(ref: MessageRef): Promise<void>;
 }
@@ -25,9 +27,10 @@ interface Channel {
 type View = ItemView | BoardView | ReportView | RelayView | TextView;
 
 type Inbound =
-  | { kind: "action"; target: string; action: string; text?: string; from: string }
+  | { kind: "action"; target: string; action: string; text?: string; from: string; cardRef?: MessageRef }
   | {
       kind: "message";
+      nativeText?: true;           // set by the adapter only for a native text event
       text: string;               // may be empty when the owner sent only images
       from: string;
       replyTo?: MessageRef;
@@ -59,6 +62,19 @@ The core renders channel-neutral views: `ItemView` (title, body, risk, options, 
 message format. A channel without buttons must still work: the user replies with a short code
 (`1` allow, `2` deny, or text). A channel without `pin` or `update-message` sends a new board
 on `status` instead.
+
+An `ItemView` with `exactApproval?: string` is an exception. The channel must opt in with
+`exactApproval: true`, show the entire preview as literal text, and return the originating
+`cardRef` with the owner's action. Exact approvals stay separate from normal item cards: no
+folding, truncation, text reply, bulk answer, or fallback card. If the channel cannot show it
+as specified, the operation is not approved. Feishu opts in; `channel-fake` does so for tests.
+Other adapters do not opt in. The desktop pet forwards the capability only from its wrapped
+channel and does not echo or keep these cards. This is the channel contract for the simulated
+Mi Home task route; production Mi Home control is disabled.
+
+The inbound guard accepts `cardRef` only as a message reference with a string channel ID
+and message ID. An adapter marks native text with `nativeText: true` and omits the field
+for reconstructed text, including text from a rich post. Both fields are optional.
 
 Only messages from the owner are accepted. Every channel binding stores the owner's id;
 inbound messages from anyone else are dropped and logged.
@@ -134,6 +150,19 @@ messages and card callbacks. No public IP and no webhook URL are needed. The pro
 confirmed that `card.action.trigger` arrives over the long connection.
 
 ### Inbound messages
+
+The core checks the sender before reserving each nonempty message ID. It keeps the last
+2,048 distinct receipts in the `state` table of `herd.db`, across reconnects and restarts.
+Each key hashes the channel ID, owner ID and message ID. A duplicate is dropped before
+answering cards, saving attachments or starting work. A fresh ID with identical text is a
+new request. Desktop input and messages without an ID bypass this check. Receipt storage
+failure stops dispatch. After a crash, check the task list before sending a fresh request.
+
+If the core cannot save a long message, file or image, it stops before dispatch and asks
+the owner to send the message again. The error reply does not include the path or file
+contents. For a channel message with an ID, the original receipt stays in place. While
+that receipt is kept, a replay neither starts work nor sends a second warning. The owner
+can retry by sending a new message.
 
 `text` messages are passed as they are. `image` messages and `post` (rich text) messages are
 supported too: a post becomes plain text (title, paragraphs; links as `label (url)`, mentions as
