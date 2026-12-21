@@ -2,18 +2,19 @@
 
 Applied ADRs: [0005](../adr/0005-channel-abstraction-feishu-first.md), [0019](../adr/0019-relay-verbatim-board-and-reports.md),
 [0115](../adr/0115-outside-actions-are-recorded.md),
-[0124](../adr/0124-mijia-writes-require-exact-owner-confirmation.md).
+[0124](../adr/0124-mijia-writes-require-exact-owner-confirmation.md),
+[0127](../adr/0127-the-app-is-agentherds-own-channel.md) (proposed).
 
-A **channel** is the chat app through which AgentHerd reaches the owner. The core does not
-know which chat app is in use. v1 ships one channel: **Feishu** (the same code serves Lark,
-the international brand). Later channels: Slack, Telegram, Discord, DingTalk, WeCom, a
-plain push service (Bark/ntfy).
+A **channel** is how the Herd talks with the owner. The desktop pet is the only local chat
+entry. The owner can skip bot setup, choose a Herder model and chat in the pet. Turning off
+the pet hides the conversation and leaves tasks running. Settings → Show desktop pet opens
+the same conversation again. The owner can also bind a **Feishu** or **Lark** bot.
 
 ## 1. Channel interface
 
 ```ts
 interface Channel {
-  id: string;                                   // "feishu"
+  id: string;                                   // "app" or "feishu"
   capabilities: ChannelCapability[];            // "buttons" | "free-text" | "update-message" | "pin" | "table" | "files"
   setup(ui: SetupUI): Promise<ChannelBinding>;  // onboarding, e.g. QR scan
   start(binding: ChannelBinding, sink: InboundSink): Promise<void>;
@@ -76,17 +77,49 @@ The inbound guard accepts `cardRef` only as a message reference with a string ch
 and message ID. An adapter marks native text with `nativeText: true` and omits the field
 for reconstructed text, including text from a rich post. Both fields are optional.
 
-Only messages from the owner are accepted. Every channel binding stores the owner's id;
-inbound messages from anyone else are dropped and logged.
+### The app channel and live binding
+
+Without a saved bot binding, the host starts the Herd with `channelId: "app"` and
+`ownerId: "app-owner"`. The pet accepts text and button presses. Local messages have
+`app:` references with 16 random hex digits. Updates use the same reference. Pinning a
+local board does nothing. The local owner ID grants no tool access.
+
+The owner can bind the bot in Settings while the Herd runs. The host verifies the bot and
+connects it before switching the binding. The current Herder turn, agent sessions, queues
+and open requests stay in place. Cancellation or failure leaves the current entry working.
+A late callback from a cancelled attempt cannot bind the bot or supply owner input.
+
+- **One owner.** The pet, owner commands and inbox switch together to the verified owner ID.
+  Earlier decisions keep the ID recorded at the time. The core drops and logs input from
+  anyone else. Bot input has source `channel`. Pet input keeps source `local` after binding.
+- **Delivery.** Successful binding starts sharing new messages and eligible cards. Creation
+  time determines where they go. Earlier messages, echoes and card updates stay local
+  through delayed delivery, retries and restarts. A shared board omits earlier local report
+  summaries. A running task can send a new report or request to both entries.
+- **Answers.** Old cards keep their actions and stay local. Binding never reopens a closed
+  card. The first valid answer to a shared card closes it in both places. When more than
+  one card could match a numbered answer, the owner must choose on the card.
+
+### Approval sources
+
+The owner can approve ordinary requests in the pet. Only the bound chat can accept an
+approval for an item that requires channel approval. Without a bot the card offers 拒绝
+and 先不管. Either closes the request without running the step. An unanswered request
+times out. Task details, shortcuts and bulk answers follow the same restriction.
+
+An exact approval requires the owner to press a button on the original card in the bound
+chat. Without a capable channel the inbox returns `closed` before sending a card. The pet
+never displays or stores the preview.
 
 ## 2. What the owner sees
 
-The owner talks to one bot in a direct chat. What it sends there:
+The pet shows the conversation, tasks and cards. When the owner binds a bot, the direct
+chat with that bot receives the following messages under the delivery rules in §1.
 
 | Message | When | Notifies? |
 | --- | --- | --- |
 | Task board | One pinned card. Rows: task, stage, project, agent, last report, updated. Open tasks, and ended ones only for 24 hours after their last change ([ADR 0071](../adr/0071-look-things-up-and-keep-the-board-short.md)); at most 20 rows. Tasks that need the owner come first. Updated in place by code when a stage changes; a select menu under the table starts a relay. | Only when first sent |
-| Item card | An approval, labeled with its task, with 批准 / 拒绝 / 先不管. At most one open item per session; newer items for the same session queue behind it. Items of different sessions that are open together share one card: numbered lines with their own buttons, 「全部批准」 / 「都先不管」, and the owner can reply 「都批」 or 「批 1、3」 ([ADR 0056](../adr/0056-leaving-the-mac-asks-and-questions-close.md)). Updated in place with the final state: "Allowed by you", "Denied by you", "Left by you", "No answer in 1 hour; the step was not done". | Yes |
+| Item card | An approval, labeled with its task, with 批准 / 拒绝 / 先不管. At most one open item per session; newer items for the same session queue behind it. Items from different sessions can share a card when they reach the same entries and allow grouping. The card has numbered lines with their own buttons, 「全部批准」 / 「都先不管」, and the owner can reply 「都批」 or 「批 1、3」 ([ADR 0056](../adr/0056-leaving-the-mac-asks-and-questions-close.md)). Updated in place with the final state: "Allowed by you", "Denied by you", "Left by you", "No answer in 1 hour; the step was not done". | Yes |
 | Agent text | During a relay: everything the agent says, verbatim, with a task prefix | Yes |
 | Completion report | Every time a task ends (done, blocked, failed): title, what was done, verification, outputs, risks, automatic decisions; long replies and decisions are folded. Feishu shows "Relay to this task" only for non-done results. Replying to any report still reaches that task. | Yes |
 | Relay status | While a relay is active: "Talking to <task>", "End relay" button | When it starts and ends |
@@ -127,9 +160,12 @@ Commands (see [04-herder.md §1](04-herder.md#inbound) for routing):
 
 ## 3. Feishu channel
 
-### Onboarding: one QR scan
+### Optional bot setup with one QR scan
 
-Uses `registerApp` from `@larksuiteoapi/node-sdk` (1.61.1 or later), which implements the
+During first run or in Settings, the owner can choose to bind the bot. Skipping cancels
+a pending scan. [Feishu tools](09-agent-tools.md#3c-飞书-news-sources-and-notes-adr-0059) have a separate sign-in.
+
+Bot setup uses `registerApp` from `@larksuiteoapi/node-sdk` (1.61.1 or later), which implements the
 Feishu "create agent app with one scan" flow (OAuth device grant). Tested in a prototype on
 2026-11-04: one scan creates the app with the scopes, event and callback below, returns App
 ID, App Secret and the owner's `open_id`, and no separate publish step is needed.

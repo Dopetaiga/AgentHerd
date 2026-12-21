@@ -2,14 +2,16 @@
 
 Applied ADRs: [0003](../adr/0003-herder-on-pi-agent-core.md), [0004](../adr/0004-electron-app-with-headless-core.md),
 [0005](../adr/0005-channel-abstraction-feishu-first.md), [0010](../adr/0010-typescript-pnpm-monorepo.md),
-[0015](../adr/0015-acp-is-the-only-runtime-protocol.md), [0016](../adr/0016-one-rule-source-exported-to-agents.md).
+[0015](../adr/0015-acp-is-the-only-runtime-protocol.md), [0016](../adr/0016-one-rule-source-exported-to-agents.md),
+[0127](../adr/0127-the-app-is-agentherds-own-channel.md) (proposed).
 
 ## 1. Layers
 
 ```mermaid
 flowchart TB
   subgraph Top["Channels (top)"]
-    FS["Feishu"]
+    PET["Desktop pet (local chat)"]
+    FS["Feishu / Lark (optional)"]
     MORE["Slack, Telegram, ... (later)"]
   end
   subgraph Core["AgentHerd core (one process)"]
@@ -27,7 +29,8 @@ flowchart TB
     A3["any ACP agent"]
     CFG["Agents' own permission configs<br/>(for terminal sessions)"]
   end
-  UI["Desktop app (manage only)"]
+  UI["Main window (tasks and settings)"]
+  PET <-- "local API" --> INB
   FS <--> INB
   INB <--> HD
   HD --> RULES
@@ -38,7 +41,10 @@ flowchart TB
   REG & HD & INB --> DB
 ```
 
-- **Top:** channels. The core never names a chat app ([05-channels.md](05-channels.md)).
+- **Top:** the desktop pet is the only local chat entry. The host starts the Herd with
+  the app channel and can attach a verified Feishu bot while tasks run. Both entries reach
+  the same inbox ([05-channels.md](05-channels.md)). The main window manages tasks and
+  settings. Its task details use the same local approval controls as the pet.
 - **Middle:** the core. One rule set, one Herder, one inbox.
 - **Bottom:** agents, reached in two ways ([03-agents.md](03-agents.md)):
   - **ACP runtime** for sessions AgentHerd starts. This is the only runtime protocol.
@@ -114,7 +120,7 @@ Rules:
   `updateSettings`, `transcript` (a task's conversation), `herderActivity` (what the Herder did,
   see 08 §6), `herderContext`, `herderMessages`, `herderContextFold`, `herderContextText` (what its next request carries,
   its folds as a tree, its requests and token use, read from herd.db alone; ADR 0093, ADR 0096), `pluginCatalog`, `plugins`, `previewPlugin`, `installPlugin`, `setPlugin`, `removePlugin` (plugins, ADR 0094), `mailbox`, `mailboxAdd`, `mailboxSet`, `mailboxRemove`, `mailboxRun`, `mailboxTry` (the 信箱 page, ADR 0099), `docs`, `doc`, `checkDoc`, `createDoc`, `createDocFolder`, `renameDoc`, `moveDoc`, `saveDoc, removeDoc`, `pinDoc` (the 文档 page: articles in `~/.agentherd/docs`, ADR 0108), `pet`, `petSay`, `petPress` (the desktop pet, ADR 0070: what it shows, and the
-  owner's message or button press, delivered to the herd as if from the channel; the cards
+  owner's message or button press, delivered to the Herd with source `local`; the cards
   AgentHerd sent, ADR 0072), `stopTask` (the owner stops a task from the pet's task card, ADR
   0072). Later:
   `rule.*`, `export.*`.

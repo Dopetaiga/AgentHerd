@@ -5,7 +5,7 @@ import { Loader2 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Modal } from "../../components/Modal";
 import { Button, Field, inputClass } from "../../components/ui";
-import { type LarkArea, larkGrantLanded } from "../../connections";
+import { type LarkArea, larkGrantLanded, larkSetupHint } from "../../connections";
 import { call, errorText, host, useApp } from "../../store";
 
 const COMPOSIO_KEYS_URL = "https://platform.composio.dev/";
@@ -161,34 +161,46 @@ export function LarkConnectModal({
   const [login, setLogin] = useState<{ image: string; url: string } | undefined>();
   const started = useRef(false);
   const granting = grant !== undefined && grant.length > 0;
+  const bound = useApp((s) => s.status?.channel.bound === true);
+  const setupHint = larkSetupHint(lark, bound);
+  const [problem, setProblem] = useState<string>();
   const before = useRef(lark.granted);
   const domains = useRef(grant?.map((a) => a.domain) ?? []);
 
   const connect = useCallback(async () => {
     setPhase("preparing");
-    const result = await call((h) =>
-      domains.current.length > 0 ? h.grantLark(domains.current) : h.connectLark(),
-    );
-    if (result === undefined) {
+    try {
+      const result = await (domains.current.length > 0
+        ? host().grantLark(domains.current)
+        : host().connectLark());
+      setLogin(result);
+      setPhase("code");
+    } catch (error) {
+      setProblem(errorText(error));
       setPhase("failed");
-      return;
     }
-    setLogin(result);
-    setPhase("code");
   }, []);
 
   useEffect(() => {
-    if (started.current) return;
+    if (started.current || setupHint) return;
     started.current = true;
     void connect();
-  }, [connect]);
+  }, [connect, setupHint]);
 
   useEffect(() => {
     if (phase !== "code") return;
     if (granting ? larkGrantLanded(before.current, lark) : lark.state === "ready") onClose();
   }, [lark, granting, phase, onClose]);
 
-  const title = granting ? `授权飞书${grant.map((a) => a.name).join("、")}` : "连接飞书";
+  if (setupHint) {
+    return (
+      <Modal title="连接飞书工具" onClose={onClose}>
+        <p className="mb-4 text-ink-2 text-md">{setupHint}</p>
+        <Button onClick={() => useApp.getState().setPage("settings")}>前往设置</Button>
+      </Modal>
+    );
+  }
+  const title = granting ? `授权飞书${grant.map((a) => a.name).join("、")}` : "连接飞书工具";
   return (
     <Modal title={title} onClose={onClose}>
       <div className="flex min-h-64 flex-col items-center justify-center gap-3 pb-2">
@@ -220,7 +232,7 @@ export function LarkConnectModal({
           <>
             <p className="text-ink-2 text-md">
               {granting ? "没拿到授权" : "没连上"}
-              {lark.problem ? `：${lark.problem}` : ""}
+              {problem ? `：${problem}` : ""}
             </p>
             <Button onClick={() => void connect()}>再试一次</Button>
           </>

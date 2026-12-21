@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { FakeChannel, type SentMessage } from "@agentherd/channel-fake";
 import { Herd, type HerderTurn, type OwnerCard, Store } from "@agentherd/core";
 import type { Inbound, ItemView, ReportView, View } from "@agentherd/protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PET_DROP_MAX, type PetCardView } from "../src/api.ts";
 import {
   echoQuote,
@@ -305,7 +305,7 @@ describe("PetFeed (ADR 0070)", () => {
     await t.channel.stop();
     expect(t.feed.connected).toBe(false);
     expect(t.feed.pending()).toEqual([]);
-    await expect(t.feed.say("在吗")).rejects.toThrow("还没连上飞书");
+    await expect(t.feed.say("在吗")).rejects.toThrow("主管还没启动");
   });
 
   it("a late stop of the old channel leaves the new one alone", async () => {
@@ -365,6 +365,172 @@ const REPORT: ReportView = {
   fullReplyBy: "Pi",
   automaticDecisions: [],
 };
+
+describe("the pet without a chat app (ADR 0127)", () => {
+  const app = { channelId: "app", ownerId: "app-owner", data: {} };
+  const item: ItemView = {
+    kind: "item",
+    itemId: "edit",
+    title: "Edit the report?",
+    body: "report.md",
+    risk: "high",
+    options: [
+      { action: "allow", label: "Allow" },
+      { action: "deny", label: "Deny" },
+    ],
+  };
+  const exact: ItemView = { ...item, itemId: "lamp", exactApproval: "Lamp <literal> & power" };
+
+  async function local() {
+    const keep = vi.fn();
+    const echo = vi.fn((text: string) => text);
+    const sink = vi.fn();
+    const feed = new PetFeed({ changed: () => {}, keep, echo });
+    const channel = feed.wrap();
+    await channel.start(app, sink);
+    return { feed, channel, keep, echo, sink };
+  }
+
+  it("accepts input only while running and has nothing to set up", async () => {
+    const feed = new PetFeed({ changed: () => {} });
+    const channel = feed.wrap();
+    await expect(feed.say("hello")).rejects.toThrow("主管还没启动");
+    expect(channel.id).toBe("app");
+    expect(channel.capabilities).toEqual(["buttons", "free-text", "update-message", "pin"]);
+    const sink = vi.fn();
+    await channel.start(app, sink);
+    await expect(channel.setup({ showQrCode: vi.fn(), showStatus: vi.fn() })).rejects.toThrow(
+      "setup",
+    );
+    await feed.say("hello");
+    expect(sink).toHaveBeenCalledTimes(1);
+    await channel.send(item);
+    await channel.stop();
+    expect(feed.connected).toBe(false);
+    expect(feed.pending()).toEqual([]);
+    await expect(feed.say("again")).rejects.toThrow("主管还没启动");
+    expect(sink).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes local text without holding an echo, even with a bot waiting to start", async () => {
+    const { feed, channel, sink, echo } = await local();
+    const fake = new FakeChannel();
+    feed.wrap(fake);
+    await feed.say("hello");
+    expect(sink).toHaveBeenCalledExactlyOnceWith(
+      { kind: "message", text: "hello", from: "app-owner" },
+      "local",
+    );
+    await channel.send({ kind: "text", text: "hi" });
+    expect(feed.last?.text).toBe("hi");
+    expect(echo).not.toHaveBeenCalled();
+    await feed.flush(fake);
+    expect(fake.messages).toEqual([]);
+  });
+
+  it("makes distinct app refs and edits a progress line in place", async () => {
+    const { channel, feed } = await local();
+    const first = await channel.send({ kind: "text", text: "hello" });
+    const second = await channel.send({ kind: "text", tone: "progress", text: "working" });
+    for (const ref of [first, second]) {
+      expect(ref.channelId).toBe("app");
+      expect(ref.id).toMatch(/^[0-9a-f]{16}$/);
+    }
+    expect(first.id).not.toBe(second.id);
+    const id = feed.last?.id;
+    await channel.update(second, { kind: "text", tone: "progress", text: "done" });
+    await channel.pin(second);
+    expect(feed.last).toMatchObject({ id, text: "done" });
+  });
+
+  it("keeps the local card until the answer closes it, then refuses the stale press", async () => {
+    const { feed, channel, keep, sink } = await local();
+    const ref = await channel.send(item);
+    const key = `app:${ref.id}`;
+    expect(keep).toHaveBeenCalledExactlyOnceWith(key, item);
+    expect(feed.isOpen(key)).toBe(true);
+    expect(feed.pending()).toMatchObject([{ target: item.itemId, options: item.options }]);
+    await feed.press(item.itemId, "allow");
+    expect(sink).toHaveBeenCalledExactlyOnceWith(
+      { kind: "action", target: item.itemId, action: "allow", from: "app-owner" },
+      "local",
+    );
+    expect(feed.isOpen(key)).toBe(true);
+    const closed = { ...item, options: [], final: "Allowed" };
+    await channel.update(ref, closed);
+    expect(keep).toHaveBeenLastCalledWith(key, closed);
+    expect(feed.isOpen(key)).toBe(false);
+    expect(feed.pending()).toEqual([]);
+    await expect(feed.press(item.itemId, "allow")).rejects.toThrow("这件事已经处理过了");
+    await expect(feed.press(item.itemId, "deny")).rejects.toThrow("这件事已经处理过了");
+    expect(sink).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["send", "update"] as const)("rejects exact %s before display or storage", async (op) => {
+    const { feed, channel, keep, sink } = await local();
+    expect(channel.exactApproval).toBeUndefined();
+    const ref = await channel.send(item);
+    const last = feed.last;
+    const pending = feed.pending();
+    const result = op === "send" ? channel.send(exact) : channel.update(ref, exact);
+    await expect(result).rejects.toThrow("exact approval");
+    expect(feed.last).toEqual(last);
+    expect(feed.pending()).toEqual(pending);
+    expect(keep).toHaveBeenCalledExactlyOnceWith(`app:${ref.id}`, item);
+    await expect(feed.press(exact.itemId, "allow")).rejects.toThrow("这件事已经处理过了");
+    expect(sink).not.toHaveBeenCalled();
+    await feed.press(item.itemId, "allow");
+    expect(sink).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a late stop of the previous local channel", async () => {
+    const { feed, channel, sink } = await local();
+    const next = feed.wrap();
+    const current = vi.fn();
+    await next.start(app, current);
+    await next.send(item);
+    await channel.stop();
+    expect(feed.connected).toBe(true);
+    await feed.say("hello");
+    await feed.press(item.itemId, "allow");
+    expect(current).toHaveBeenCalledTimes(2);
+    expect(sink).not.toHaveBeenCalled();
+  });
+
+  it("keeps updates and pins of an old app card local even with a bot", async () => {
+    const { feed, channel, keep } = await local();
+    const ref = await channel.send(item);
+    const fake = new FakeChannel();
+    const send = vi.spyOn(fake, "send");
+    const update = vi.spyOn(fake, "update");
+    const pin = vi.spyOn(fake, "pin");
+    const bound = feed.wrap(fake);
+    const sink = vi.fn();
+    await bound.start(BINDING, sink);
+    await expect(bound.update(ref, exact)).rejects.toThrow("exact approval");
+    expect(keep).toHaveBeenCalledExactlyOnceWith(`app:${ref.id}`, item);
+    await feed.press(item.itemId, "allow");
+    expect(sink).toHaveBeenCalledExactlyOnceWith(
+      { kind: "action", target: item.itemId, action: "allow", from: "owner" },
+      "local",
+    );
+    const closed = { ...item, options: [], final: "Allowed" };
+    await bound.update(ref, closed);
+    await bound.pin(ref);
+    expect(keep).toHaveBeenLastCalledWith(`app:${ref.id}`, closed);
+    expect(feed.pending()).toEqual([]);
+    expect(send).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    expect(pin).not.toHaveBeenCalled();
+
+    const shared = await bound.send({ kind: "text", text: "new" });
+    await bound.update(shared, { kind: "text", text: "edited" });
+    await bound.pin(shared);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledExactlyOnceWith(shared, { kind: "text", text: "edited" });
+    expect(pin).toHaveBeenCalledExactlyOnceWith(shared);
+  });
+});
 
 describe("exact approvals through PetFeed.wrap", () => {
   it("forwards only an explicit opt-in from the underlying channel", () => {

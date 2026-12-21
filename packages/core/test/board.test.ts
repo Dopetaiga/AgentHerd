@@ -80,6 +80,20 @@ describe("boardView keeps ended tasks for a day (ADR 0071)", () => {
 });
 
 describe("Board", () => {
+  it("leaves earlier reports off a new bot board without changing local tasks", async () => {
+    const { board, channel, tasks, store } = makeBoard();
+    const row = task({ lastReport: "private" });
+    tasks.push(row);
+    store.markLocalReport("t1", true);
+    await board.flush(true);
+    expect(channel.messages[0]?.view).toMatchObject({ rows: [{ taskId: "t1", lastReport: "" }] });
+    expect(tasks[0]?.lastReport).toBe("private");
+    row.lastReport = "shared";
+    store.markLocalReport("t1", false);
+    await board.flush();
+    expect(channel.messages[0]?.view).toMatchObject({ rows: [{ lastReport: "shared" }] });
+  });
+
   it("coalesces two changed() calls into one pinned message", async () => {
     const { board, channel, clock } = makeBoard();
     board.changed();

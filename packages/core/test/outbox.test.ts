@@ -19,6 +19,36 @@ function failing(channel: FakeChannel) {
 }
 
 describe("Outbox", () => {
+  it("keeps an app retry local across binding, even when a CLI shares the store", async () => {
+    const clock = new FakeClock();
+    const store = Store.open(":memory:");
+    const channel = new FakeChannel();
+    const local = new FakeChannel();
+    Object.assign(channel, { id: "app" });
+    const tries: string[] = [];
+    const outbox = new Outbox(channel, store, clock, undefined, async (view, id) => {
+      tries.push(id);
+      if (tries.length === 1) throw new Error("busy");
+      return local.send(view);
+    });
+    outbox.start();
+    expect(await outbox.send(text("private"))).toBeUndefined();
+    Object.assign(channel, { id: "fake" });
+    const cli = new Outbox(channel, store, clock);
+    cli.start();
+    expect(cli.drop(() => true)).toBe(0);
+    expect(outbox.pending()).toBe(1);
+    await outbox.send(text("shared"));
+    await clock.advance(2_000);
+    expect(tries).toHaveLength(2);
+    expect(tries[0]).toMatch(/^[0-9a-f]{16}$/);
+    expect(tries[1]).toBe(tries[0]);
+    expect(local.messages.map((m) => m.view)).toEqual([text("private")]);
+    expect(channel.messages.map((m) => m.view)).toEqual([text("shared")]);
+    expect(outbox.pending()).toBe(0);
+    store.close();
+  });
+
   it("waits 2 s, then twice as long each time, at most a minute", () => {
     expect([1, 2, 3, 4, 5, 6, 7, 8].map(retryDelay)).toEqual([
       2000, 4000, 8000, 16000, 32000, 60000, 60000, 60000,

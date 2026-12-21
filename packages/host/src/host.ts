@@ -36,6 +36,7 @@ import {
   removeService,
   runGh,
   type SecretStore,
+  Store,
   ToolCatalog,
   UnknownTokenError,
   writeActionChoice,
@@ -197,7 +198,13 @@ import { attachMijiaDesktopBridge, type DesktopParentPort } from "./mijia-deskto
 import { mijiaRuntime } from "./mijia-runtime.ts";
 import { mijiaTools } from "./mijia-tools.ts";
 import { LoginRun } from "./model-logins.ts";
-import { PET_CARDS_MAX, PET_HISTORY_MAX, PetFeed, petConversation } from "./pet.ts";
+import {
+  PET_CARDS_MAX,
+  PET_HISTORY_MAX,
+  type PetChannel,
+  PetFeed,
+  petConversation,
+} from "./pet.ts";
 import { droppedFiles } from "./pet-drop.ts";
 import type { McpClient } from "./plugin-mcp.ts";
 import { PluginStore, type RunningServer } from "./plugins.ts";
@@ -232,7 +239,15 @@ export interface HostOptions {
   /** Model keys (and anything else under account names). */
   secrets: SecretStore;
   /** Builds the chat channel. The desktop app and the CLI pass the Feishu channel. */
-  createChannel: (locale: Locale) => Channel;
+  createChannel: (
+    locale: Locale,
+    setup?: {
+      signal: AbortSignal;
+      active: () => boolean;
+      getSecret(appId: string): Promise<string>;
+      saveSecret(appId: string, value: string): Promise<void>;
+    },
+  ) => Channel;
   env?: Record<string, string>;
   /** Also offer the mock profile with this script. */
   script?: string;
@@ -308,6 +323,8 @@ export class Host implements HostApi {
   private readonly opts: HostOptions;
   private readonly listeners = new Set<(event: HostEvent) => void>();
   private herd: Herd | undefined;
+  private startingHerd: Herd | undefined;
+  private petChannel: PetChannel | undefined;
   private toolCatalog: ToolCatalog | undefined;
   /** The 上下文 tab as last built, by its key (ADR 0095). */
   private contextView: HerderContextView | undefined;
@@ -330,7 +347,7 @@ export class Host implements HostApi {
     { result: { ok: true } | { ok: false; message: string }; until: number }
   >();
   private setup: SetupState = { phase: "idle" };
-  private setupRun = 0;
+  private scan: AbortController | undefined;
   private profileList: AgentProfile[] = [];
   /** Agents sitting out new tasks after failing to start one, until this time. */
   private readonly agentDownUntil = new Map<string, number>();
@@ -392,7 +409,11 @@ export class Host implements HostApi {
           ? `(said to the desktop pet) ${text}`
           : `（在桌宠里说）${text}`,
       keep: (ref, view) =>
-        this.herd?.store.putOwnerCard(ref, view, view.kind === "report" ? view.taskId : undefined),
+        (this.herd ?? this.startingHerd)?.store.putOwnerCard(
+          ref,
+          view,
+          view.kind === "report" ? view.taskId : undefined,
+        ),
     });
     this.socialList = new Socials({
       home: opts.home,
@@ -1103,7 +1124,14 @@ export class Host implements HostApi {
   }
 
   private emit(event: HostEvent): void {
-    for (const l of this.listeners) l(event);
+    for (const listener of this.listeners) {
+      try {
+        listener(event);
+      } catch {
+        // A disconnected client cannot undo a binding or prevent the other clients updating.
+        this.log(`[host] could not deliver ${event.topic}`);
+      }
+    }
   }
 
   private log(line: string): void {
@@ -1122,7 +1150,7 @@ export class Host implements HostApi {
     writeConfig(this.opts.home, { ...this.config(), models });
   }
 
-  /** Starts following tasks if a channel is bound. */
+  /** The pet can follow tasks before the owner adds a bot. */
   async start(): Promise<void> {
     void this.appList.load();
     if (this.opts.mcpSocket !== undefined) void this.wecomApps.restore();
@@ -1182,12 +1210,14 @@ export class Host implements HostApi {
     this.docList.stop();
     this.docHold.stop();
     this.wecomApps.close();
-    this.setupRun++;
+    this.scan?.abort();
     await Promise.all([this.dingTalkAccount?.stop(), this.mijiaAccount.disconnect()]);
     await this.stopHerd();
   }
 
   private async stopHerd(): Promise<void> {
+    if (this.scan) this.cancelSetup();
+    this.petChannel = undefined;
     const herd = this.herd;
     this.herd = undefined;
     this.connected = false;
@@ -1204,20 +1234,27 @@ export class Host implements HostApi {
 
   private async restartHerd(): Promise<void> {
     await this.stopHerd();
-    const config = this.config();
+    await this.startHerd(this.config());
+  }
+
+  private async startHerd(config: CliConfig, ready?: PetChannel): Promise<void> {
     this.profileList = this.buildProfiles(config);
     this.refreshHerderChoice();
-    if (config.channel === undefined || this.stopped) {
+    if (this.stopped) {
       this.emitStatus();
       return;
     }
     const locale = config.locale ?? DEFAULT_LOCALE;
     const herder = this.herderFactory();
+    const channel =
+      ready ??
+      this.petFeed.wrap(config.channel === undefined ? undefined : this.opts.createChannel(locale));
     const herd = new Herd({
       home: this.opts.home,
       userHome: this.opts.userHome ?? homedir(),
-      channel: this.petFeed.wrap(this.opts.createChannel(locale)),
-      binding: config.channel,
+      channel,
+      sendLocal: (view, id) => channel.sendLocal(view, id),
+      binding: config.channel ?? { channelId: "app", ownerId: "app-owner", data: {} },
       exactApprovalEnv: this.toolEnv(),
       mode: config.mode ?? "assist",
       locale,
@@ -1342,20 +1379,31 @@ export class Host implements HostApi {
         : {}),
     });
     herd.registry.onChange(() => this.emitTasks());
+    this.startingHerd = herd;
     try {
       await herd.start();
+      if (this.stopped) {
+        await herd.stop();
+        return;
+      }
       this.herd = herd;
+      this.petChannel = channel;
       this.writeWaitingProfile();
       this.startMemoryWorker(herd);
-      this.connected = true;
+      this.connected = config.channel !== undefined;
       this.channelError = undefined;
       this.log(
         `[herd] connected; agents: ${this.profileList.map((p) => p.id).join(", ") || "none"}`,
       );
     } catch (error) {
+      this.herd = undefined;
+      this.petChannel = undefined;
+      this.connected = false;
       this.channelError = (error as Error).message;
       this.log(`[herd] could not connect: ${this.channelError}`);
       await herd.stop().catch(() => {});
+    } finally {
+      this.startingHerd = undefined;
     }
     this.emitStatus();
     this.emitTasks();
@@ -1566,6 +1614,7 @@ export class Host implements HostApi {
     return {
       version: HOST_VERSION,
       home: this.opts.home,
+      herd: { running: this.herd !== undefined },
       channel: {
         bound: config.channel !== undefined,
         ...(config.channel?.data.appId === undefined ? {} : { appId: config.channel.data.appId }),
@@ -1622,7 +1671,7 @@ export class Host implements HostApi {
         ? undefined
         : guess.text;
     return {
-      connected: this.petFeed.connected,
+      connected: this.herd !== undefined && this.petFeed.connected,
       ...(last === undefined ? {} : { last }),
       pending: this.petFeed.pending(),
       ...conversation,
@@ -2152,48 +2201,135 @@ export class Host implements HostApi {
     return this.setup;
   }
 
+  private hasPendingBotWork(): boolean {
+    if (this.herd) {
+      return (
+        this.herd.openTasks().length > 0 ||
+        this.herd.busy() ||
+        this.herd.hasPendingDelivery() ||
+        this.petFeed.pending().length > 0
+      );
+    }
+    // Recovery after the old credentials failed. Its outbox still belongs to the old bot.
+    const store = Store.open(join(this.opts.home, "herd.db"));
+    try {
+      return store.outbox().length > 0;
+    } finally {
+      store.close();
+    }
+  }
+
   setupFeishu(): SetupState {
-    const run = ++this.setupRun;
+    this.scan?.abort();
+    const scan = new AbortController();
+    this.scan = scan;
     this.setSetup({ phase: "starting" });
+    void this.attachFeishu(scan).catch((error: unknown) => this.failSetup(scan, error));
+    return this.setup;
+  }
+
+  private failSetup(scan: AbortController, error: unknown): void {
+    if (this.scan !== scan || scan.signal.aborted) return;
+    this.scan = undefined;
+    scan.abort();
+    this.setSetup({
+      phase: "failed",
+      error: redact(error instanceof Error ? error.message : String(error)),
+    });
+  }
+
+  private async attachFeishu(scan: AbortController): Promise<void> {
+    const current = () => this.scan === scan && !scan.signal.aborted;
     const config = this.config();
-    const channel = this.opts.createChannel(config.locale ?? DEFAULT_LOCALE);
+    const running = this.herd;
+    if (this.startingHerd || this.stopped) throw new Error("The Herd is not running");
+    const pet = this.petChannel ?? this.petFeed.wrap();
+    // Registration verifies the secret. Keep it private to this attempt until the bot is ready.
+    let secret: { appId: string; value: string } | undefined;
+    const channel: Channel = this.opts.createChannel(config.locale ?? DEFAULT_LOCALE, {
+      signal: scan.signal,
+      active: () => this.petChannel === pet && pet.inner === channel,
+      async getSecret(appId) {
+        if (!secret || appId !== secret.appId) throw new Error("Missing bot credentials");
+        return secret.value;
+      },
+      async saveSecret(appId, value) {
+        if (current()) secret = { appId, value };
+      },
+    });
     const ui: SetupUI = {
       showQrCode: (url, expiresInSeconds) => {
-        void QRCode.toDataURL(url, { width: 320, margin: 1 }).then((qrDataUrl) => {
-          if (run !== this.setupRun) return;
-          this.setSetup({
-            phase: "waiting-scan",
-            qrDataUrl,
-            url,
-            expiresAt: new Date(Date.now() + expiresInSeconds * 1000).toISOString(),
+        void QRCode.toDataURL(url, { width: 320, margin: 1 })
+          .then((qrDataUrl) => {
+            if (!current() || this.setup.phase !== "starting") return;
+            this.setSetup({
+              phase: "waiting-scan",
+              qrDataUrl,
+              url,
+              expiresAt: new Date(Date.now() + expiresInSeconds * 1000).toISOString(),
+            });
+          })
+          .catch((error: unknown) => {
+            if (this.setup.phase === "starting") this.failSetup(scan, error);
           });
-        });
       },
       showStatus: (status) => {
-        if (run !== this.setupRun) return;
+        if (!current()) return;
         if (status === "waiting-confirm" || status === "verifying") {
           this.setSetup({ ...this.setup, phase: status });
         }
       },
     };
-    void channel
-      .setup(ui)
-      .then(async (binding) => {
-        if (run !== this.setupRun) return;
-        writeConfig(this.opts.home, { ...this.config(), channel: binding });
-        this.log(`[setup] bound to ${binding.data.appId ?? binding.channelId}`);
-        this.setSetup({ phase: "connected" });
-        await this.restartHerd();
-      })
-      .catch((error: Error) => {
-        if (run !== this.setupRun) return;
-        this.setSetup({ phase: "failed", error: error.message });
-      });
-    return this.setup;
+    try {
+      const binding = await channel.setup(ui);
+      if (!current()) return;
+      if (!binding.ownerId.trim() || binding.channelId !== channel.id)
+        throw new Error("Invalid bot binding");
+      await pet.connect(channel, binding);
+      if (!current()) return;
+      // A second account must not inherit live work, old approvals or undelivered messages.
+      if (
+        config.channel &&
+        (config.channel.ownerId !== binding.ownerId ||
+          config.channel.data.appId !== binding.data.appId) &&
+        this.hasPendingBotWork()
+      ) {
+        throw new Error("Finish pending work before replacing the bot");
+      }
+      const next = { ...this.config(), channel: binding };
+      const key = secret && `feishu:${secret.appId}`;
+      const previous = key && this.opts.secrets.get(key);
+      if (key && secret) this.opts.secrets.set(key, secret.value);
+      try {
+        writeConfig(this.opts.home, next);
+      } catch (error) {
+        if (key) {
+          if (previous === undefined) this.opts.secrets.delete(key);
+          else this.opts.secrets.set(key, previous);
+        }
+        throw error;
+      }
+      if (running) this.connected = true;
+      pet.bind(channel, binding);
+      if (!running) {
+        // An invalid saved bot can prevent startup. There is no session to replace here.
+        await this.startHerd(next, pet);
+        if (!current()) return;
+        if (!this.herd) throw new Error(this.channelError ?? "The Herd is not running");
+      }
+      this.scan = undefined;
+      this.channelError = undefined;
+      this.setSetup({ phase: "connected" });
+      this.emitStatus();
+    } finally {
+      secret = undefined;
+      if (pet.inner !== channel || this.petChannel !== pet) void channel.stop().catch(() => {});
+    }
   }
 
   cancelSetup(): SetupState {
-    this.setupRun++;
+    this.scan?.abort();
+    this.scan = undefined;
     this.setSetup({ phase: "idle" });
     return this.setup;
   }

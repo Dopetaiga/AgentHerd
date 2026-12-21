@@ -51,7 +51,7 @@ const HEADERS: Record<Page, { title: string; hint: string }> = {
   },
   memory: {
     title: "记忆",
-    hint: "主管长期记住的事；不对就改掉或忘掉，飞书里也能用 /记忆 查看",
+    hint: "主管长期记住的事；不对就改掉或忘掉，也能用 /记忆 查看",
   },
   mailbox: {
     title: "信箱",
@@ -67,7 +67,7 @@ const HEADERS: Record<Page, { title: string; hint: string }> = {
   },
   models: { title: "模型", hint: "模型服务、Key 和订阅登录，主管和各档任务用哪个模型" },
   agents: { title: "Agent", hint: "替你干活的编程 Agent；主管开任务时按模型自动挑" },
-  settings: { title: "设置", hint: "飞书、审批方式、外观、桌宠、电源和数据目录" },
+  settings: { title: "设置", hint: "飞书机器人、审批方式、外观、桌宠、电源和数据目录" },
 };
 
 function Sidebar() {

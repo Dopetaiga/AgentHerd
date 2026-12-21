@@ -15,7 +15,7 @@ export function FeishuSection() {
   if (channel === undefined) return null;
   const error = channel.error !== undefined && channel.error !== "" ? channel.error : undefined;
   return (
-    <Section title="飞书">
+    <Section title="飞书机器人（可选）">
       <Group>
         <Row
           icon={
@@ -26,10 +26,8 @@ export function FeishuSection() {
           title={channel.bound ? "已绑定" : "未绑定"}
           description={
             channel.bound
-              ? channel.appId !== undefined
-                ? `应用 ${channel.appId}`
-                : "飞书机器人已就绪"
-              : "用飞书扫一次码，任务进度和审批请求会发到飞书"
+              ? `聊天、任务报告和审批请求${channel.appId ? ` · 应用 ${channel.appId}` : ""}`
+              : "用飞书聊天、接收任务报告和审批请求。绑定后只同步新消息，正在运行的任务会继续。"
           }
           trailing={
             <Button
@@ -76,8 +74,8 @@ export function FeishuSection() {
       </Group>
       {binding && (
         <Modal
-          title={channel.bound ? "重新绑定飞书" : "绑定飞书"}
-          description="用飞书扫码，AgentHerd 会建一个新的机器人并换用它。"
+          title={channel.bound ? "重新绑定飞书机器人" : "绑定飞书机器人"}
+          description="扫码创建新机器人。只同步绑定后的新消息，正在运行的任务会继续。"
           onClose={() => setBinding(false)}
         >
           <FeishuSetup autoStart />

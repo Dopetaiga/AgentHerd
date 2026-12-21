@@ -33,6 +33,7 @@ export const OWNER_TEXT_MAX = 8000;
 export const CHOICES_OPEN_MAX = 20;
 
 interface OpenChoices {
+  local: boolean;
   ref: MessageRef | undefined;
   view: TextView;
   answers: { action: string; label: string; question?: string }[];
@@ -80,6 +81,12 @@ export class OwnerCommands {
         return;
       }
       if (inbound.kind === "action") {
+        if (
+          source === "channel" &&
+          (this.asks.get(inbound.target)?.ref.channelId === "app" ||
+            this.choices.get(inbound.target)?.local)
+        )
+          return;
         if (this.asks.has(inbound.target))
           return await this.onAskAnswer(inbound.target, inbound.action);
         if (inbound.target === HERDER_RETRY_TARGET) return ctx.herder()?.retry?.();
@@ -87,10 +94,10 @@ export class OwnerCommands {
           return await this.onChoice(inbound.target, inbound.action);
         }
         if (inbound.target.startsWith(MAILBOX_TARGET)) {
-          return await ctx.mailbox()?.answer(inbound.target, inbound.action);
+          return await ctx.mailbox()?.answer(inbound.target, inbound.action, source);
         }
         if (inbound.target.startsWith(WAIT_TARGET)) {
-          return await ctx.waits().answer(inbound.target, inbound.action);
+          return await ctx.waits().answer(inbound.target, inbound.action, source);
         }
         if (inbound.target.startsWith(WORKSPACE_TARGET)) {
           return await this.tasks.takeTaskVersion(inbound.target.slice(WORKSPACE_TARGET.length));
@@ -129,6 +136,7 @@ export class OwnerCommands {
       }
       await this.onOwnerMessage(
         text,
+        source,
         images,
         replyTask,
         source === "channel" &&
@@ -176,8 +184,9 @@ export class OwnerCommands {
     if (answers.length === 0) return say(this.ctx, text);
     const target = `${HERD_UI_TARGET}${randomUUID()}`;
     const view: TextView = { kind: "text", text, target };
+    const local = this.ctx.opts.binding.channelId === "app";
     const ref = await this.ctx.outbox.send(view);
-    this.choices.set(target, { ref, view, answers });
+    this.choices.set(target, { ref, view, answers, local });
     for (const old of this.choices.keys()) {
       if (this.choices.size <= CHOICES_OPEN_MAX) break;
       this.choices.delete(old);
@@ -279,6 +288,7 @@ export class OwnerCommands {
 
   private async onOwnerMessage(
     text: string,
+    source: OwnerInputSource,
     images: OwnerImage[] = [],
     replyTask?: string,
     nativeText = false,
@@ -325,7 +335,7 @@ export class OwnerCommands {
         void this.tasks.interruptTask(relay.taskId, command.text, images).catch(() => {});
         return;
       case "herder":
-        await this.toHerder(command.text, images, nativeText);
+        await this.toHerder(command.text, source, images, nativeText);
         return;
       case "memory":
         await say(ctx, memoryListText(ctx.store.memory, command.query, ctx.texts));
@@ -340,7 +350,7 @@ export class OwnerCommands {
         const taskId =
           replyTask !== undefined && ctx.following.has(replyTask) ? replyTask : relay?.taskId;
         if (taskId === undefined) {
-          await this.toHerder(command.text, images, nativeText);
+          await this.toHerder(command.text, source, images, nativeText);
           return;
         }
         const f = ctx.following.get(taskId);
@@ -358,12 +368,14 @@ export class OwnerCommands {
 
   private async toHerder(
     text: string,
+    source: OwnerInputSource,
     images: OwnerImage[] = [],
     nativeText = false,
   ): Promise<void> {
     const mayDelegate = nativeText && this.asks.size === 0 && text.trim() !== "";
     // The owner wrote instead of tapping: open questions close; the message may be the answer.
-    for (const askId of [...this.asks.keys()]) {
+    for (const [askId, ask] of [...this.asks]) {
+      if (source === "channel" && ask.ref.channelId === "app") continue;
       await this.closeAsk(askId, this.ctx.texts.answeredInChat, {
         why: "the owner wrote in the chat instead of picking. Their message below may be the answer; do not ask it again.",
         audit: "herder.ask.answered-in-chat",

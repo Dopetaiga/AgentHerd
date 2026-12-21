@@ -18,6 +18,7 @@ import type {
   WecomView,
   WestockView,
 } from "@agentherd/host/api";
+import feishuLogo from "./feishu.ico";
 import { pluginBadge, pluginLine } from "./plugins";
 
 export type ConnectionsMode = "mine" | "discover";
@@ -78,7 +79,20 @@ export const LARK_ABILITIES: CapabilitySpec = {
 
 /** Signing out of 飞书 signs out the machine's lark-cli, which the owner may use elsewhere. */
 export const LARK_SIGN_OUT_CONFIRM =
-  "退出飞书登录？\n\n这会退出本机 lark-cli 的登录。终端和其他工具里用的也是这个 lark-cli，会一起退出。";
+  "退出飞书工具登录？\n\n本机的 lark-cli 会退出登录，终端和其他工具也会一起退出。飞书机器人的连接不受影响。";
+
+// Lark.connect can discover a missing app after installing the CLI, or a missing bot secret.
+function missingLarkCredentials(lark: LarkView): boolean {
+  return lark.state === "failed" && lark.problem === "connect Feishu in AgentHerd first";
+}
+
+/** A configured lark-cli can sign in on its own. */
+export function larkSetupHint(lark: LarkView, bound: boolean): string | undefined {
+  if (!missingLarkCredentials(lark) && (lark.state !== "no-app" || bound)) return undefined;
+  return bound
+    ? "本机 lark-cli 无法取得应用凭据。请在「设置」检查飞书机器人绑定，再回来扫码授权。"
+    : "本机 lark-cli 尚未配置应用，需要使用飞书机器人的应用凭据。请先在「设置」绑定机器人，再回来扫码授权。";
+}
 
 /** Names of the scope areas a 飞书 sign-in holds (LarkView.granted), in display order. */
 const LARK_AREA_NAMES: readonly (readonly [area: string, name: string])[] = [
@@ -258,7 +272,7 @@ export interface MyConnectionItem {
   /**
    * The row shows 断开, which turns the connection off so it leaves 我的连接. Rows with a switch
    * turn off through the switch. A 飞书 error comes from lark-cli itself, so signing out would
-   * not clear it; that row only offers 重新扫码.
+   * not clear it.
    */
   disconnectable?: boolean;
 }
@@ -276,29 +290,34 @@ export function buildMyConnections(snap: ConnectionsSnapshot): MyConnectionsResu
   if (snap.lark !== undefined) {
     const l = snap.lark;
     if (l.state === "failed") {
+      const needsSetup = missingLarkCredentials(l);
       attention.push({
         key: "lark",
         target: { kind: "lark" },
-        name: "飞书",
+        name: "飞书工具",
         tile: "飞",
+        logo: feishuLogo,
         tone: "red",
         badgeText: "出错",
         badgeTone: "red",
-        subtitle: l.problem ?? "飞书连接出错，点击重新授权",
+        subtitle: needsSetup
+          ? "请在「设置」检查飞书机器人绑定"
+          : (l.problem ?? "飞书工具连接出错，点击重新授权"),
         attention: true,
-        quickAction: "reconnect-lark",
+        quickAction: needsSetup ? "manage-only" : "reconnect-lark",
       });
     } else if (l.state === "ready" || l.state === "installing") {
       active.push({
         key: "lark",
         target: { kind: "lark" },
-        name: "飞书",
+        name: "飞书工具",
         tile: "飞",
+        logo: feishuLogo,
         tone: l.state === "ready" ? "green" : "blue",
         badgeText:
           l.state === "installing"
             ? "安装中"
-            : `已连接${l.account !== undefined ? ` · ${l.account}` : ""}`,
+            : `已登录${l.account !== undefined ? ` · ${l.account}` : ""}`,
         badgeTone: l.state === "ready" ? "green" : "blue",
         subtitle: "读写云文档、知识库、日程、多维表格与会议纪要",
         attention: false,
@@ -672,8 +691,9 @@ export function buildDirectoryEntries(
   entries.push({
     key: "builtin:lark",
     kind: "builtin",
-    name: "飞书",
+    name: "飞书工具",
     tile: "飞",
+    logo: feishuLogo,
     meta: "内置 · 官方授权",
     description: "读写云文档、知识库、日程、多维表格与会议纪要",
     active: larkReady,

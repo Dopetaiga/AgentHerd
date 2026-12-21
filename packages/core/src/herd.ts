@@ -115,6 +115,7 @@ export class Herd {
     const inbox = new Inbox({
       channel: opts.channel,
       binding: opts.binding,
+      ...(opts.sendLocal && { sendLocal: opts.sendLocal }),
       store: this.store,
       clock: this.clock,
       ...(opts.remindMinutes === undefined ? {} : { remindMinutes: opts.remindMinutes }),
@@ -126,6 +127,7 @@ export class Herd {
     });
     this.board = new Board({
       channel: opts.channel,
+      ...(opts.sendLocal && { sendLocal: opts.sendLocal }),
       store: this.store,
       clock: this.clock,
       tasks: () => this.tasks(),
@@ -171,9 +173,15 @@ export class Herd {
         },
       ),
       // A 「重试」 card is kept with the owner's cards when it goes out, so it can be closed later.
-      outbox: new Outbox(opts.channel, this.store, this.clock, (view, ref) => {
-        if (isHerderAlert(view)) this.store.putOwnerCard(`${ref.channelId}:${ref.id}`, view);
-      }),
+      outbox: new Outbox(
+        opts.channel,
+        this.store,
+        this.clock,
+        (view, ref) => {
+          if (isHerderAlert(view)) this.store.putOwnerCard(`${ref.channelId}:${ref.id}`, view);
+        },
+        opts.sendLocal,
+      ),
       workspaces: new Workspaces(opts.home),
       sources: new SourceHealth(() => this.ctx, opts.sourceDownMinutes),
       herder: () => this.herder,
@@ -444,6 +452,11 @@ export class Herd {
     return openTasks(this.ctx);
   }
 
+  /** A replacement bot cannot inherit another bot's unfinished work. */
+  hasPendingDelivery(): boolean {
+    return this.ctx.inbox.size > 0 || this.store.outbox().length > 0;
+  }
+
   /** The active relay, if its task is still open. */
   relay(): RelayState | undefined {
     return this.relays.current();
@@ -491,6 +504,7 @@ export class Herd {
     const view = { kind: "text" as const, text, target: HERDER_RETRY_TARGET };
     let closed = 0;
     for (const card of cards) {
+      if (card.ref.startsWith("app:") && !this.opts.sendLocal) continue;
       const at = card.ref.indexOf(":");
       if (at <= 0) continue;
       try {

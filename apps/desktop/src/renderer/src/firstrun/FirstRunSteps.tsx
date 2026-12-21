@@ -23,7 +23,7 @@ import { applyModels, call, type ModelRef, useApp } from "../store";
 export const BODY = "w-full max-w-[440px]";
 
 export function FeishuBody({ flow }: { flow: FeishuFlow }) {
-  const { setup, channel, phase, busy, running, bound, start, cancel } = flow;
+  const { setup, channel, phase, running, bound, start, cancel } = flow;
   if (bound) {
     return (
       <Group className={BODY}>
@@ -36,7 +36,7 @@ export function FeishuBody({ flow }: { flow: FeishuFlow }) {
           title="已绑定"
           description={channel?.appId !== undefined ? `应用 ${channel.appId}` : "飞书机器人已就绪"}
           trailing={
-            <Button variant="ghost" size="sm" onClick={start} disabled={busy}>
+            <Button variant="ghost" size="sm" onClick={start}>
               <RotateCcw size={12} /> 重新绑定
             </Button>
           }
@@ -44,7 +44,7 @@ export function FeishuBody({ flow }: { flow: FeishuFlow }) {
       </Group>
     );
   }
-  if (running || busy) {
+  if (running) {
     return (
       <div className="flex flex-col items-center gap-2">
         <FeishuQr flow={flow} />
@@ -264,11 +264,11 @@ export function DoneBody() {
     <Group className={BODY}>
       <Row
         icon={row(channel?.bound === true)}
-        title="飞书"
+        title="飞书机器人（可选）"
         description={
           channel?.bound === true
             ? `已绑定${channel.appId !== undefined ? ` · ${channel.appId}` : ""}`
-            : "还没绑定，之后在「设置」里绑定"
+            : "已跳过，之后可以在「设置」里绑定"
         }
         trailing={<MessageSquare size={15} strokeWidth={1.75} className="text-ink-dim" />}
       />

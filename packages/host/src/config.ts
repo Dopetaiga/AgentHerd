@@ -1,7 +1,16 @@
 // Host configuration: `<home>/config.json` (no secrets) and `<home>/secrets.json` (App Secret and
 // model keys). Both are mode 600 inside a mode 700 directory.
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ModelSettings, SecretStore } from "@agentherd/core";
@@ -80,9 +89,20 @@ export function readConfig(home: string): CliConfig {
 
 export function writeConfig(home: string, config: CliConfig): void {
   mkdirSync(home, { recursive: true, mode: 0o700 });
-  const path = configPath(home);
-  writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-  chmodSync(path, 0o600);
+  writePrivateFile(configPath(home), config);
+}
+
+/** A failed binding must leave the previous file readable. */
+function writePrivateFile(path: string, value: unknown): void {
+  const tmp = `${path}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+    chmodSync(tmp, 0o600);
+    renameSync(tmp, path);
+  } catch (error) {
+    rmSync(tmp, { force: true });
+    throw error;
+  }
 }
 
 export function secretsPath(home: string): string {
@@ -97,9 +117,7 @@ function readSecrets(home: string): Record<string, string> {
 
 function writeSecrets(home: string, secrets: Record<string, string>): void {
   mkdirSync(home, { recursive: true, mode: 0o700 });
-  const path = secretsPath(home);
-  writeFileSync(path, `${JSON.stringify(secrets, null, 2)}\n`, { mode: 0o600 });
-  chmodSync(path, 0o600);
+  writePrivateFile(secretsPath(home), secrets);
 }
 
 /**

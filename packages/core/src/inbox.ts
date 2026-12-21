@@ -1,6 +1,6 @@
 // Items waiting for the owner (docs/spec/05-channels.md §2, ADR 0056). One item per session is
 // open at a time; newer items for the same session wait behind it. Open items of different
-// sessions share one card, so approvals that come up together are answered together ("都批",
+// sessions with the same audience share one card, so approvals can be answered together ("都批",
 // "批 1、3"). Only the bound owner can answer.
 // Every open item has a life: one reminder after `remindMinutes`, and after `timeoutMinutes`
 // it closes as not done: the agent gets a deny and goes on without that step. "先不管" closes
@@ -15,6 +15,7 @@ import type {
   ItemLine,
   ItemView,
   MessageRef,
+  View,
 } from "@agentherd/protocol";
 import { redact } from "@agentherd/rules";
 import type { Clock, Timer } from "./clock.ts";
@@ -47,6 +48,7 @@ export interface Answerable {
 }
 
 interface Entry {
+  local: boolean;
   item: Item;
   target: Answerable;
   reason: string;
@@ -61,6 +63,17 @@ interface Entry {
   final?: string;
 }
 
+/** A later binding must not change what the owner can do on an earlier card. */
+function localChannelApproval(entry: Entry): boolean {
+  return entry.local && entry.channelApproval;
+}
+
+function showLocalLimit(entry: Entry, view: ItemView | ItemLine, texts: CoreTexts): void {
+  if (entry.final !== undefined || !localChannelApproval(entry)) return;
+  view.options = options(texts).filter((o) => o.action !== "allow");
+  view.reason = [texts.localConfirmation, view.reason].filter(Boolean).join("\n");
+}
+
 /** One message in the chat holding one or more items. */
 interface Card {
   id: string;
@@ -72,6 +85,7 @@ interface Card {
 
 export interface InboxOptions {
   channel: Channel;
+  sendLocal?: (view: View) => Promise<MessageRef>;
   binding: ChannelBinding;
   store: Store;
   clock: Clock;
@@ -199,8 +213,8 @@ export class Inbox {
       close(result: "allow" | "refused" | "closed"): void;
     }
   >();
-  /** The card new items join while it still has open items. */
-  private card: Card | undefined;
+  /** Pending local items must never join a card visible to the bot. */
+  private readonly cards = new Map<boolean, Card>();
   private readonly remindMs: number;
   private readonly timeoutMs: number;
 
@@ -233,6 +247,7 @@ export class Inbox {
     const queue = this.queues.get(item.sessionId) ?? [];
     this.queues.set(item.sessionId, queue);
     const entry: Entry = {
+      local: this.opts.binding.channelId === "app",
       item,
       target,
       reason,
@@ -394,7 +409,7 @@ export class Inbox {
       }
       return;
     }
-    const card = this.card?.id === inbound.target ? this.card : undefined;
+    const card = this.visible(source).find((c) => c.id === inbound.target);
     if (card !== undefined) {
       if (inbound.action !== ALLOW_ALL && inbound.action !== SKIP_ALL) {
         store.audit("inbound.dropped", { reason: "unknown-action", action: inbound.action });
@@ -409,7 +424,7 @@ export class Inbox {
       return;
     }
     const entry = this.shown(inbound.target);
-    if (entry === undefined || entry.closing) {
+    if (entry === undefined || entry.closing || (entry.local && source === "channel")) {
       store.audit("inbound.dropped", { reason: "not-open", target: inbound.target });
       return;
     }
@@ -426,10 +441,14 @@ export class Inbox {
    * false when it is not such an answer (the message then goes to the Herder).
    */
   async handleText(text: string, source: OwnerInputSource = "local"): Promise<boolean> {
-    const card = this.card;
-    if (card === undefined || !card.entries.some((e) => !e.closing)) return false;
     const parsed = parseBatchAnswer(text);
     if (parsed === undefined) return false;
+    const [card, other] = this.visible(source);
+    if (!card) return false;
+    if (other) {
+      await this.send(true, { kind: "text", text: this.texts.pickApprovalCard });
+      return true;
+    }
     const open = card.entries.filter((e) => !e.closing);
     if (parsed.action === "allow-all") {
       await this.decideMany(open, "allow", source);
@@ -475,10 +494,24 @@ export class Inbox {
     return undefined;
   }
 
+  private visible(source: OwnerInputSource): Card[] {
+    return [...this.cards.entries()]
+      .filter(
+        ([local, card]) => (!local || source === "local") && card.entries.some((e) => !e.closing),
+      )
+      .map(([, card]) => card);
+  }
+
+  private send(local: boolean, view: View): Promise<MessageRef> {
+    if (!local || this.opts.channel.id === "app") return this.opts.channel.send(view);
+    if (!this.opts.sendLocal) throw new Error("The app channel is unavailable");
+    return this.opts.sendLocal(view);
+  }
+
   /** Shows a session's next item: on the open card if there is one, else on a new card. */
   private async show(entry: Entry): Promise<void> {
-    const { channel, store } = this.opts;
-    const open = this.card;
+    const { store } = this.opts;
+    const open = this.cards.get(entry.local);
     if (!entry.separateCard && open?.entries.some((e) => !e.closing)) {
       const card = open;
       card.entries.push(entry);
@@ -495,10 +528,10 @@ export class Inbox {
       updating: Promise.resolve(),
     };
     entry.card = card;
-    if (!entry.separateCard) this.card = card;
+    if (!entry.separateCard) this.cards.set(entry.local, card);
     let ref: MessageRef;
     try {
-      ref = await channel.send(this.cardView(card));
+      ref = await this.send(entry.local, this.cardView(card));
     } catch (error) {
       if (!entry.separateCard) throw error;
       store.audit("channel.error", { op: "send", itemId: entry.item.id });
@@ -526,10 +559,9 @@ export class Inbox {
       entry.timers.push(
         clock.after(this.remindMs, () => {
           if (entry.closing) return;
-          const { channel, store, secrets } = this.opts;
+          const { store, secrets } = this.opts;
           const text = this.texts.stillWaiting(redact(entry.item.title, secrets));
-          void channel
-            .send({ kind: "text", text })
+          void this.send(entry.local, { kind: "text", text })
             .then(() => store.audit("item.reminded", { itemId: entry.item.id }))
             .catch((error: Error) =>
               store.audit("channel.error", { op: "remind", message: error.message }),
@@ -630,7 +662,9 @@ export class Inbox {
     store.audit(`item.${state}`, { itemId: entry.item.id, final });
     const card = entry.card;
     if (card !== undefined) {
-      if (this.card === card && card.entries.every((e) => e.closing)) this.card = undefined;
+      if (this.cards.get(entry.local) === card && card.entries.every((e) => e.closing)) {
+        this.cards.delete(entry.local);
+      }
       await this.refresh(card);
     }
     this.opts.onClosed?.({ ...entry.item, state });
@@ -663,6 +697,7 @@ export class Inbox {
       view.body = withDetail(first, view.body);
       if (first.taskLabel !== undefined) view.taskLabel = first.taskLabel;
       if (first.final !== undefined) return { ...view, options: [], final: first.final };
+      showLocalLimit(first, view, texts);
       return view;
     }
     const lines: ItemLine[] = card.entries.map((e, i) => {
@@ -680,28 +715,32 @@ export class Inbox {
       };
       if (e.taskLabel !== undefined) line.taskLabel = e.taskLabel;
       if (e.final !== undefined) line.final = e.final;
+      showLocalLimit(e, line, texts);
       return line;
     });
-    const open = card.entries.filter((e) => e.final === undefined).length;
+    const open = card.entries.filter((e) => e.final === undefined);
+    const restricted = open.some(localChannelApproval);
     const risk = card.entries
       .map((e) => e.item.risk)
       .reduce((a, b) => (RISK_ORDER[b] > RISK_ORDER[a] ? b : a));
     const view: ItemView = {
       kind: "item",
       itemId: card.id,
-      title: texts.manyWaiting(card.entries.length),
-      body: open === 0 ? "" : texts.manyHint,
+      title: card.entries.some(localChannelApproval)
+        ? texts.requestCount(card.entries.length)
+        : texts.manyWaiting(card.entries.length),
+      body: open.length === 0 ? "" : restricted ? texts.chooseByItem : texts.manyHint,
       risk,
       options:
-        open === 0
+        open.length === 0
           ? []
           : [
-              { action: ALLOW_ALL, label: texts.allowAll },
+              ...(restricted ? [] : [{ action: ALLOW_ALL, label: texts.allowAll }]),
               { action: SKIP_ALL, label: texts.skipAll },
             ],
       lines,
     };
-    if (open === 0) view.final = texts.allClosed;
+    if (open.length === 0) view.final = texts.allClosed;
     return view;
   }
 
