@@ -3,7 +3,7 @@
 Applied ADRs: [0005](../adr/0005-channel-abstraction-feishu-first.md), [0019](../adr/0019-relay-verbatim-board-and-reports.md),
 [0115](../adr/0115-outside-actions-are-recorded.md),
 [0124](../adr/0124-mijia-writes-require-exact-owner-confirmation.md),
-[0127](../adr/0127-the-app-is-agentherds-own-channel.md) (proposed).
+[0127](../adr/0127-the-app-is-agentherds-own-channel.md).
 
 A **channel** is how the Herd talks with the owner. The desktop pet is the only local chat
 entry. The owner can skip bot setup, choose a Herder model and chat in the pet. Turning off

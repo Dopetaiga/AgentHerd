@@ -12,7 +12,7 @@ Applied ADRs: [0019](../adr/0019-relay-verbatim-board-and-reports.md),
 [0114](../adr/0114-the-owner-sets-each-connection-action.md),
 [0123](../adr/0123-mijia-uses-an-external-read-only-worker.md),
 [0124](../adr/0124-mijia-writes-require-exact-owner-confirmation.md),
-[0127](../adr/0127-the-app-is-agentherds-own-channel.md) (proposed).
+[0127](../adr/0127-the-app-is-agentherds-own-channel.md).
 
 AgentHerd gives every task one MCP server, `agentherd`. Through it the agent reports progress
 (`herd_report`) and uses any tool of any source the owner has turned on, found through one

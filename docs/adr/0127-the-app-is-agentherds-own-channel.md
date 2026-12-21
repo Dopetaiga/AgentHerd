@@ -1,6 +1,6 @@
 # ADR 0127: The desktop pet works without Feishu
 
-- Status: Proposed
+- Status: Accepted (by the maintainer, 2026-12-21)
 - Date: 2026-12-20
 - Related: [Design D8 and D9](../design/2026-12-18-one-herder-many-devices-design.md),
   [Desktop approvals and app accounts](../design/2026-12-20-desktop-approvals-and-app-accounts.md),
@@ -44,3 +44,4 @@ The app must distinguish a running Herd, a connected bot and a signed-in tool ac
 `lark-cli` setup may still need the bot's app credentials when no app is configured.
 Trusted desktop confirmation and independent tool account setup are follow-up proposals.
 This decision grants no additional approval authority or provider permissions.
+It changes frozen default 4 (who may answer) and 8 (where escalated items go): baseline 0.3.0.

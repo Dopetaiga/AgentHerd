@@ -3,7 +3,7 @@
 Applied ADRs: [0003](../adr/0003-herder-on-pi-agent-core.md), [0004](../adr/0004-electron-app-with-headless-core.md),
 [0005](../adr/0005-channel-abstraction-feishu-first.md), [0010](../adr/0010-typescript-pnpm-monorepo.md),
 [0015](../adr/0015-acp-is-the-only-runtime-protocol.md), [0016](../adr/0016-one-rule-source-exported-to-agents.md),
-[0127](../adr/0127-the-app-is-agentherds-own-channel.md) (proposed).
+[0127](../adr/0127-the-app-is-agentherds-own-channel.md).
 
 ## 1. Layers
 
