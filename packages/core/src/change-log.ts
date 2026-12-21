@@ -2,6 +2,7 @@
 // changeset in `change_log`, in the same transaction as the write, so a copy rebuilt from a base
 // snapshot and the changesets after it equals herd.db. The log stays on this device for now.
 
+import { randomUUID } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
@@ -218,29 +219,39 @@ function ensureBase(db: DatabaseSync, home: string, schema: number, upgraded: bo
  * Writes `<home>/log/base-<seq>.db`, a page image of herd.db (rowids as they are, which the FTS
  * tables point at; `VACUUM INTO` could renumber them), where `<seq>` is the last changeset it
  * holds. Without `serialize` (older Node) no base is written.
+ *
+ * herd.db is read once: another process (the host, `agentherd status`) may commit between any
+ * two reads, so `<seq>` comes from the image's own `change_log`, and the temp file has a name of
+ * its own because two processes may write a base at the same time.
  */
 function writeBase(db: DatabaseSync, home: string, schema: number): void {
   const serialize = serializer(db);
   if (serialize === undefined) return;
-  const last = db.prepare("SELECT COALESCE(MAX(seq), 0) AS seq FROM change_log").get();
-  const seq = Number(last?.seq ?? 0);
-  const file = `log/base-${seq}.db`;
-  const path = join(home, file);
-  const part = `${path}.part`;
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const dir = join(home, "log");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const part = join(dir, `base.${process.pid}.${randomUUID()}.part`);
   try {
     writeFileSync(part, serialize(), { mode: 0o600 });
-    // The image is in WAL mode like herd.db; a base is one plain file.
-    const base = new DatabaseSync(part);
-    base.exec("PRAGMA journal_mode = DELETE");
-    base.close();
-    renameSync(part, path);
+    const image = new DatabaseSync(part);
+    let seq: number;
+    try {
+      // The image is in WAL mode like herd.db; a base is one plain file.
+      image.exec("PRAGMA journal_mode = DELETE");
+      const last = image.prepare("SELECT COALESCE(MAX(seq), 0) AS seq FROM change_log").get();
+      seq = Number(last?.seq ?? 0);
+    } finally {
+      image.close();
+    }
+    const file = `log/base-${seq}.db`;
+    renameSync(part, join(home, file));
+    db.prepare(
+      "INSERT OR REPLACE INTO change_log_bases(seq, schema, file, at) VALUES (?, ?, ?, ?)",
+    ).run(seq, schema, file, new Date().toISOString());
   } finally {
-    rmSync(part, { force: true });
+    for (const f of [part, `${part}-wal`, `${part}-shm`, `${part}-journal`]) {
+      rmSync(f, { force: true });
+    }
   }
-  db.prepare(
-    "INSERT OR REPLACE INTO change_log_bases(seq, schema, file, at) VALUES (?, ?, ?, ?)",
-  ).run(seq, schema, file, new Date().toISOString());
 }
 
 interface TableInfo {

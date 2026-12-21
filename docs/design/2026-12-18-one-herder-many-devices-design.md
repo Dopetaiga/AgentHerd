@@ -381,3 +381,9 @@ Add to `docs/spec/glossary.md` with the first ADR of this work. **Relay** and "w
   ADR 0127 proposed. Implementation pending.
 - 2026-12-20: Added the three-stage desktop approval design. Plan 021 preserves approval
   sources and existing tool grants. Later stages have separate reviews.
+- 2026-12-21: Plan 020 on main's latest, ADR renumbered to 0129. A base written while another
+  process commits was named one changeset too early, so a rebuild replayed that changeset again
+  and stopped on a conflict (seen once in three runs of the old code on a copy of the owner's
+  herd.db). The base now takes its seq from the image's own log, and its temp file has a name of
+  its own. Four runs of the new code with a writer and a process that drops and rewrites the base
+  rebuilt equal. Still pending: a live run with Herder turns on a copied home.

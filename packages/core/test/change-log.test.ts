@@ -1,12 +1,12 @@
 // Plan 020 (ADR 0129): every write to herd.db is kept in `change_log`, and a copy rebuilt from a
 // base snapshot and the log equals herd.db.
 
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Decision, Item } from "@agentherd/protocol";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   compareWithLog,
   type HerderFoldRecord,
@@ -318,6 +318,58 @@ describe("base snapshots (step 4)", () => {
     second.close();
     first.setState("after", 1);
     first.close();
+    expectEqual(home);
+  });
+
+  it("replaces the base at the same seq after an upgrade with no change in between", () => {
+    const home = newHome();
+    open(home).close();
+    const raw = new DatabaseSync(join(home, "herd.db"));
+    // Written around the log, as an upgrade's own writes are: only the new base holds it.
+    raw.exec("INSERT INTO state(key, value_json, updated_at) VALUES ('upgraded', '1', 'now')");
+    raw.exec("UPDATE schema_version SET version = 22");
+    raw.close();
+    open(home).close();
+    expect(bases(home)).toEqual([{ seq: 0, schema: LATEST_SCHEMA_VERSION, file: "log/base-0.db" }]);
+    const file = join(home, "log/base-0.db");
+    checkBase(file);
+    const base = new DatabaseSync(file);
+    expect(base.prepare("SELECT value_json FROM state WHERE key = 'upgraded'").get()).toEqual({
+      value_json: "1",
+    });
+    base.close();
+    expect(readdirSync(join(home, "log"))).toEqual(["base-0.db"]);
+    expectEqual(home);
+  });
+
+  it("names a base after the last change it holds, also when another connection writes meanwhile", () => {
+    const home = newHome();
+    const host = open(home);
+    host.setState("a", 1);
+    rmSync(join(home, "log/base-0.db"));
+    // The host commits after a second store (agentherd status) starts its base and before it
+    // reads herd.db: the image then holds that change too.
+    const proto = DatabaseSync.prototype as DatabaseSync & { serialize(): Uint8Array };
+    const serialize = proto.serialize;
+    const spy = vi.spyOn(proto, "serialize").mockImplementationOnce(function (this: DatabaseSync) {
+      host.setState("between", 2);
+      return serialize.call(this);
+    });
+    try {
+      open(home).close();
+    } finally {
+      spy.mockRestore();
+    }
+    const latest = bases(home).at(-1);
+    if (latest === undefined) throw new Error("no base");
+    const base = new DatabaseSync(join(home, latest.file));
+    const held = Number(base.prepare("SELECT MAX(seq) AS seq FROM change_log").get()?.seq);
+    base.close();
+    expect(latest.seq).toBe(held);
+    expect(latest.file).toBe(`log/base-${held}.db`);
+    host.setState("after", 3);
+    host.close();
+    expect(readdirSync(join(home, "log")).filter((f) => !/^base-\d+\.db$/.test(f))).toEqual([]);
     expectEqual(home);
   });
 });
