@@ -312,32 +312,30 @@ describe("session preparation before work (ADR 0112)", () => {
     expect(logLines(log).some((l) => l.startsWith("prompt "))).toBe(false);
   });
 
+  // Only the reopen should race the short deadline. The initial session must confirm normally.
+  async function savedTask(home: string, log: string) {
+    const first = await boot(home, [
+      zcodeProfile(
+        home,
+        `load_session: true\nset_mode: confirm\nset_mode_delay_ms: 300\n${ONE_TURN}`,
+        log,
+      ),
+    ]);
+    const { taskId, turn } = await first.herd.startTask("zcode", home, "Fix it");
+    await turn;
+    await first.herd.endTask(taskId, "done");
+    await shutDown(first);
+    return taskId;
+  }
+
   it("does not replay or replace when prepareSession times out on a loaded session", async () => {
     const home = mkdtempSync(join(tmpdir(), "agentherd-prepare-"));
     const log = join(home, "load-timeout.log");
-    const profile = zcodeProfile(home, `load_session: true\nset_mode: confirm\n${ONE_TURN}`, log);
-    const scriptPath = join(home, "reopen-script.yaml");
-    writeFileSync(
-      scriptPath,
-      `agent_version: "0.95.1"\nload_session: true\nset_mode: confirm\n${ONE_TURN}`,
-    );
-    // Reuse the wrapper by rewriting its referenced script between initial start and reopen.
-    const wrapperPath = profile.command[1] as string;
-    writeFileSync(
-      wrapperPath,
-      readFileSync(wrapperPath, "utf8").replace(
-        /parseScript\(readFileSync\([^)]+\)\)/,
-        `parseScript(readFileSync(${JSON.stringify(scriptPath)}, "utf8"))`,
-      ),
-    );
-    const { herd, channel } = await boot(home, [profile], { modeConfirmTimeoutMs: 250 });
-    const { taskId, turn } = await herd.startTask("zcode", home, "Fix it");
-    await turn;
-    await herd.endTask(taskId, "done");
-    // Second connection loads the saved session, then hangs during set_mode.
-    writeFileSync(
-      scriptPath,
-      `agent_version: "0.95.1"\nload_session: true\nset_mode: hang\n${ONE_TURN}`,
+    const taskId = await savedTask(home, log);
+    const { herd, channel } = await boot(
+      home,
+      [zcodeProfile(home, `load_session: true\nset_mode: hang\n${ONE_TURN}`, log)],
+      { modeConfirmTimeoutMs: 250 },
     );
     await expect(herd.promptTask(taskId, "go on")).rejects.toThrow(/did not confirm mode "build"/);
     const order = logLines(log);
@@ -382,31 +380,17 @@ describe("session preparation before work (ADR 0112)", () => {
   it("does not replay when prepareSession fails on a replacement session", async () => {
     const home = mkdtempSync(join(tmpdir(), "agentherd-prepare-"));
     const log = join(home, "replace-fail.log");
-    const profile = zcodeProfile(
+    const taskId = await savedTask(home, log);
+    const { herd } = await boot(
       home,
-      `load_session: true\nfail_load: true\nset_mode: confirm\n${ONE_TURN}`,
-      log,
-    );
-    const scriptPath = join(home, "replace-script.yaml");
-    writeFileSync(
-      scriptPath,
-      `agent_version: "0.95.1"\nload_session: true\nfail_load: true\nset_mode: confirm\n${ONE_TURN}`,
-    );
-    const wrapperPath = profile.command[1] as string;
-    writeFileSync(
-      wrapperPath,
-      readFileSync(wrapperPath, "utf8").replace(
-        /parseScript\(readFileSync\([^)]+\)\)/,
-        `parseScript(readFileSync(${JSON.stringify(scriptPath)}, "utf8"))`,
-      ),
-    );
-    const { herd } = await boot(home, [profile], { modeConfirmTimeoutMs: 250 });
-    const { taskId, turn } = await herd.startTask("zcode", home, "Fix it");
-    await turn;
-    await herd.endTask(taskId, "done");
-    writeFileSync(
-      scriptPath,
-      `agent_version: "0.95.1"\nload_session: true\nfail_load: true\nset_mode: silent\n${ONE_TURN}`,
+      [
+        zcodeProfile(
+          home,
+          `load_session: true\nfail_load: true\nset_mode: silent\n${ONE_TURN}`,
+          log,
+        ),
+      ],
+      { modeConfirmTimeoutMs: 250 },
     );
     await expect(herd.promptTask(taskId, "go on")).rejects.toThrow(/did not confirm mode "build"/);
     const order = logLines(log);
