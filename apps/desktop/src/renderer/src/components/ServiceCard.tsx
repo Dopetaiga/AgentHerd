@@ -40,7 +40,10 @@ function clock(at: Date): string {
   return at.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
-/** `testSignal` going up (全部测试 on the list) starts the same test as the card's button. */
+/**
+ * `testSignal` going up (全部测试 on the list) starts the same test as the card's button. A card
+ * added after a press starts no test of its own: each test sends a paid request per model.
+ */
 export function ServiceCard({
   service,
   testSignal = 0,
@@ -67,8 +70,9 @@ export function ServiceCard({
   };
   const runRef = useRef(runTest);
   runRef.current = runTest;
+  const mountedWith = useRef(testSignal);
   useEffect(() => {
-    if (testSignal > 0) void runRef.current();
+    if (testSignal > mountedWith.current) void runRef.current();
   }, [testSignal]);
 
   const remove = async () => {
