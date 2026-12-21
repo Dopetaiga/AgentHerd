@@ -238,10 +238,10 @@ The non-negotiables in `AGENTS.md` hold. What changes or is added:
   optional bot setup, trusted desktop confirmation and independent tool accounts. Only the first
   stage belongs to plan 021. A paired device's signed answer needs its own review.
 
-Plan 021 uses [ADR 0127](../adr/0127-the-app-is-agentherds-own-channel.md). Plan 022 reserves
-0128. The original reservation of 0126 for plan 020 conflicts with
-[Oh My Pi](../adr/0126-oh-my-pi.md) on main. Check main and open pull requests before assigning
-an ADR number.
+Plan 020 uses [ADR 0129](../adr/0129-herd-db-changes-are-kept-in-an-append-only-log.md): its
+original 0126 went to [Oh My Pi](../adr/0126-oh-my-pi.md) on main. Plan 021 uses
+[ADR 0127](../adr/0127-the-app-is-agentherds-own-channel.md). Plan 022 reserves 0128. Check main
+and open pull requests before assigning an ADR number.
 
 ## Roadmap
 
@@ -368,11 +368,28 @@ Add to `docs/spec/glossary.md` with the first ADR of this work. **Relay** and "w
   (`fa5b784`). Every `file:line` in the plans was rechecked against `fa5b784`. ADR numbers changed to
   0126–0128 because main had taken 0121. Plan 021 gained the exact approvals of ADR 0124 (main) and
   the owner-message receipts.
+- 2026-12-18: Plan 020 done on branch `feat/herd-db-change-log`: every herd.db write is kept in `change_log`; bases are page
+  images from `serialize()` (not `sqlite.backup()`, which is async); schema 23 gives `decisions` a
+  primary key. A copy of the owner's real herd.db (11 MB, schema 22) upgraded to 23 with all 902
+  decisions kept and, after 52 writes, rebuilt equal from base and log, under Node 26.7 and Electron's
+  Node 24.21. Still pending: a live run with Herder turns on a copied home. For sync (P1-b): copies
+  match by primary key, but hidden rowids (tables without an INTEGER PRIMARY KEY) and
+  `sqlite_sequence` counters can differ on a rebuilt copy (ADR 0129, Consequences).
 - 2026-12-20: Clarified D8 and D9 for plan 021. Binding the bot keeps tasks running and shares
   only new messages. The app can reopen the pet. Feishu tool access has separate controls.
   ADR 0127 proposed. Implementation pending.
 - 2026-12-20: Added the three-stage desktop approval design. Plan 021 preserves approval
   sources and existing tool grants. Later stages have separate reviews.
+- 2026-12-21: Plan 020 on main's latest, ADR renumbered to 0129. A base written while another
+  process commits was named one changeset too early, so a rebuild replayed that changeset again
+  and stopped on a conflict (seen once in three runs of the old code on a copy of the owner's
+  herd.db). The base now takes its seq from the image's own log, and its temp file has a name of
+  its own. Four runs of the new code with a writer and a process that drops and rewrites the base
+  rebuilt equal. The live run on a copied home (real Feishu, Herder model and Pi; questions, a
+  memory, a task, an approval, a restart) was done before this merge and rebuilt equal after both
+  stops; its log grew to 3.3 MB in 30 minutes, 87 % of it `herder.context` (see PR #254).
 - 2026-12-21: Plan 021 implemented D8 and D9 on one computer. The pet works without Feishu.
   Binding keeps tasks running and shares only new messages and eligible cards. Approval
   sources and tool permissions are unchanged.
+- 2026-12-21: The maintainer accepted ADR 0127; baseline 0.3.0 changes defaults 4 and 8. Fixed
+  two Herds running at once when the owner reconnected while a replacement bot's Herd started.
