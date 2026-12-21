@@ -83,6 +83,8 @@ Without a saved bot binding, the host starts the Herd with `channelId: "app"` an
 `ownerId: "app-owner"`. The pet accepts text and button presses. Local messages have
 `app:` references with 16 random hex digits. Updates use the same reference. Pinning a
 local board does nothing. The local owner ID grants no tool access.
+If the pet receives a reply before the send call returns, the older result must not
+replace the reply or the updated cards.
 
 The owner can bind the bot in Settings while the Herd runs. The host verifies the bot and
 connects it before switching the binding. The current Herder turn, agent sessions, queues

@@ -23,6 +23,34 @@ using System;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+// Track the entire launch, including the utility host, even if a parent exits first.
+public static class SmokeJob {
+    [DllImport("kernel32", SetLastError=true)]
+    public static extern SafeFileHandle CreateJobObjectW(IntPtr attributes, IntPtr name);
+    [DllImport("kernel32", SetLastError=true)]
+    public static extern bool AssignProcessToJobObject(SafeFileHandle job, IntPtr process);
+    [DllImport("kernel32", SetLastError=true)]
+    public static extern bool TerminateJobObject(SafeFileHandle job, uint code);
+    [StructLayout(LayoutKind.Sequential)]
+    struct Accounting {
+        public long User, Kernel, PeriodUser, PeriodKernel;
+        public uint PageFaults, TotalProcesses, ActiveProcesses, TerminatedProcesses;
+    }
+    [DllImport("kernel32", SetLastError=true)]
+    static extern bool QueryInformationJobObject(SafeFileHandle job, int infoClass,
+        out Accounting info, int size, IntPtr returned);
+    public static bool Empty(SafeFileHandle job) {
+        Accounting info;
+        const int JobObjectBasicAccountingInformation = 1;
+        if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation,
+            out info, Marshal.SizeOf(typeof(Accounting)), IntPtr.Zero))
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        return info.ActiveProcesses == 0;
+    }
+}
+
 public static class SmokeWindow {
     delegate bool Visitor(IntPtr window, IntPtr data);
     [DllImport("user32")] static extern bool EnumWindows(Visitor visit, IntPtr data);
@@ -54,13 +82,29 @@ public static class SmokeWindow {
 }
 '@
 
-$tmp = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ('desktop-smoke-' + [guid]::NewGuid()))).FullName
+$tempParent = (Resolve-Path -LiteralPath $env:RUNNER_TEMP).Path
+$name = 'desktop-smoke-' + [guid]::NewGuid()
+$tmp = (New-Item -ItemType Directory -Path (Join-Path $tempParent $name)).FullName
+$job = [SmokeJob]::CreateJobObjectW([IntPtr]::Zero, [IntPtr]::Zero)
+if ($job.IsInvalid) { throw 'Cannot create the desktop smoke job' }
 $app = $null
 try {
     $env:AGENTHERD_HOME = Join-Path $tmp 'herd'
     # Electron stores its Chromium profile under appData, separately from AGENTHERD_HOME.
     $env:APPDATA = (New-Item -ItemType Directory -Path (Join-Path $tmp 'roaming')).FullName
-    $app = Start-Process $env:ComSpec -ArgumentList '/d /c pnpm --filter @agentherd/desktop start' -PassThru -NoNewWindow
+    # Hold the command until the launcher is in the job, so no child can start outside it.
+    $start = [Diagnostics.ProcessStartInfo]::new($env:ComSpec, '/d /q')
+    $start.WorkingDirectory = $repo
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardInput = $true
+    $app = [Diagnostics.Process]::Start($start)
+    if (![SmokeJob]::AssignProcessToJobObject($job, $app.Handle)) {
+        $app.StandardInput.Close()
+        throw 'Cannot track the desktop smoke launcher'
+    }
+    $app.StandardInput.WriteLine('pnpm --filter @agentherd/desktop start')
+    $app.StandardInput.Close()
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $lastProbe = 'No visible AgentHerd main window'
     while ($clock.Elapsed.TotalSeconds -lt 240) {
@@ -76,10 +120,18 @@ try {
     }
     throw "Desktop did not become ready within 240 s: $lastProbe"
 } finally {
-    if ($null -ne $app -and !$app.HasExited) {
-        $app.Kill($true) # Only this launcher and its descendants, including the utility host.
-        if (!$app.WaitForExit(10000)) { throw 'Desktop process tree did not exit' }
+    try {
+        if (![SmokeJob]::TerminateJobObject($job, 1)) { throw 'Cannot stop the desktop smoke job' }
+        $stop = [Diagnostics.Stopwatch]::StartNew()
+        while (![SmokeJob]::Empty($job)) {
+            if ($stop.ElapsedMilliseconds -ge 10000) { throw 'Desktop process tree did not exit' }
+            Start-Sleep -Milliseconds 50
+        }
+    } finally {
+        if ($null -ne $app) { $app.Dispose() }
+        $job.Dispose()
     }
+    if ($tmp -ne (Join-Path $tempParent $name)) { throw 'Unexpected cleanup path' }
     # Windows may hold Chromium files briefly after terminating the tree.
     foreach ($attempt in 1..10) {
         try { Remove-Item -LiteralPath $tmp -Force -Recurse; break }

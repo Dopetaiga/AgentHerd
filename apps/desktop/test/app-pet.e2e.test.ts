@@ -113,9 +113,18 @@ turns:
       fauxAssistantMessage("Hello from the Herder"),
       fauxAssistantMessage("Your note is ready"),
     ]);
-    await herd.setHerder(
-      (port) => new Herder({ host: port, model: faux.getModel(), streamFn: streamSimple }),
-    );
+    let herder!: Herder;
+    await herd.setHerder((port) => {
+      herder = new Herder({ host: port, model: faux.getModel(), streamFn: streamSimple });
+      return herder;
+    });
+    // Deliver the reply event before the older petSay snapshot reaches the renderer.
+    const say = host.petSay.bind(host);
+    host.petSay = async (...args) => {
+      const snapshot = await say(...args);
+      await herder.idle();
+      return snapshot;
+    };
     server = await serveApi(host, socketPath(home));
     const env: NodeJS.ProcessEnv = { ...process.env, AGENTHERD_HOME: home };
     delete env.ELECTRON_RUN_AS_NODE;

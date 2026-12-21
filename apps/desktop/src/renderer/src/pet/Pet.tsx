@@ -868,7 +868,8 @@ export function Pet() {
         text,
         sending.map((d) => d.path),
       );
-      setView(next);
+      // A reply can arrive by event before the older petSay result crosses IPC.
+      setView((current) => (current === view ? next : current));
       setPendingSays((prev) => {
         // With files the stored line reads differently, so it is not waited for.
         const directReply =
