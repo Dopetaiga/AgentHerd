@@ -2,15 +2,8 @@
 // Plugins (ADR 0094): reading a plugin folder, links, the official library, and installing one
 // with a fake download and a fake MCP server.
 
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, normalize } from "node:path";
 import type { SecretStore } from "@agentherd/core";
@@ -268,7 +261,9 @@ function setup(catalog?: unknown) {
       return new Response(new Uint8Array([1, 2, 3]));
     }) as typeof fetch,
     extract: async (_file, dir) => {
-      cpSync(repo, dir, { recursive: true });
+      // fs.cp, not cpSync: on Windows cpSync fails with EIO under a user profile whose name is
+      // not ASCII (a Chinese user name, for one).
+      await cp(repo, dir, { recursive: true });
     },
     client: (server): McpClient => {
       started.push(server);

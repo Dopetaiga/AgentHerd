@@ -1,0 +1,26 @@
+diff --git a/lib/dispatcher/proxy-agent.js b/lib/dispatcher/proxy-agent.js
+index d2a2f23cbff3b8a1b34847b5516239567f796e73..9f115ca6555dbdd782b9dd100e81c9f909b89880 100644
+--- a/lib/dispatcher/proxy-agent.js
++++ b/lib/dispatcher/proxy-agent.js
+@@ -140,8 +140,8 @@ class ProxyAgent extends DispatcherBase {
+           headers: this[kProxyHeaders],
+           connect,
+           factory: agentFactory,
+-          username: opts.username || username,
+-          password: opts.password || password,
++          username: opts.username,
++          password: opts.password,
+           proxyTls: opts.proxyTls,
+           requestTls: opts.requestTls
+         })
+diff --git a/lib/dispatcher/socks5-proxy-agent.js b/lib/dispatcher/socks5-proxy-agent.js
+index 544d3025ea9e06c73b5d1c61c11adcbd51033ed5..7436e63af20cf7f7eaccfbc79a8807d690a76a9d 100644
+--- a/lib/dispatcher/socks5-proxy-agent.js
++++ b/lib/dispatcher/socks5-proxy-agent.js
+@@ -185,5 +185,5 @@ class Socks5ProxyAgent extends DispatcherBase {
+           connect: async (connectOpts, callback) => {
+             try {
+               const url = new URL(origin)
+-              const targetHost = url.hostname
++              const targetHost = url.hostname.startsWith('[') ? url.hostname.slice(1, -1) : url.hostname
+               const targetPort = parseInt(url.port) || (url.protocol === 'https:' ? 443 : 80)

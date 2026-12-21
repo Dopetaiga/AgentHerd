@@ -1758,7 +1758,7 @@ export class Host implements HostApi {
     }
     return {
       entries: memory.list(),
-      deleted: memory.list({ status: "deleted" }).slice(0, MEMORY_DELETED_SHOWN),
+      deleted: memory.recentlyForgotten(MEMORY_DELETED_SHOWN),
       used: {
         profile: memory.used("profile"),
         owner: memory.used("owner"),

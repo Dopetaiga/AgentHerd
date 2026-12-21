@@ -4,7 +4,7 @@ Instructions for coding agents (and humans) who change this repo. This file is t
 `CLAUDE.md` is a short mirror; both carry the same `Policy-Sync` line. Change both in the
 same commit.
 
-Policy-Sync: 2026-12-13.1
+Policy-Sync: 2026-12-20.1
 
 ## 1. Non-negotiable
 
@@ -36,7 +36,7 @@ in your report.
 
 1. `docs/spec/00-baseline.md`, then the spec pages for the area you change.
 2. ADRs listed under "Applied ADRs" at the top of those pages.
-3. The plan you are executing, if any (`plans/`).
+3. The relevant design in `docs/design/` and the plan in `plans/`, if any.
 4. `docs/spec/glossary.md` before you name anything.
 
 ### Docs stay in sync with code
@@ -110,6 +110,7 @@ English speakers can file and review. This is the one exception to "English ever
 | Path | Content |
 | --- | --- |
 | `docs/spec/` | What the product does (numbered pages) |
+| `docs/design/` | How a feature fits together across specs, ADRs and plans |
 | `docs/adr/` | Why it is built this way |
 | `plans/` | Executable implementation plans and their states |
 | `.github/` | Bilingual issue forms and the pull request template |

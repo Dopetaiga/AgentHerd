@@ -5,6 +5,7 @@
 // package when the owner asks. Every fetch checks the publisher's digest (GitHub asset digest, npm
 // integrity). Moving to a newer version is a code change, tested before release.
 
+import { fileURLToPath } from "node:url";
 import {
   type AgentProfile,
   ZCODE_BRIDGE_MIN_VERSION,
@@ -326,6 +327,29 @@ export const AGENTS: AgentDef[] = [
     // runs with no request (openspec/changes/support-qwen-code-acp).
     acpArgs: ["--acp", "--approval-mode", "default"],
     env: {},
+    ownModels: true,
+  },
+  {
+    id: "omp",
+    name: "Oh My Pi",
+    envVar: "AGENTHERD_OMP",
+    systemNames: ["omp"],
+    // OMP 19.4.8 sends shell writes through ACP but denies the write tool locally (ADR 0126).
+    acpArgs: [
+      "--mode",
+      "acp",
+      "--approval-mode",
+      "always-ask",
+      "--config",
+      fileURLToPath(new URL("./omp-mcp.yml", import.meta.url)),
+      "--only-mcp",
+      "agentherd",
+      "--no-tools",
+      "--tools",
+      "read,glob,grep,bash",
+    ],
+    // The default 250 ms can expire before the stdio relay finishes MCP negotiation.
+    env: { OMP_MCP_STARTUP_TIMEOUT_MS: "5000" },
     ownModels: true,
   },
 ];

@@ -92,7 +92,7 @@ export const OWNER_MESSAGES_KEEP = 2048;
 export interface StoreOptions {
   secrets?: Record<string, string>;
   /**
-   * Keep every write in the change log (ADR 0126). On by default; off only for a test that
+   * Keep every write in the change log (ADR 0129). On by default; off only for a test that
    * compares a run with and without it.
    */
   changeLog?: boolean;
@@ -859,7 +859,7 @@ export class Store {
         this.raw.prepare("UPDATE schema_version SET version = ?").run(22);
       }
       if (version < 23) {
-        // The change log records only tables with a primary key (ADR 0126).
+        // The change log records only tables with a primary key (ADR 0129).
         this.addDecisionsKey();
         this.raw.exec(CHANGE_LOG_TABLES_SQL);
         this.raw.prepare("UPDATE schema_version SET version = ?").run(23);

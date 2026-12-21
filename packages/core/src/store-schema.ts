@@ -293,7 +293,7 @@ export const MAILBOX_V19_SQL = MAILBOX_V19_COLUMNS.map(
 ).join("\n");
 
 /**
- * Schema 23: `decisions` with a primary key, so the change log records it (ADR 0126). `id` is the
+ * Schema 23: `decisions` with a primary key, so the change log records it (ADR 0129). `id` is the
  * old rowid, so `ORDER BY rowid` keeps its order.
  */
 export const DECISIONS_COLUMNS =

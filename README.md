@@ -28,7 +28,7 @@ Click the pet in the corner of your screen to tell the Herder what you want. The
 
 ### The Herder on your desktop
 
-- **Click her to talk.** 大肥鱼, Claude 娘, Clawd or one of 14 anime figures sits in a corner of your screen. A click opens the conversation with the Herder, with task cards and approvals right there. Drop a file on her to hand it over.
+- **Click her to talk.** DeepSeek Chibi, Claude Chibi, Clawd or one of 14 anime figures sits in a corner of your screen. A click opens the conversation with the Herder, with task cards and approvals right there. Drop a file on her to hand it over.
 - **See what she is doing.** She reads a book while she thinks and hops when a reply arrives; a small dot above her for each running task shows which one waits for you.
 - **Out of sight, still in the loop.** System notifications, an icon in the menu bar for status, and quiet hours at night.
 - **Shortcuts.** ⇧⌘Space talks to her from any app; ⇧⌘Y twice allows the oldest approval.
@@ -48,7 +48,7 @@ Click the pet in the corner of your screen to tell the Herder what you want. The
 
 ### It watches the world around your work
 
-- **Documents.** Ask the Herder to "write it up" and the task writes Markdown into `~/.agentherd/docs`. The app's 文档 page lays it out like a Feishu document, with folders and pins, and every change is kept in Git.
+- **Documents.** Ask the Herder to "write it up" and the task writes Markdown into `~/.agentherd/docs`. The app's Documents page lays it out like a Feishu document, with folders and pins, and every change is kept in Git.
 - **A mailbox.** "Keep an eye on new issues in openai/codex." A GitHub repository, an RSS feed, a Hacker News search, your own script and timers are looked at by code on their own clock; only new things reach the Herder. What matters now reaches you now; the rest waits for a morning digest.
 - **Your Feishu docs and calendar.** Sign in once with the official lark-cli and tasks read your docs, sheets and calendar and write results as new docs. Changing existing things asks you.
 - **Plugins.** Install Claude Code plugins and Gemini CLI extensions. You see what they run before you install.
@@ -65,10 +65,13 @@ Click the pet in the corner of your screen to tell the Herder what you want. The
 | DeepSeek Harness | Your own DSH desktop app, only when you ask for it | The models you set up in DSH |
 | ZCode | Your own `zcode-acp` bridge (`zcode-acp-server` 0.95.1+), only when you ask for it | The models of your ZCode account |
 | Qwen Code | Your own `qwen` (npm `@qwen-code/qwen-code`), only when you ask for it | The model you set up in Qwen Code |
+| Oh My Pi | Your own `omp`, only when you ask for it | The model you set up in Oh My Pi |
 
-They all speak [Agent Client Protocol](https://agentclientprotocol.com). When a task is eligible for automatic fallback after a first-turn failure, the Herder tries the next model. ZCode and Qwen Code never take over other agents' tasks. If either fails to start or reopen a task, AgentHerd stops instead of sending your work and history to another agent.
+They all speak [Agent Client Protocol](https://agentclientprotocol.com). When a task is eligible for automatic fallback after a first-turn failure, the Herder tries the next model. ZCode, Qwen Code and Oh My Pi never take over other agents' tasks. If one fails to start or reopen a task, AgentHerd stops instead of sending your work and history to another agent.
 
 To use ZCode, sign in to ZCode and install the bridge with `npm install -g zcode-acp-server`. Start with `/run zcode <dir> <task>`, which needs no AgentHerd model service, or name ZCode in a request to a Herder with a configured model. AgentHerd verifies `build` mode and handles the approval requests ZCode forwards. ZCode's built-in reads, including reads outside the workspace, and harmless commands such as `ls` and `echo` were observed to run without asking AgentHerd. See the [ZCode evidence record](openspec/changes/support-zcode-acp/evidence/qualification.md) for the tested setup and limits.
+
+To use Oh My Pi, set up `omp` on your PATH or set `AGENTHERD_OMP` to its executable. Start with `/run omp <dir> <task>` or say `Use Oh My Pi to fix the build`. The profile uses read, glob, grep and bash for local work. File changes use shell commands. Through AgentHerd’s MCP server, Oh My Pi can report progress and use connected tools under the usual approval rules.
 
 To use Qwen Code, set up your account and model in `qwen`. Start with `/run qwen <dir> <task>` or tell the Herder `Use Qwen Code for this task: fix the build` (`Qwen` also works). To continue, reply to the task's notice or tell the Herder `Continue <task ID>`. For an open task, you can start a relay yourself with `/relay <task>`.
 
@@ -117,4 +120,4 @@ Bug fixes (`fix`), documentation (`docs`) and other changes that do not add a fe
 
 AgentHerd is under the [MIT License](LICENSE).
 
-<sub>The Herder's loop is a fork of [Pi](https://github.com/earendil-works/pi)'s agent loop (MIT, [`packages/herder-loop`](packages/herder-loop/UPSTREAM.md)). Its context management uses [acp-kernel](https://github.com/ranxianglei/acp-kernel) from [billion-context](https://github.com/ranxianglei/billion-context) (MIT plus an attribution term), copied into [`packages/context-kernel`](packages/context-kernel/UPSTREAM.md). See [References](docs/references.md). The desktop pet's figures come from community Codex pets: 大肥鱼 and Claude 娘 drawn by ZipZipPipe from [llm-pet](https://github.com/savanna0425/llm-pet), Clawd plus twelve anime figures from [awesome-codex-pet](https://github.com/legeling/awesome-codex-pet), and two pixel figures from [Petdex](https://petdex.dev). They are not under the MIT License and may not be used commercially; the characters belong to their original works. Every figure's maker, terms and link are in the [notice](apps/desktop/src/renderer/src/pet/figures/NOTICE.md).</sub>
+<sub>The Herder's loop is a fork of [Pi](https://github.com/earendil-works/pi)'s agent loop (MIT, [`packages/herder-loop`](packages/herder-loop/UPSTREAM.md)). Its context management uses [acp-kernel](https://github.com/ranxianglei/acp-kernel) from [billion-context](https://github.com/ranxianglei/billion-context) (MIT plus an attribution term), copied into [`packages/context-kernel`](packages/context-kernel/UPSTREAM.md). See [References](docs/references.md). The desktop pet's figures come from community Codex pets: DeepSeek Chibi and Claude Chibi drawn by ZipZipPipe from [llm-pet](https://github.com/savanna0425/llm-pet), Clawd plus twelve anime figures from [awesome-codex-pet](https://github.com/legeling/awesome-codex-pet), and two pixel figures from [Petdex](https://petdex.dev). They are not under the MIT License and may not be used commercially; the characters belong to their original works. Every figure's maker, terms and link are in the [notice](apps/desktop/src/renderer/src/pet/figures/NOTICE.md).</sub>

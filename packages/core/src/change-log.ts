@@ -1,4 +1,4 @@
-// herd.db's change log (ADR 0126): every write to herd.db is also kept as a SQLite session
+// herd.db's change log (ADR 0129): every write to herd.db is also kept as a SQLite session
 // changeset in `change_log`, in the same transaction as the write, so a copy rebuilt from a base
 // snapshot and the changesets after it equals herd.db. The log stays on this device for now.
 
@@ -23,7 +23,7 @@ import {
   type StatementSync,
 } from "node:sqlite";
 
-/** Schema 23 (ADR 0126). Both tables are local to this device and are never replayed. */
+/** Schema 23 (ADR 0129). Both tables are local to this device and are never replayed. */
 export const CHANGE_LOG_TABLES_SQL = `CREATE TABLE IF NOT EXISTS change_log(
   seq INTEGER PRIMARY KEY,
   at TEXT NOT NULL,
@@ -89,7 +89,7 @@ export function herdDb(db: DatabaseSync | HerdDb): HerdDb {
   return db instanceof DatabaseSync ? new PlainDb(db) : db;
 }
 
-/** Keeps every write made through it in `change_log` (ADR 0126). */
+/** Keeps every write made through it in `change_log` (ADR 0129). */
 export class ChangeLog implements HerdDb {
   private readonly db: DatabaseSync;
   private readonly schema: number;

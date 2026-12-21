@@ -373,8 +373,18 @@ describe("pi-acp bridge", () => {
       cleanups.push(() => rmSync(join(spaceDir, ".."), { recursive: true, force: true }));
       mkdirSync(spaceDir, { recursive: true });
       const cmd = join(spaceDir, "mcp server.cmd");
-      writeFileSync(cmd, `@echo off\r\n"${base.command}" "${base.args[0]}" %*\r\n`);
-      const server: StdioMcpServer = { name: "custom", command: cmd, args: [], env: [] };
+      // The batch file stays ASCII, because cmd.exe reads it in the system code page: node and
+      // the script reach it through the environment (same as mock-agent's mcp-call test).
+      writeFileSync(cmd, '@echo off\r\n"%MCP_TEST_NODE%" "%MCP_TEST_SCRIPT%" %*\r\n');
+      const server: StdioMcpServer = {
+        name: "custom",
+        command: cmd,
+        args: [],
+        env: [
+          { name: "MCP_TEST_NODE", value: base.command },
+          { name: "MCP_TEST_SCRIPT", value: base.args[0] ?? "" },
+        ],
+      };
       const { conn, cwd, updates } = await start({
         calls: [{ toolName: "custom_ping", input: { q: "win" } }],
         reply: "{results}",

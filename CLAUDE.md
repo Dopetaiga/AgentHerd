@@ -2,7 +2,7 @@
 
 Short mirror of [AGENTS.md](AGENTS.md). AGENTS.md wins if they differ.
 
-Policy-Sync: 2026-12-13.1
+Policy-Sync: 2026-12-20.1
 
 Non-negotiable:
 
@@ -19,7 +19,8 @@ Non-negotiable:
 
 Defaults:
 
-- Read `docs/spec/00-baseline.md`, the relevant spec pages, their ADRs, the plan, the glossary.
+- Read `docs/spec/00-baseline.md`, the relevant spec pages and ADRs, any related design in
+  `docs/design/` and plan in `plans/`, then the glossary.
 - Same commit: behavior → spec; boundary → ADR; visible behavior → E2E scenario; README → README.zh-CN.
 - TypeScript strict, ESM, Node 22+, files: `pnpm check` warns > 3500 lines, fails > 5000, core without Electron.
 - English everywhere in the repo, except the bilingual templates in `.github/`; reply in the maintainer's language.

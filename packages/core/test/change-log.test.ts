@@ -1,4 +1,4 @@
-// Plan 020 (ADR 0126): every write to herd.db is kept in `change_log`, and a copy rebuilt from a
+// Plan 020 (ADR 0129): every write to herd.db is kept in `change_log`, and a copy rebuilt from a
 // base snapshot and the log equals herd.db.
 
 import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";

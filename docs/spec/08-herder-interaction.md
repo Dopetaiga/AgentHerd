@@ -214,7 +214,9 @@ Code checks (a rejected write is logged to `memory_log` with the reason):
 ### Viewing
 
 - App 「记忆」 page: entries by kind, usage bars for the capped kinds, edit, delete, restore, history,
-  undo a background job.
+  undo a background job. 最近忘掉的 shows the last 20 entries still deleted, most recently
+  forgotten first. The latest removal revision ID sets the order even if the clock moves back.
+  Entries without a removal revision follow, newest update first, then highest row ID.
 - Feishu: `/记忆` lists, `/忘掉 <text>` deletes the best match, `/恢复` undoes the last change.
 
 ## 3. Who is speaking

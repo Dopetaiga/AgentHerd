@@ -101,12 +101,19 @@ Happy uses for its account key); each device also has its own key pair to sign w
 the owner confirms on the paired device. Each device has its own identity and can be revoked alone.
 The first device set up creates the herd.
 
-**D8. The app channel.** The pet and the phone app are AgentHerd's own channel. Feishu becomes
-optional: the Herd starts without it, and when bound it is one more entry.
+**D8. The app channel.** In phase 0 the pet is the only local chat entry. The owner can turn it
+off and bring it back in the desktop app under Settings → Show desktop pet. The Herd keeps running.
+The phone app joins the same channel later.
 
-**D9. One conversation on every entry.** Every view reaches every entry. An answer from any entry
-counts, and the same card closes on the others, as the pet and Feishu do today (ADR 0070). The first
-answer wins; a later one does nothing.
+First run keeps the optional Feishu bot step with a Skip button. The owner can bind the bot
+later in Settings while tasks run. Binding leaves the Herd, agent sessions and pending requests
+in place. The bot handles chat and cards. Feishu under App connections has its own sign-in and
+permissions for tools such as documents and calendars ([ADR 0127](../adr/0127-the-app-is-agentherds-own-channel.md)).
+
+**D9. One conversation across entries.** Feishu receives new messages and eligible cards created
+after binding succeeds. Earlier messages and cards stay local, including later edits to those
+cards. A task already running can send a new report after binding. The first valid answer closes
+a shared card everywhere it appears. Each entry keeps its approval restrictions.
 
 **D10. The Herder knows the device of each message.** A message or press names its device:
 
@@ -114,7 +121,7 @@ answer wins; a later one does nothing.
 - the paths of files dropped on a pet belong to that computer;
 - 打开 opens on that computer.
 
-**D11. One device rings.** Every entry shows a card. Only one device rings (sound and system
+**D11. One device rings.** Each eligible entry shows the card. Only one device rings (sound and system
 notification): the device of the owner's last input, which is a message or a press in AgentHerd.
 When that device is offline (lid closed, network lost), the phone rings. Accepted gap: a computer the
 owner left on and online keeps ringing; the phone still shows the card without ringing. Typing in
@@ -180,10 +187,10 @@ makes replay exactly as row changes (spikes in plan 020).
 1. **The owner, on the phone: "修一下 shop-api 的 401".** The phone takes the turn lock, catches up on
    the log, runs the Herder turn, picks the home Mac (the project is there, D13), sends "start task"
    to the home Mac through the server, appends its changes and releases the lock. The home Mac's
-   workstation starts the task. Progress and the report go into the log; every entry shows them.
+   workstation starts the task. Progress and the report go into the log. Entries show them under D9.
 2. **An approval.** The agent on the home Mac asks for permission. The guard list and rules run on the
-   home Mac first. The item reaches every entry; the device of the last input rings (D11). The owner
-   answers on any device; the answer reaches the home Mac; the first answer wins.
+   home Mac first. The item reaches eligible entries under D9 and rings under D11. The home Mac
+   checks the source and request before accepting the first valid owner decision.
 3. **"明早 7 点叫我".** The Herder turn, wherever it runs, dispatches a phone action to the phone. The
    phone's own safety rules decide.
 4. **Every computer is off.** The phone shows history, runs Herder turns (phase 2) and queues code
@@ -226,22 +233,20 @@ The non-negotiables in `AGENTS.md` hold. What changes or is added:
   Herder turn holder.
 - Later: approvals signed by the answering device and checked by the workstation, so a compromised
   device or server cannot forge the owner's yes (idea from LendHand's v0 draft).
-- **Local input is weaker than a channel answer today.** Items that need a channel approval (ADR
-  0103: WeCom, DingTalk and similar writes) cannot be allowed from the pet
-  (`packages/core/src/inbox.ts:564-569`). The likely reason, not written down: the local API socket
-  is reachable by any process of the owner's user, including the agent whose action waits. Plan 021
-  keeps this rule. A paired device's signed answer is the candidate to count as a channel approval
-  in phase 1; whether the pet should give ordinary approvals is part of that work.
+- **Approval sources.** Plan 021 keeps local input separate from channel approvals
+  (`packages/core/src/inbox.ts:564-569`). The general local API cannot establish a human click.
+  The [desktop approval design](2026-12-20-desktop-approvals-and-app-accounts.md) separates
+  optional bot setup, trusted desktop confirmation and independent tool accounts. Only the first
+  stage belongs to plan 021. A paired device's signed answer needs its own review.
 
-ADR numbers are reserved: 0126 for plan 020, 0127 for plan 021, 0128 for plan 022, whatever order
-they run in. On 2026-12-18, 0119 and 0121 to 0125 were taken on main or by open pull requests
-(#240, #189); 0120 was free but left alone between them.
-Before writing one of these ADRs, check that its number is still free on main and in open pull
-requests.
+Plan 020 uses [ADR 0129](../adr/0129-herd-db-changes-are-kept-in-an-append-only-log.md): its
+original 0126 went to [Oh My Pi](../adr/0126-oh-my-pi.md) on main. Plan 021 uses
+[ADR 0127](../adr/0127-the-app-is-agentherds-own-channel.md). Plan 022 reserves 0128. Check main
+and open pull requests before assigning an ADR number.
 
 ## Roadmap
 
-### Phase 0: on one computer (nothing visible changes, except that Feishu becomes optional)
+### Phase 0: on one computer with an optional Feishu bot
 
 The three plans are independent and can run in any order or in parallel sessions.
 
@@ -370,4 +375,9 @@ Add to `docs/spec/glossary.md` with the first ADR of this work. **Relay** and "w
   decisions kept and, after 52 writes, rebuilt equal from base and log, under Node 26.7 and Electron's
   Node 24.21. Still pending: a live run with Herder turns on a copied home. For sync (P1-b): copies
   match by primary key, but hidden rowids (tables without an INTEGER PRIMARY KEY) and
-  `sqlite_sequence` counters can differ on a rebuilt copy (ADR 0126, Consequences).
+  `sqlite_sequence` counters can differ on a rebuilt copy (ADR 0129, Consequences).
+- 2026-12-20: Clarified D8 and D9 for plan 021. Binding the bot keeps tasks running and shares
+  only new messages. The app can reopen the pet. Feishu tool access has separate controls.
+  ADR 0127 proposed. Implementation pending.
+- 2026-12-20: Added the three-stage desktop approval design. Plan 021 preserves approval
+  sources and existing tool grants. Later stages have separate reviews.

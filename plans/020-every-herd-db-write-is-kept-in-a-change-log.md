@@ -10,7 +10,7 @@
 ## Status
 
 - Milestone: M3 (one Herder on every device; master document
-  [2026-12-18-one-herder-many-devices-design.md](../docs/specs/2026-12-18-one-herder-many-devices-design.md),
+  [2026-12-18-one-herder-many-devices-design.md](../docs/design/2026-12-18-one-herder-many-devices-design.md),
   decisions D3, D14)
 - Size: L
 - Risk: MEDIUM (every write to herd.db goes through the new layer; behavior must not change)
@@ -76,7 +76,7 @@ context engine need no rewrite.
 - A primary key for `decisions` (schema upgrade with the existing pre-upgrade copy).
 - Replay and compare: rebuild a copy from the newest base and the later changesets, compare it
   with herd.db. Unit tests, one E2E run, one manual run on a copy of a real home.
-- ADR 0126 (Proposed) and the storage section of spec 02.
+- ADR 0129 (Proposed) and the storage section of spec 02.
 
 **Out of scope:**
 
@@ -97,16 +97,16 @@ pnpm test
 
 ## Steps
 
-### Step 1: ADR 0126 (Proposed)
+### Step 1: ADR 0129 (Proposed)
 
-Write `docs/adr/0126-herd-db-changes-are-kept-in-an-append-only-log.md` in the ADR 0001 format,
+Write `docs/adr/0129-herd-db-changes-are-kept-in-an-append-only-log.md` in the ADR 0001 format,
 status `Proposed`, and add it to `docs/adr/README.md`. Decision: every change to herd.db is also kept
 as a SQLite session changeset in `change_log`, so a copy can be rebuilt and, later, kept in step on
 another device. Alternatives to record: domain events per table (more meaning, a rewrite of every
 writer, folds and the context engine); triggers that copy rows into a log (no changesets, more SQL
 to keep in step with the schema); copying the whole file (large, no positions to resume from).
 
-**Verify:** `ls docs/adr/0126-*.md && grep -c "0126" docs/adr/README.md` → the file, and `1`.
+**Verify:** `ls docs/adr/0129-*.md && grep -c "0129" docs/adr/README.md` → the file, and `1`.
 
 ### Step 2: The change log layer
 
@@ -227,7 +227,7 @@ equal (record the result in `plans/README.md` as "manual run done" or "pending")
 - [ ] A copy rebuilt from the newest base and the log equals herd.db in the unit tests, the E2E runs
       and the manual run.
 - [ ] The Herder's requests are unchanged on the same scripted run.
-- [ ] ADR 0126 is in the index; spec 02 §5 describes the log.
+- [ ] ADR 0129 is in the index; spec 02 §5 describes the log.
 - [ ] `plans/README.md` state updated.
 
 ## STOP conditions

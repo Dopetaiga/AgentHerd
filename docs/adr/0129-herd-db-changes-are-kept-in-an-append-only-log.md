@@ -1,9 +1,9 @@
-# ADR 0126: herd.db changes are kept in an append-only log
+# ADR 0129: herd.db changes are kept in an append-only log
 
 - Status: Proposed
 - Date: 2026-12-18
 - Related: [plan 020](../../plans/020-every-herd-db-write-is-kept-in-a-change-log.md),
-  [one Herder on every device](../specs/2026-12-18-one-herder-many-devices-design.md) (D3, D14)
+  [one Herder on every device](../design/2026-12-18-one-herder-many-devices-design.md) (D3, D14)
 
 ## Context
 

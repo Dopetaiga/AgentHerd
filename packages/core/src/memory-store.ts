@@ -446,6 +446,22 @@ export class MemoryStore {
       .map(toRow);
   }
 
+  /** Removal IDs follow write order even if the clock moves back. Older rows without one come last. */
+  recentlyForgotten(limit: number): MemoryRow[] {
+    return this.db
+      .prepare(
+        `SELECT ${COLUMNS} FROM memories
+         LEFT JOIN (
+           SELECT memory_id, MAX(id) AS removed FROM memory_revisions
+           WHERE op = 'remove' GROUP BY memory_id
+         ) ON memory_id = memories.id
+         WHERE status = 'deleted'
+         ORDER BY removed DESC NULLS LAST, updated_at DESC, memories.rowid DESC LIMIT ?`,
+      )
+      .all(limit)
+      .map(toRow);
+  }
+
   /** Characters of `abstract` the active entries of a resident kind hold. */
   used(kind: ResidentKind): number {
     return this.list({ kinds: [kind] }).reduce((n, r) => n + r.abstract.length, 0);
