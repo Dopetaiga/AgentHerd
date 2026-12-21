@@ -17,6 +17,7 @@ export const BOARD_DEBOUNCE_MS = 1000;
 
 export interface BoardOptions {
   channel: Channel;
+  sendLocal?: (view: BoardView) => Promise<MessageRef>;
   store: Store;
   clock: Clock;
   /** Current tasks, read when an update is sent. */
@@ -54,6 +55,7 @@ export function boardView(tasks: readonly Task[], now: Date = new Date()): Board
 export class Board {
   private ref: MessageRef | undefined;
   private timer: Timer | undefined;
+  private scheduledLocally = false;
   private running: Promise<void> = Promise.resolve();
   private readonly opts: BoardOptions;
 
@@ -65,6 +67,7 @@ export class Board {
   changed(): void {
     this.opts.onChange?.();
     if (this.timer !== undefined) return;
+    this.scheduledLocally = this.opts.channel.id === "app";
     this.timer = this.opts.clock.after(this.opts.debounceMs ?? BOARD_DEBOUNCE_MS, () => {
       this.timer = undefined;
       void this.flush();
@@ -78,26 +81,41 @@ export class Board {
   flush(resend = false): Promise<void> {
     this.opts.onChange?.();
     this.timer?.cancel();
+    const local = this.opts.channel.id === "app" || (!resend && this.scheduledLocally);
+    this.scheduledLocally = false;
     this.timer = undefined;
-    this.running = this.running.then(() => this.send(resend));
+    this.running = this.running.then(() => this.send(resend, local));
     return this.running;
   }
 
   stop(): void {
     this.timer?.cancel();
+    this.scheduledLocally = false;
     this.timer = undefined;
   }
 
-  private async send(resend: boolean): Promise<void> {
+  private async send(resend: boolean, local: boolean): Promise<void> {
     const view = boardView(this.opts.tasks(), this.opts.clock.now());
     const { channel, store } = this.opts;
     try {
-      if (this.ref === undefined || resend) {
-        this.ref = await channel.send(view);
+      const previous = resend ? undefined : this.ref;
+      const localBoard = previous ? previous.channelId === "app" : local;
+      if (!localBoard) {
+        for (const row of view.rows) {
+          if (store.localReport(row.taskId)) row.lastReport = "";
+        }
+      }
+      if (!previous) {
+        if (local && channel.id !== "app") {
+          if (!this.opts.sendLocal) throw new Error("The app channel is unavailable");
+          this.ref = await this.opts.sendLocal(view);
+        } else {
+          this.ref = await channel.send(view);
+        }
         await channel.pin(this.ref);
         store.audit("board.sent", { rows: view.rows.length });
       } else {
-        await channel.update(this.ref, view);
+        await channel.update(previous, view);
       }
     } catch (error) {
       store.audit("board.error", { message: (error as Error).message });

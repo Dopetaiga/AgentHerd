@@ -222,10 +222,10 @@ export function applyModels(models: ModelsView | undefined): void {
   if (models !== undefined) useApp.setState({ models });
 }
 
-/** True when setup is not finished: no Feishu binding or no Herder model. */
+/** Wait for the initial load. Only the Herder model is required. */
 export function needsOnboarding(status: HostStatus | undefined, models: ModelsView | undefined) {
   if (status === undefined || models === undefined) return false;
-  return !status.channel.bound || models.roles.herder === undefined;
+  return models.roles.herder === undefined;
 }
 
 function applyEvent(event: HostEvent): void {

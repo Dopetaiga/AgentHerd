@@ -182,7 +182,7 @@ export function MyConnectionsView({
                   <Plug size={20} strokeWidth={1.5} className="text-ink-muted" />
                   <p className="font-medium text-ink text-md">还没有已启用的连接</p>
                   <p className="text-ink-muted text-xs">
-                    前往「发现与扩展」连接飞书、小红书、Obsidian、Notion 或安装插件。
+                    前往「发现与扩展」连接飞书工具、小红书、Obsidian、Notion 或安装插件。
                   </p>
                 </div>
               )}

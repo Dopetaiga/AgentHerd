@@ -81,9 +81,7 @@ function ApprovalCard({ item, pet }: { item: ItemSummary; pet: PetView | undefin
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
         <span className="text-[11px] text-ink-muted">
-          {live !== undefined
-            ? "在这里点按钮与在飞书或桌宠卡片上操作完全同步"
-            : "请在飞书或桌宠卡片里批准或拒绝"}
+          {live !== undefined ? "处理结果会同步到对应的审批卡片" : "请在对应的审批卡片上处理"}
         </span>
         {live !== undefined && (
           <div className="flex flex-wrap items-center gap-1.5">

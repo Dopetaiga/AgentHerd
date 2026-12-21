@@ -4,7 +4,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "../store";
-import { canReconnect, channelErrorLabel } from "./labels";
+import { canReconnect, channelErrorLabel, statusWarning } from "./labels";
 import { ReconnectButton } from "./ReconnectButton";
 import { Button, Dot } from "./ui";
 
@@ -13,7 +13,8 @@ const LINE =
 
 export function SidebarStatus() {
   const hostConnected = useApp((s) => s.connected);
-  const channel = useApp((s) => s.status?.channel);
+  const status = useApp((s) => s.status);
+  const channel = status?.channel;
   const setPage = useApp((s) => s.setPage);
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -47,9 +48,8 @@ export function SidebarStatus() {
     );
   }
 
-  // Connected is the normal state; the sidebar stays quiet about it.
-  if (channel?.connected) return null;
-  const tone = retry ? "red" : channel?.bound ? "amber" : "gray";
+  const warning = status && statusWarning(status);
+  if (!warning) return null;
   return (
     <div ref={root} className="relative mt-auto px-1.5 py-2.5">
       {showPopover && (
@@ -84,8 +84,8 @@ export function SidebarStatus() {
         onClick={() => (retry ? setOpen(!open) : setPage("settings"))}
         className={`${LINE} hover:bg-hover hover:text-ink`}
       >
-        <Dot tone={tone} />
-        飞书未连接
+        <Dot tone={retry ? "red" : "amber"} />
+        {warning}
       </button>
     </div>
   );

@@ -281,12 +281,14 @@ describe("FeishuChannel images", () => {
     payload: unknown,
     download: FeishuApi["downloadImage"],
     downloadFile: FeishuApi["downloadFile"] = async () => ({ data: new Uint8Array() }),
+    active = () => true,
   ) {
     let onMessage: ((p: unknown) => Promise<void>) | null = null;
     const got: Inbound[] = [];
     const channel = new FeishuChannel({
       getSecret: async () => "s",
       saveSecret: async () => {},
+      active,
       createApi: () => ({
         connect: async (h) => {
           onMessage = h.onMessage;
@@ -318,6 +320,21 @@ describe("FeishuChannel images", () => {
       content: JSON.stringify({ image_key: "img_9" }),
     },
   };
+
+  it("ignores incoming attachments before the bot is active", async () => {
+    let downloaded = false;
+    const got = await receive(
+      image,
+      async () => {
+        downloaded = true;
+        return { data: PNG };
+      },
+      undefined,
+      () => false,
+    );
+    expect(downloaded).toBe(false);
+    expect(got).toEqual([]);
+  });
 
   it("downloads the image of a message and passes it on", async () => {
     const asked: string[] = [];

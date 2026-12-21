@@ -1,8 +1,8 @@
 # One Herder on every device: a phone app, more computers, a sync server
 
-- Status: Design agreed in discussion with the maintainer on 2026-12-18. Not built. It replaces the
-  first draft of the same day, which put the Herder on one fixed "home" computer (rejected, see
-  §Rejected).
+- Status: Design agreed in discussion with the maintainer on 2026-12-18. Plan 021 is complete on
+  one computer. Multi-device support is pending. This design replaces the first draft of the same
+  day, which put the Herder on one fixed "home" computer (see §Rejected).
 - Related: ADR [0005](../adr/0005-channel-abstraction-feishu-first.md),
   [0012](../adr/0012-channel-is-the-only-decision-surface.md),
   [0018](../adr/0018-one-herder-as-secretary-separate-approvals.md),
@@ -44,9 +44,8 @@ The maintainer's words (2026-12-18):
 
 - One computer runs everything in one host process: the Herder, inbox, outbox, tasks and herd.db
   (spec 02 §2).
-- The owner reaches it through the desktop pet or Feishu. Without a Feishu binding the Herd does not
-  start (`packages/host/src/host.ts:1210`), and the pet refuses a message or a press
-  (`packages/host/src/pet.ts:497`).
+- The pet is the local chat entry. The owner can bind Feishu later without interrupting tasks
+  or sharing earlier messages (D8 and D9).
 
 ## Decisions
 
@@ -253,7 +252,7 @@ The three plans are independent and can run in any order or in parallel sessions
 | Plan | Outcome | State |
 | --- | --- | --- |
 | [020](../../plans/020-every-herd-db-write-is-kept-in-a-change-log.md) | Every write to herd.db is kept in an append-only change log; a copy rebuilt from the log equals herd.db | written |
-| [021](../../plans/021-the-herd-runs-without-feishu.md) | The Herd runs without Feishu; the pet is AgentHerd's own channel; Feishu is one more entry when bound | written |
+| [021](../../plans/021-the-herd-runs-without-feishu.md) | The Herd runs without Feishu; the pet is AgentHerd's own channel; Feishu is one more entry when bound | done |
 | [022](../../plans/022-the-host-has-a-herder-part-and-a-workstation-part.md) | Inside one process, the host has a Herder part and a workstation part with one typed interface between them | written |
 
 ### Phase 1: computers through the server (needs all of phase 0)
@@ -389,3 +388,8 @@ Add to `docs/spec/glossary.md` with the first ADR of this work. **Relay** and "w
   rebuilt equal. The live run on a copied home (real Feishu, Herder model and Pi; questions, a
   memory, a task, an approval, a restart) was done before this merge and rebuilt equal after both
   stops; its log grew to 3.3 MB in 30 minutes, 87 % of it `herder.context` (see PR #254).
+- 2026-12-21: Plan 021 implemented D8 and D9 on one computer. The pet works without Feishu.
+  Binding keeps tasks running and shares only new messages and eligible cards. Approval
+  sources and tool permissions are unchanged.
+- 2026-12-21: The maintainer accepted ADR 0127; baseline 0.3.0 changes defaults 4 and 8. Fixed
+  two Herds running at once when the owner reconnected while a replacement bot's Herd started.

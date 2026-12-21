@@ -1,6 +1,6 @@
 // Chinese labels and small formatters shared by pages.
 
-import type { SetupPhase } from "@agentherd/host/api";
+import type { HostStatus, SetupPhase } from "@agentherd/host/api";
 import type { ItemSummary, Stage } from "../store";
 import type { Tone } from "./ui";
 
@@ -121,6 +121,13 @@ export function channelErrorLabel(error: string): string {
   if (/ENOTFOUND|ECONNREFUSED|ETIMEDOUT|ECONNRESET/.test(error))
     return "连不上飞书，检查一下网络后点「重新连接」。";
   return error;
+}
+
+/** The sidebar stays quiet about a running Herd and an optional, unbound bot. */
+export function statusWarning(status: Pick<HostStatus, "herd" | "channel">): string | undefined {
+  const { channel, herd } = status;
+  if (channel.bound && !channel.connected) return "飞书未连接";
+  return herd?.running === false ? "主管还没启动" : undefined;
 }
 
 /** The channel is bound but could not connect, and the host says why: the owner can retry. */

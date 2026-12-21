@@ -4,7 +4,7 @@
 
 [English](README.md) · 简体中文
 
-[![macOS | Windows](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-111)](docs/spec/02-architecture.md) [![Feishu / Lark](https://img.shields.io/badge/chat-Feishu%20%2F%20Lark-3370ff)](docs/spec/05-channels.md) [![ACP](https://img.shields.io/badge/protocol-ACP-6b5bd6)](https://agentclientprotocol.com) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)<br>
+[![macOS | Windows](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-111)](docs/spec/02-architecture.md) [![Desktop pet · Feishu / Lark optional](https://img.shields.io/badge/chat-desktop%20pet%20%2B%20optional%20Feishu%20%2F%20Lark-3370ff)](docs/spec/05-channels.md) [![ACP](https://img.shields.io/badge/protocol-ACP-6b5bd6)](https://agentclientprotocol.com) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)<br>
 [![agent: Pi](https://img.shields.io/badge/agent-Pi-444)](https://github.com/earendil-works/pi) [![agent: Codex](https://img.shields.io/badge/agent-Codex-444)](https://github.com/openai/codex) [![agent: Claude Code](https://img.shields.io/badge/agent-Claude%20Code-444)](https://github.com/anthropics/claude-code) [![agent: Antigravity](https://img.shields.io/badge/agent-Antigravity-444)](https://antigravity.google) [![agent: ZCode](https://img.shields.io/badge/agent-ZCode-444)](https://github.com/william0wang/zcode-acp)
 
 [一个例子](#一个例子) · [能做什么](#能做什么) · [支持的 Agent](#支持的-agent) · [开始使用](#开始使用) · [文档](#文档) · [参与贡献](#参与贡献)
@@ -31,13 +31,13 @@ AgentHerd 是一个桌面 App，让 Pi、Codex、Claude Code、Antigravity 和 Z
 - **点她就能说话。** 大肥鱼、Claude 娘、Clawd 或另外 14 个动漫形象浮在桌面一角。点一下就是和主管的对话，任务卡、要你同意的事都在里面；文件拖到她身上，就交给主管处理。
 - **看她就知道在干什么。** 她在想时捧着书、头上冒「…」，回复到了会跳一下；头顶每个在跑的任务一个小圆点，哪个在等你一眼就看得出。
 - **不在眼前也知道。** 有事会弹系统通知，菜单栏的图标能看状态，晚上可以设免打扰。
-- **快捷键。** 在任何应用里按 ⇧⌘空格 直接跟她说话，按两下 ⇧⌘Y 同意最早那件等你的事。
+- **快捷键。** 在任何应用里按 ⇧⌘空格 直接跟她说话，按两下 ⇧⌘Y，批准最早一条可在桌宠处理的普通请求。
 
 ### 派活和跟进
 
 - **主管替你盯着。** 它挑合适的 Agent 和模型，盯进度，任务卡住了会发现，做完用自己的话告诉你。
 - **任务能接着做。** 每个任务在项目的副本里干活，做完也保留，过几天还能接着说。
-- **人不在电脑前也行。** 主管也在飞书里，桌宠里的对话和卡片飞书里都有，在手机上一样能派活、点同意。
+- **人不在电脑前也行。** 随时可以在「设置」里绑定飞书或 Lark 机器人，正在跑的任务不会中断。绑定后，你可以在手机上派活，接收新消息、任务报告和审批卡片。之前的消息和卡片留在电脑上。
 - **做了什么都看得到。** App 里能看到每个任务的完整对话、主管每一步的理由，以及每次请求用了多少 token、花了多少钱。
 
 ### 只在必须时问你
@@ -50,7 +50,7 @@ AgentHerd 是一个桌面 App，让 Pi、Codex、Claude Code、Antigravity 和 Z
 
 - **文档。** 让主管把结果「写成一篇文档」，任务就写成 Markdown 放在 `~/.agentherd/docs`。App 的「文档」页像飞书文档那样排版，能分文件夹、置顶，每次改动都用 Git 留版本。
 - **信箱。** 比如「盯一下 openai/codex 的新 issue」。GitHub 仓库、RSS、Hacker News 搜索、你自己写的脚本，还有定时的事，都由代码按时去看，有新东西才交给主管。要紧的马上告诉你，其余的留到早上汇总。
-- **飞书文档和日程。** 用官方 lark-cli 登录一次，任务就能读你的文档、表格和日程，结果写成新文档；改已有的东西会先问你。
+- **飞书文档和日程。** 在「应用连接 → 飞书工具」单独登录并按需授权，任务就能读取文档、表格和日历，把结果写成新文档。绑定机器人不会授予工具权限，退出工具登录也不会断开机器人。
 - **插件。** 能装 Claude Code 插件和 Gemini CLI 扩展。装之前先给你看它会运行什么。
 - **记忆。** 主管记得怎么称呼你、你是做什么的、你的项目，也记得你纠正过它的地方。在「记忆」页能看能改。
 
@@ -77,7 +77,7 @@ AgentHerd 是一个桌面 App，让 Pi、Codex、Claude Code、Antigravity 和 Z
 
 ## 开始使用
 
-需要 macOS 或 Windows、Node 22.18+、pnpm，以及一个飞书（或 Lark）账号。
+桌面端需要 macOS 或 Windows、Node 22.18+ 和 pnpm。没有飞书或 Lark 账号也能用。
 
 ```bash
 pnpm install
@@ -85,7 +85,9 @@ pnpm --filter @agentherd/desktop fetch-agents   # 从源码运行时，下载 Pi
 pnpm --filter @agentherd/desktop start
 ```
 
-第一次打开会一步步带你：告诉主管怎么称呼你、选形象、扫码接飞书、加模型服务和 Key（电脑上 Claude Code、Codex、CC Switch 等已经配好的会自动找出来，点一下就能加；也可以用 ChatGPT、Claude、Copilot 等订阅账号登录）、给主管选模型。然后点一下桌宠，跟主管说要做什么就行。
+第一次打开时，告诉主管怎么称呼你，选好形象。到「飞书机器人」这一步，可以点「跳过绑定」。接下来添加模型服务，给主管选模型。可以导入 Claude Code、Codex 或 CC Switch 里的配置，也可以用 ChatGPT、Claude 或 Copilot 等订阅账号登录。
+
+点一下桌宠就能跟主管聊天、处理普通审批。有些操作仍需在已绑定的聊天应用里确认。关掉桌宠后，任务会继续跑。在「设置」里重新打开「显示桌宠」，就能接着聊。
 
 <details>
 <summary>Windows、打包、开发和命令行</summary>
@@ -93,7 +95,7 @@ pnpm --filter @agentherd/desktop start
 - **Windows：** 在 PowerShell 里运行同样的命令。关掉窗口后 AgentHerd 收进系统托盘，保持连接；彻底退出要右键托盘图标。暂时没有 Windows 安装包。
 - **macOS 打包：** `pnpm --filter @agentherd/desktop package:mac` 打出 `AgentHerd.app` 和 `.dmg`（暂未签名）。打包版自带 Pi 和 Codex。
 - **开发界面：** `pnpm --filter @agentherd/desktop dev` 热重载。
-- **不用 App，用命令行：**
+- **只用命令行。** 下面的示例通过飞书或 Lark 机器人聊天。如果已经绑定，或只想启动本机服务，可以跳过第一条命令。单独用 `run` 跑任务仍需绑定机器人。
 
 ```bash
 node packages/cli/bin/agentherd.ts setup feishu                                # 用飞书扫码

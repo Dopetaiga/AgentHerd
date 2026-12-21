@@ -1,29 +1,35 @@
 // One-scan Feishu binding: start, show the QR code, follow the phases, cancel or retry.
 // `useFeishuSetup` holds the flow; `FeishuSetup` is its card, `FeishuQr` the QR frame both use.
 
+import type { SetupState } from "@agentherd/host/api";
 import { Check, Loader2, QrCode, RotateCcw, X } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { call, useApp } from "../store";
 import { SETUP_PHASE_LABEL } from "./labels";
 import { Button } from "./ui";
 
+async function startFeishuSetup() {
+  const previous = useApp.getState().setup;
+  // Let Skip cancel even before the host sends the first setup event.
+  const starting: SetupState = { phase: "starting" };
+  useApp.setState({ setup: starting });
+  const next = await call((h) => h.setupFeishu());
+  // Never overwrite a newer event, a cancellation or a retry with a late reply.
+  if (useApp.getState().setup === starting) useApp.setState({ setup: next ?? previous });
+}
+
+async function cancelFeishuSetup() {
+  const previous = useApp.getState().setup;
+  const next = await call((h) => h.cancelSetup());
+  if (next === undefined) return false;
+  if (useApp.getState().setup === previous) useApp.setState({ setup: next });
+  return true;
+}
+
 export function useFeishuSetup() {
   const setup = useApp((s) => s.setup);
   const channel = useApp((s) => s.status?.channel);
-  const [busy, setBusy] = useState(false);
   const phase = setup?.phase ?? "idle";
-
-  const start = async () => {
-    setBusy(true);
-    const next = await call((h) => h.setupFeishu());
-    if (next !== undefined) useApp.setState({ setup: next });
-    setBusy(false);
-  };
-  const cancel = async () => {
-    const next = await call((h) => h.cancelSetup());
-    if (next !== undefined) useApp.setState({ setup: next });
-  };
-
   const running =
     phase === "starting" ||
     phase === "waiting-scan" ||
@@ -32,7 +38,23 @@ export function useFeishuSetup() {
   /** Bound, and no new binding is under way. */
   const bound =
     phase === "connected" || (!running && phase !== "failed" && channel?.bound === true);
-  return { setup, channel, phase, busy, running, bound, start, cancel };
+  const live = useRef(running);
+  live.current = running;
+  useEffect(
+    () => () => {
+      if (live.current) void cancelFeishuSetup();
+    },
+    [],
+  );
+  return {
+    setup,
+    channel,
+    phase,
+    running,
+    bound,
+    start: startFeishuSetup,
+    cancel: cancelFeishuSetup,
+  };
 }
 
 export type FeishuFlow = ReturnType<typeof useFeishuSetup>;
@@ -103,10 +125,8 @@ export function Mark({ className, children }: { className: string; children: Rea
  */
 export function FeishuSetup({ autoStart = false }: { autoStart?: boolean }) {
   const flow = useFeishuSetup();
-  const { setup, channel, phase, busy, running, start, cancel } = flow;
+  const { setup, channel, phase, running, start, cancel } = flow;
   const started = useRef(false);
-  const live = useRef(running);
-  live.current = running;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs once, when the card opens
   useEffect(() => {
@@ -115,18 +135,10 @@ export function FeishuSetup({ autoStart = false }: { autoStart?: boolean }) {
       void start();
     }
   }, []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once, when the card closes
-  useEffect(
-    () => () => {
-      if (autoStart && live.current) void cancel();
-    },
-    [],
-  );
-
-  if (flow.bound && !(autoStart && (busy || phase === "idle"))) {
+  if (flow.bound && !(autoStart && phase === "idle")) {
     return (
       <Notice
-        title="飞书已绑定"
+        title="飞书机器人已绑定"
         mark={
           <Mark className="bg-success-soft text-success-text">
             <Check size={22} />
@@ -136,7 +148,7 @@ export function FeishuSetup({ autoStart = false }: { autoStart?: boolean }) {
         <div className="text-ink-muted">
           {channel?.appId !== undefined ? `应用 ${channel.appId}` : "AgentHerd 会在飞书里找你"}
         </div>
-        <Button variant="ghost" onClick={start} disabled={busy}>
+        <Button variant="ghost" onClick={start}>
           <RotateCcw size={13} /> 重新绑定
         </Button>
       </Notice>
@@ -156,14 +168,14 @@ export function FeishuSetup({ autoStart = false }: { autoStart?: boolean }) {
         {setup?.error !== undefined && (
           <div className="selectable max-w-md text-danger-text">{setup.error}</div>
         )}
-        <Button variant="primary" onClick={start} disabled={busy}>
+        <Button variant="primary" onClick={start}>
           <RotateCcw size={13} /> 重试
         </Button>
       </Notice>
     );
   }
 
-  if (!running && !(autoStart && busy)) {
+  if (!running) {
     return (
       <Notice
         title="用飞书扫一次码"
@@ -174,10 +186,10 @@ export function FeishuSetup({ autoStart = false }: { autoStart?: boolean }) {
         }
       >
         <div className="max-w-sm text-ink-muted leading-5">
-          AgentHerd 会自动创建一个机器人。之后任务进度和需要你批准的请求都会发到飞书。
+          绑定后只同步新消息，正在运行的任务会继续。
         </div>
-        <Button variant="primary" onClick={start} disabled={busy}>
-          {busy && <Loader2 size={13} className="animate-spin" />}开始绑定
+        <Button variant="primary" onClick={start}>
+          开始绑定
         </Button>
       </Notice>
     );

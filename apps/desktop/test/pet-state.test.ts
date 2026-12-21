@@ -1,5 +1,6 @@
 import type { PetCard, PetView, TasksView } from "@agentherd/host/api";
 import { describe, expect, it } from "vitest";
+import { statusWarning } from "../src/renderer/src/components/labels";
 import {
   DOUBLE_CLICK_MS,
   EMPTY_PAT,
@@ -523,10 +524,19 @@ describe("the conversation's new look (ADR 0073)", () => {
     expect(eventOf("没有冒号的一行")).toEqual({ text: "没有冒号的一行" });
   });
 
+  it("warns only about a stopped Herd or a disconnected bound bot", () => {
+    const herd = { running: true };
+    const channel = { bound: false, connected: false };
+    expect(statusWarning({ herd, channel })).toBeUndefined();
+    expect(statusWarning({ herd: { running: false }, channel })).toBe("主管还没启动");
+    expect(statusWarning({ herd, channel: { bound: true, connected: false } })).toBe("飞书未连接");
+    expect(statusWarning({ herd, channel: { bound: true, connected: true } })).toBeUndefined();
+  });
+
   it("says how AgentHerd is doing under 主管, and names models short", () => {
-    expect(statusOf(false, 2)).toBe("还没连上飞书");
-    expect(statusOf(true, 0)).toBe("飞书已连接");
-    expect(statusOf(true, 2)).toBe("飞书已连接 · 2 个任务在跑");
+    expect(statusOf(false, 2)).toBe("主管还没启动");
+    expect(statusOf(true, 0)).toBe("运行中");
+    expect(statusOf(true, 2)).toBe("运行中 · 2 个任务在跑");
     expect(modelName("deepseek/deepseek-flash")).toBe("deepseek-flash");
     expect(modelName(undefined)).toBeUndefined();
   });

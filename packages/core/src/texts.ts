@@ -224,7 +224,11 @@ export interface CoreTexts {
   taskPublishFailed(reason: "identity" | "git"): string;
   /** A card with several approvals. */
   manyWaiting(n: number): string;
+  requestCount(n: number): string;
+  localConfirmation: string;
+  chooseByItem: string;
   manyHint: string;
+  pickApprovalCard: string;
   allowAll: string;
   skipAll: string;
   allClosed: string;
@@ -457,7 +461,11 @@ const zh: CoreTexts = {
       ? "发布失败。请在仓库中配置 Git 的 user.name 和 user.email。"
       : "发布失败。请检查 Git 配置和远端连接。",
   manyWaiting: (n) => `${n} 个请求等你批`,
+  requestCount: (n) => `${n} 个请求`,
+  localConfirmation: "这项操作需要额外确认，无法在这里批准。你可以拒绝或选择「先不管」。",
+  chooseByItem: "请逐项选择可用的操作。",
   manyHint: "可以一个个点，也可以直接回「都批」或「批 1、3」。",
+  pickApprovalCard: "有多张待审批的卡片，请在对应卡片上点选。",
   allowAll: "全部批准",
   skipAll: "都先不管",
   allClosed: "都处理完了",
@@ -691,7 +699,12 @@ const en: CoreTexts = {
       ? "Publish failed. Set Git user.name and user.email in your repository."
       : "Publish failed. Check Git configuration and the remote connection.",
   manyWaiting: (n) => `${n} requests waiting for you`,
+  requestCount: (n) => `${n} requests`,
+  localConfirmation:
+    'This action needs extra confirmation and cannot be approved here. You can deny it or choose "Not now".',
+  chooseByItem: "Choose an available action for each request.",
   manyHint: 'Tap each one, or reply "allow all" or "allow 1, 3".',
+  pickApprovalCard: "Several approval cards are open. Please choose on the card itself.",
   allowAll: "Allow all",
   skipAll: "None now",
   allClosed: "All handled",

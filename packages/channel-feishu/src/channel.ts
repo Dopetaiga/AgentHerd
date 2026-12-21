@@ -137,6 +137,9 @@ function openMessageId(payload: unknown): string | null {
 }
 
 export interface FeishuChannelOptions {
+  /** Only for a new binding. Do not download or act on events during setup. */
+  signal?: AbortSignal;
+  active?: () => boolean;
   /** Looks up the App Secret for an App ID (keychain, safeStorage, …). */
   getSecret(appId: string): Promise<string>;
   /** Stores the App Secret after setup. The binding never holds it. */
@@ -220,7 +223,7 @@ export class FeishuChannel implements Channel {
     const brand: Brand = binding.data.brand === "lark" ? "lark" : "feishu";
     const appSecret = await this.opts.getSecret(appId);
     this.ownerId = binding.ownerId;
-    const api = (this.opts.createApi ?? sdkApi)({ appId, appSecret, brand });
+    const api = (this.opts.createApi ?? sdkApi)({ appId, appSecret, brand }, this.opts.signal);
     const deliver = async (inbound: Inbound | null) => {
       if (inbound === null) return;
       try {
@@ -229,13 +232,20 @@ export class FeishuChannel implements Channel {
         this.opts.onError?.(error as Error);
       }
     };
-    await api.connect({
-      onMessage: async (payload) => {
-        const message = parseFeishuMessage(payload);
-        if (message !== null) await deliver(await this.withImages(api, message));
-      },
-      onCardAction: async (payload) => this.onCardAction(payload, deliver),
-    });
+    try {
+      await api.connect({
+        onMessage: async (payload) => {
+          if (this.opts.active?.() === false) return;
+          const message = parseFeishuMessage(payload);
+          if (message !== null) await deliver(await this.withImages(api, message));
+        },
+        onCardAction: async (payload) =>
+          this.opts.active?.() === false ? {} : this.onCardAction(payload, deliver),
+      });
+    } catch (error) {
+      await api.close().catch(() => {});
+      throw error;
+    }
     this.api = api;
   }
 

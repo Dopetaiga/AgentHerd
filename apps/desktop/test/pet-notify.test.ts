@@ -1,4 +1,10 @@
-import type { PetCard, PetPending, PetView, TasksView } from "@agentherd/host/api";
+import {
+  DEFAULT_PET,
+  type PetCard,
+  type PetPending,
+  type PetView,
+  type TasksView,
+} from "@agentherd/host/api";
 import { describe, expect, it } from "vitest";
 import {
   clockOfEnd,
@@ -157,17 +163,10 @@ describe("what is worth a notification (ADR 0079)", () => {
 describe("the menu bar (ADR 0079)", () => {
   it("says how AgentHerd is doing", () => {
     const now = at("23:00");
-    const pet = {
-      on: true,
-      figure: "deepseek" as const,
-      notify: true,
-      sound: true,
-      quietHours: "22:00-08:00",
-      quietUntil: "",
-    };
+    const pet = { ...DEFAULT_PET, quietHours: "22:00-08:00" };
     const m = menuBarModel({
       connected: true,
-      status: { channel: "feishu", pet } as never,
+      status: { herd: { running: true }, pet },
       tasks: [task("a", "working"), task("b", "needs-owner"), task("c", "done")],
       view: view([approval]),
       now,
@@ -184,7 +183,16 @@ describe("the menu bar (ADR 0079)", () => {
     expect(
       menuBarModel({ connected: true, tasks: [], view: { ...view(), connected: false }, now })
         .status,
-    ).toBe("还没连上飞书");
+    ).toBe("主管还没启动");
+    expect(
+      menuBarModel({
+        connected: true,
+        tasks: [],
+        view: view(),
+        status: { herd: { running: false }, pet },
+        now,
+      }).status,
+    ).toBe("主管还没启动");
     expect(menuBarModel({ connected: true, tasks: [], view: view(), now })).toMatchObject({
       title: "",
       status: "没有任务在跑",

@@ -113,7 +113,7 @@ async function call<T>(op: string, run: () => Promise<T>): Promise<T> {
 }
 
 /** Production implementation on top of `@larksuiteoapi/node-sdk`. */
-export function sdkApi(creds: FeishuCredentials): FeishuApi {
+export function sdkApi(creds: FeishuCredentials, setup?: AbortSignal): FeishuApi {
   const base = {
     appId: creds.appId,
     appSecret: creds.appSecret,
@@ -130,8 +130,28 @@ export function sdkApi(creds: FeishuCredentials): FeishuApi {
         },
         "card.action.trigger": async (data: unknown) => handlers.onCardAction(data),
       } as never);
-      ws = new lark.WSClient({ ...base, loggerLevel: lark.LoggerLevel.warn });
-      await ws.start({ eventDispatcher: dispatcher });
+      const options = { ...base, loggerLevel: lark.LoggerLevel.warn };
+      if (!setup) {
+        ws = new lark.WSClient(options);
+        await ws.start({ eventDispatcher: dispatcher });
+        return;
+      }
+      // start() schedules the first connection. Only onReady confirms the handshake.
+      setup.throwIfAborted();
+      const signal = AbortSignal.any([setup, AbortSignal.timeout(30_000)]);
+      await new Promise<void>((resolve, reject) => {
+        const abort = () => reject(signal.reason);
+        ws = new lark.WSClient({
+          ...options,
+          onReady: () => {
+            signal.removeEventListener("abort", abort);
+            resolve();
+          },
+          onError: reject,
+        });
+        signal.addEventListener("abort", abort, { once: true });
+        void ws.start({ eventDispatcher: dispatcher }).catch(reject);
+      });
     },
     async close() {
       ws?.close();

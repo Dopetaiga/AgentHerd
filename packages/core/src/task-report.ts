@@ -22,10 +22,17 @@ import {
 import { stageOf } from "./tasks.ts";
 import type { Alarm } from "./watchdog.ts";
 
-export function setReport(ctx: HerdContext, f: Following, text: string): void {
+export function setReport(
+  ctx: HerdContext,
+  f: Following,
+  text: string,
+  local = ctx.opts.binding.channelId === "app",
+): void {
+  if (local) ctx.store.markLocalReport(f.task.id, true);
   f.task.lastReport = text;
   f.task.updatedAt = ctx.clock.now().toISOString();
   ctx.board.changed();
+  if (!local) ctx.store.markLocalReport(f.task.id, false);
 }
 
 /**
@@ -248,6 +255,7 @@ async function writeReport(
   if (stopped) body = { ...body, result: "stopped" };
   if (toOwner) body = withUnsure(ctx, f.task.id, withDocuments(ctx, body, reply));
   const view = reportView(f.task, body, ctx.clock.now(), ctx.texts);
+  const local = ctx.opts.binding.channelId === "app";
   if (toOwner) {
     // Kept and retried until the channel takes it; a reply to it goes to the task (ADR 0043).
     const ref = await ctx.outbox.send(view, f.task.id);
@@ -258,7 +266,7 @@ async function writeReport(
   } else {
     ctx.store.audit("report.already-sent", { taskId: f.task.id });
   }
-  setReport(ctx, f, ctx.texts.reported(firstLine(body.body)));
+  setReport(ctx, f, ctx.texts.reported(firstLine(body.body)), local);
   // A Herder that spoke has the report in its conversation already.
   if (speaks) return;
   ctx.herder()?.event({

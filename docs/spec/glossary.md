@@ -31,7 +31,7 @@ new type, table, IPC channel or product string.
 | **Precedent** | A past decision used to decide a new item | |
 | **Example request** | A short request the owner might send when a memory entry should come back, written with the entry; a turn brings the entry when it is close to one ([ADR 0117](../adr/0117-memory-comes-back-by-example-requests.md)) | trigger, keyword, query (for this) |
 | **Mode** | How much AgentHerd applies by itself: `observe`, `assist`, `auto` | level |
-| **Channel** | A chat app integration (Feishu first) | IM, notifier |
+| **Channel** | How the Herd talks with the owner through the desktop pet or a bound chat app. The main window manages tasks and settings. | IM, notifier |
 | **Owner** | The one person allowed to act on items | admin, user (in code) |
 | **Card** | A channel message for one item | |
 | **Task** | One piece of work the Herder started for the owner, with its session(s) | job, ticket |

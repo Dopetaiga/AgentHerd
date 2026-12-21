@@ -2,11 +2,21 @@
 // arXiv answers become items, items told once are marked, turned-off sources are not offered,
 // and lark-cli is found, set up with AgentHerd's app, signed in by QR and described to tasks.
 
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { FakeChannel } from "@agentherd/channel-fake";
+import type { Herd } from "@agentherd/core";
+import { Herder } from "@agentherd/herder";
 import { describe, expect, it } from "vitest";
+import {
+  fauxAssistantMessage,
+  registerFauxProvider,
+  streamSimple,
+} from "../../herder/test/faux-provider.ts";
+import { secretFile } from "../src/config.ts";
 import { Feeds, parseArxiv, parseTrending } from "../src/feeds.ts";
+import { Host } from "../src/host.ts";
 import { Lark, nativeLarkCli, type Run, runFile, scopeAreas } from "../src/lark.ts";
 
 const TRENDING = `<html><article class="Box-row">
@@ -103,7 +113,12 @@ describe("news sources (ADR 0059)", () => {
   });
 });
 
-function fakeLark(state: { configured: boolean; signedIn: boolean; user?: object }) {
+function fakeLark(state: {
+  configured: boolean;
+  signedIn: boolean;
+  user?: object;
+  scope?: string;
+}) {
   const calls: string[] = [];
   const run: Run = async (_file, args, opts) => {
     calls.push(`${args.join(" ")}${opts?.input === undefined ? "" : " <secret>"}`);
@@ -124,7 +139,9 @@ function fakeLark(state: { configured: boolean; signedIn: boolean; user?: object
         identities: {
           user:
             state.user ??
-            (state.signedIn ? { status: "ready", userName: "郭宇航" } : { status: "missing" }),
+            (state.signedIn
+              ? { status: "ready", userName: "郭宇航", scope: state.scope }
+              : { status: "missing" }),
         },
       });
     }
@@ -154,6 +171,66 @@ describe("飞书 through lark-cli (ADR 0059)", () => {
     writeFileSync(join(d, process.platform === "win32" ? "lark-cli.cmd" : "lark-cli"), "");
     return d;
   };
+
+  it("E2E-APP-FEISHU-TOOLS: bot chat stays independent of tool sign-in", async () => {
+    const home = mkdtempSync(join(tmpdir(), "ah-"));
+    const bot = new FakeChannel();
+    const host = new Host({
+      home,
+      userHome: home,
+      secrets: secretFile(home),
+      env: {},
+      profiles: () => [],
+      createChannel: () => bot,
+    });
+    const { calls, run } = fakeLark({
+      configured: true,
+      signedIn: false,
+      scope: "docx:document:readonly calendar:calendar:readonly",
+    });
+    // Keep the host's real sign-in flow and replace only the local CLI.
+    const running = host as unknown as { larkCli: Lark; herd: Herd };
+    Object.assign(running.larkCli, { run, find: () => "lark-cli" });
+    const faux = registerFauxProvider();
+    try {
+      await host.start();
+      faux.setResponses([fauxAssistantMessage("Still here.")]);
+      await running.herd.setHerder(
+        (port) => new Herder({ host: port, model: faux.getModel(), streamFn: streamSimple }),
+      );
+      expect((await host.lark()).state).toBe("signed-out");
+      host.setupFeishu();
+      await expect
+        .poll(() => host.status().channel)
+        .toMatchObject({ bound: true, connected: true });
+      expect(calls.some((call) => call.startsWith("auth login"))).toBe(false);
+      const bound = await host.lark();
+      expect(bound.state).toBe("signed-out");
+      expect(bound.granted).toBeUndefined();
+      expect(await host.connectionActions({ kind: "lark" })).toEqual([]);
+
+      await host.connectLark();
+      await expect
+        .poll(() => host.lark())
+        .toMatchObject({
+          state: "ready",
+          account: "郭宇航",
+          granted: ["calendar", "docx"],
+        });
+      expect((await host.connectionActions({ kind: "lark" })).length).toBeGreaterThan(0);
+      const signedOut = await host.logoutLark();
+      expect(signedOut.state).toBe("signed-out");
+      expect(signedOut.granted).toBeUndefined();
+      expect(await host.connectionActions({ kind: "lark" })).toEqual([]);
+      expect(host.status().channel).toMatchObject({ bound: true, connected: true });
+      await bot.say("Are you there?");
+      await expect.poll(() => bot.ofKind("text").map((m) => m.view.text)).toContain("Still here.");
+    } finally {
+      faux.unregister();
+      await host.stop();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
 
   it("sets lark-cli up with AgentHerd's own app, signs in by QR and tells tasks", async () => {
     const state = { configured: false, signedIn: false };

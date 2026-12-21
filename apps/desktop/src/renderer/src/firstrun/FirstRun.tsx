@@ -1,5 +1,5 @@
 // The first run: one question per screen, over the whole window, with Back and Continue.
-// Order: 欢迎 → 怎么叫你 → 选主管形象 → 绑定飞书 → 添加模型服务 → 给主管选模型 → 完成 (ADR 0091).
+// Order: 欢迎 → 怎么叫你 → 选主管形象 → 飞书机器人（可选） → 添加模型服务 → 给主管选模型 → 完成 (ADR 0091).
 // Every step after 欢迎 can wait.
 
 import type { PetFigure } from "@agentherd/host/api";
@@ -125,26 +125,24 @@ export function FirstRun() {
     draft.pick({ kind: "builtin", provider: preset });
     draft.setPicked(preset.models.slice(0, 3).map((m) => m.id));
   }
-  const running = useRef(flow.running);
-  running.current = flow.running;
-
-  // A binding still running when the flow closes is cancelled.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once, when the flow closes
-  useEffect(
-    () => () => {
-      if (running.current) void flow.cancel();
-    },
-    [],
-  );
-
-  const go = (next: Step, nextPart?: ServicePart) =>
+  const [leavingBot, setLeavingBot] = useState(false);
+  const go = async (next: Step, nextPart?: ServicePart) => {
+    if (step === "feishu") {
+      // The idle event can arrive before cancel returns. Do not offer a second scan in between.
+      setLeavingBot(true);
+      if (flow.running && !(await flow.cancel())) {
+        setLeavingBot(false);
+        return;
+      }
+    }
     transition(() => {
-      if (step === "feishu" && next !== "feishu" && flow.running) void flow.cancel();
+      setLeavingBot(false);
       setStep(next);
       if (next === "service") setPart(nextPart ?? (services.length > 0 ? "list" : "pick"));
     });
+  };
   const goPart = (next: ServicePart) => transition(() => setPart(next));
-  const forward = () => go(ORDER[ORDER.indexOf(step) + 1] ?? "done");
+  const forward = (): void => void go(ORDER[ORDER.indexOf(step) + 1] ?? "done");
 
   const back = () => {
     if (step === "service" && part === "form") return goPart("pick");
@@ -181,11 +179,11 @@ export function FirstRun() {
       body = <FigureBody figure={figure} pick={(f) => void pickFigure(f)} />;
       break;
     case "feishu":
-      title = "绑定飞书";
-      hint = "扫一次码，AgentHerd 会建好机器人。之后进度和审批请求都发到飞书。";
+      title = "飞书机器人（可选）";
+      hint =
+        "可以直接在桌宠里和主管聊天，以后再到「设置」绑定。扫码绑定后，飞书只接收新消息，正在运行的任务会继续。";
       body = <FeishuBody flow={flow} />;
-      ready = flow.bound;
-      reason = ready ? undefined : "扫码绑定后才能继续";
+      primary = flow.bound ? "继续" : "跳过绑定";
       break;
     case "service":
       if (part === "list") {
@@ -225,7 +223,7 @@ export function FirstRun() {
       break;
     case "herder":
       title = "给主管选模型";
-      hint = "主管在飞书里回答你、帮你开任务、跟进进度。它不会替你批准任何请求。";
+      hint = "主管在桌宠里回答你、帮你开任务、跟进进度。它不会替你批准任何请求。";
       body = <HerderBody herder={herder} />;
       ready = herderRef !== undefined && herder.testing === null;
       reason = herderRef === undefined ? "先选一个模型" : undefined;
@@ -265,6 +263,7 @@ export function FirstRun() {
       </div>
       <form
         onSubmit={submit}
+        inert={leavingBot}
         className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 pb-8"
       >
         {step === "welcome" ? (
@@ -275,7 +274,7 @@ export function FirstRun() {
                 欢迎使用 AgentHerd
               </h1>
               <p className="max-w-[400px] text-base text-ink-muted leading-6">
-                在飞书里跟主管说要做什么，它在你的电脑上开 Agent
+                在桌宠里跟主管说要做什么，它在你的电脑上开 Agent
                 去做，做完用自己的话告诉你；要推送、发消息这类出这台电脑的事，会先问你。
               </p>
             </div>
@@ -311,7 +310,7 @@ export function FirstRun() {
                   {primary}
                 </Button>
               </div>
-              {step !== "done" && (
+              {step !== "done" && step !== "feishu" && (
                 <button
                   type="button"
                   onClick={forward}

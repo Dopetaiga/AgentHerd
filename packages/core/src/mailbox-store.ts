@@ -97,6 +97,8 @@ export interface StoredLetter {
 /** The card a letter was offered on, to take its buttons away once answered. */
 export interface LetterOffer {
   ref?: unknown;
+  /** The first delivery may still be queued, without a message ref. */
+  local?: boolean;
   trial?: number;
 }
 

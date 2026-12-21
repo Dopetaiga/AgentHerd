@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import type { AskView, MessageRef } from "@agentherd/protocol";
 import type { Timer } from "./clock.ts";
 import { type HerdContext, say } from "./herd-context.ts";
+import type { OwnerInputSource } from "./inbox.ts";
 import {
   LETTER_FATES,
   type Letter,
@@ -438,19 +439,20 @@ export class Mailbox {
   }
 
   /** The owner tapped 「开任务」 or 「忽略」 on an offer. */
-  async answer(target: string, action: string): Promise<void> {
+  async answer(target: string, action: string, source: OwnerInputSource = "local"): Promise<void> {
     const { ctx } = this;
     const { store, texts } = ctx;
     const id = Number(target.slice(MAILBOX_TARGET.length));
     if (!Number.isInteger(id)) return;
     const letter = this.store.letter(id);
     if (letter?.offer === undefined) return;
+    const ref = letter.offer.ref as MessageRef | null | undefined;
+    if (source === "channel" && (letter.offer.local || ref?.channelId === "app")) return;
     const start = action === "start";
     if (!this.store.answer(id, start ? "start" : "ignore")) return;
     const name = this.store.source(letter.sourceId)?.name ?? "";
     store.audit(start ? "mailbox.started" : "mailbox.ignored", { letter: id });
-    const ref = letter.offer.ref as MessageRef | null | undefined;
-    if (ref !== undefined && ref !== null) {
+    if (ref && (ref.channelId !== "app" || ctx.opts.sendLocal)) {
       try {
         await ctx.opts.channel.update(ref, {
           ...this.offerView(name, letter, letter.offer.trial),
@@ -672,8 +674,10 @@ export class Mailbox {
       }
       // Asked, or on the trial run: the owner gets the offer either way (ADR 0064).
       const trial = source.act === "trial" ? ++trials : undefined;
+      const local = ctx.opts.binding.channelId === "app";
       const ref = await ctx.outbox.send(this.offerView(source.name, letter, trial));
       this.store.setOffer(letter.id, {
+        ...(local && { local }),
         ...(ref === undefined ? {} : { ref }),
         ...(trial === undefined ? {} : { trial }),
       });

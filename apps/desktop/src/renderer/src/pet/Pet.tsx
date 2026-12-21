@@ -7,6 +7,7 @@
 // into a dot, which counts what came meanwhile.
 
 import {
+  type HostStatus,
   PET_DROP_MAX,
   type PetCard,
   type PetFigure,
@@ -192,6 +193,7 @@ export function Pet() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const working = countWorking(tasks);
   const [online, setOnline] = useState(true);
+  const [running, setRunning] = useState<boolean>();
   const [flash, setFlash] = useState<{ mood: "celebrate" | "error"; until: number }>();
   const [lastActive, setLastActive] = useState(() => Date.now());
   const [now, setNow] = useState(() => Date.now());
@@ -345,7 +347,8 @@ export function Pet() {
     h.pet()
       .then((v) => apply(v, true))
       .catch(() => undefined);
-    const onStatus = (s: { pet?: PetSettings }) => {
+    const onStatus = (s: HostStatus) => {
+      setRunning(s.herd?.running);
       setFigure(s.pet?.figure ?? "deepseek");
       setSettings(s.pet);
     };
@@ -960,7 +963,9 @@ export function Pet() {
     figureInfo.head === undefined
       ? -CELL.height * AVATAR_SCALE * 0.06
       : AVATAR / 2 - figureInfo.head.centerY * avatarScale;
-  const offline = !online || !view.connected;
+  const herdRunning = running ?? view.connected;
+  const offline = !online || !herdRunning;
+  const statusText = online ? statusOf(herdRunning, working) : "AgentHerd 服务未连接";
   const suggestion = suggestionFor(view, draft, drops.length, offline);
   const badge = badgeOf(view.pending.length, unread);
   // biome-ignore lint/correctness/useExhaustiveDependencies: these changes can move hit regions without resizing the root
@@ -1180,7 +1185,7 @@ export function Pet() {
     <div className="pet-talk">
       {armLine}
       {arm?.kind !== "arm" && waiting}
-      {offline && <div className="pet-note">AgentHerd 还没连上飞书，先在 App 里设置好。</div>}
+      {offline && <div className="pet-note">{statusText}，请在应用里查看状态。</div>}
       {note !== undefined && <div className="pet-note">{note}</div>}
       {drops.length > 0 && (
         <div className="pet-drops">
@@ -1207,7 +1212,7 @@ export function Pet() {
           disabled={offline}
           placeholder={
             offline
-              ? "连上飞书后才能说话"
+              ? statusText
               : (suggestion ??
                 (drops.length > 0 ? "说点什么，或直接发送" : "跟主管说…（可以把文件拖到我身上）"))
           }
@@ -1285,7 +1290,7 @@ export function Pet() {
               <b>主管</b>
               <small>
                 <i className={offline ? "pet-online off" : "pet-online"} />
-                {statusOf(!offline, working)}
+                {statusText}
               </small>
             </span>
             <button
@@ -1328,9 +1333,7 @@ export function Pet() {
             ) : tab === "cards" ? (
               cardsPage
             ) : entries.length === 0 ? (
-              <div className="pet-empty">
-                还没有和主管的对话。在这里或飞书里说的话都会出现在这儿。
-              </div>
+              <div className="pet-empty">还没有和主管的对话。直接在这里告诉主管你想做什么。</div>
             ) : (
               entries.map((entry, i) => {
                 const day = separatorOf(entry.at, entries[i - 1]?.at, new Date(now));

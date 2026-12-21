@@ -21,19 +21,27 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
-async function setup() {
+async function setup(bound = true) {
   const home = mkdtempSync(join(tmpdir(), "agentherd-approval-provenance-"));
   const script = join(home, "agent.yaml");
   writeFileSync(script, 'turns:\n  - - message: "Done."\n    - end_turn: end_turn\n');
   const channel = new FakeChannel();
-  const pet = new PetFeed({ changed: () => {} });
+  const cards: ItemView[] = [];
+  const pet = new PetFeed({
+    changed: () => {},
+    keep(_ref, view) {
+      if (view.kind === "item") cards.push(view);
+    },
+  });
   const tokens: string[] = [];
   const ran: string[] = [];
   const herd = new Herd({
     home,
     userHome: home,
-    channel: pet.wrap(channel),
-    binding: { channelId: channel.id, ownerId: "owner", data: {} },
+    channel: pet.wrap(bound ? channel : undefined),
+    binding: bound
+      ? { channelId: channel.id, ownerId: "owner", data: {} }
+      : { channelId: "app", ownerId: "app-owner", data: {} },
     mode: "assist",
     locale: "en",
     profiles: [
@@ -76,7 +84,7 @@ async function setup() {
   });
   await herd.start();
 
-  async function call(name: string) {
+  async function request(name: string) {
     const { turn } = await herd.startTask("mock", home, name);
     await turn;
     const token = tokens.at(-1);
@@ -87,6 +95,11 @@ async function setup() {
       method: "tools/call",
       params: { name, arguments: {} },
     });
+    return { result };
+  }
+
+  async function call(name: string) {
+    const { result } = await request(name);
     const item = (
       await channel.waitFor(
         ({ view }) =>
@@ -99,10 +112,45 @@ async function setup() {
     return { item, result };
   }
 
-  return { herd, pet, channel, ran, call };
+  return { herd, pet, channel, ran, call, request, cards };
 }
 
 describe("WeCom approval provenance", () => {
+  it.each(["deny", "skip"])(
+    "E2E-APP-CHANNEL-APPROVAL: without a bot, a local %s ends the call without running it",
+    async (action) => {
+      const { request, pet, herd, ran, cards } = await setup(false);
+      const { result } = await request(WECOM);
+      await expect.poll(() => pet.pending().length).toBe(1);
+      const [card] = pet.pending();
+      expect(cards.at(-1)).toMatchObject({ itemId: card.target });
+      expect(JSON.stringify(cards)).not.toMatch(/飞书|Feishu/i);
+      expect(card.options.map((o) => o.action)).toEqual(["deny", "skip"]);
+      expect(card.body).toContain("Example to-do");
+      await expect(pet.press(card.target, "allow")).rejects.toThrow();
+      await herd.handle({
+        kind: "action",
+        from: "app-owner",
+        target: card.target,
+        action: "allow",
+      });
+      await pet.say("allow all");
+      expect(herd.store.auditRows("inbound.dropped").map((row) => row.data)).toEqual([
+        { reason: "channel-approval-required", itemId: card.target },
+        { reason: "channel-approval-required", itemId: card.target },
+      ]);
+      expect(herd.store.decisionsFor(card.target)).toEqual([]);
+      expect(pet.pending()).toEqual([card]);
+      await pet.press(card.target, action);
+      expect((await result)?.result).toMatchObject({ isError: true });
+      expect(ran).toEqual([]);
+      expect(pet.pending()).toEqual([]);
+      expect(herd.store.decisionsFor(card.target)).toMatchObject([
+        { action: "deny", reason: action === "skip" ? "owner: not now" : "owner" },
+      ]);
+    },
+  );
+
   it("leaves a desktop button approval pending for the owner on the channel", async () => {
     const { call, pet, channel, ran } = await setup();
     const { item, result } = await call(WECOM);

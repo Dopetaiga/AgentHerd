@@ -33,10 +33,10 @@ export async function runHost(opts: RunHostOptions): Promise<RunningHost> {
     ...(process.env.AGENTHERD_AGENTS ? { agentsDir: process.env.AGENTHERD_AGENTS } : {}),
     memoryJobs: true,
     secrets: secretFile(opts.home),
-    createChannel: (locale) =>
+    createChannel: (locale, setup) =>
       new FeishuChannel({
         locale,
-        ...feishuSecrets(opts.home),
+        ...(setup ?? feishuSecrets(opts.home)),
         onError: (error) => log(`[feishu] ${error.message}`),
       }),
     ...(opts.script === undefined ? {} : { script: opts.script }),

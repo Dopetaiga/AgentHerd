@@ -1,9 +1,10 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { FakeChannel } from "@agentherd/channel-fake";
 import {
-  type Herd,
+  Herd,
   type HerderHost,
   type Inbox,
   MemoryStore,
@@ -12,10 +13,17 @@ import {
   Store,
 } from "@agentherd/core";
 import * as herderModels from "@agentherd/herder";
+import type { View } from "@agentherd/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  fauxAssistantMessage,
+  registerFauxProvider,
+  streamSimple,
+} from "../../herder/test/faux-provider.ts";
 import { DEFAULT_PET, type HostEvent, PROFILE_FIELD_NAMES } from "../src/api.ts";
+import * as configFiles from "../src/config.ts";
 import { readConfig, writeConfig } from "../src/config.ts";
-import { Host, inDreamQuietHours } from "../src/host.ts";
+import { Host, type HostOptions, inDreamQuietHours } from "../src/host.ts";
 import { connectHost, isHostRunning, serveApi, socketPath } from "../src/server.ts";
 
 function memorySecrets(): SecretStore & { saved: Record<string, string> } {
@@ -37,7 +45,13 @@ afterEach(async () => {
   for (const c of cleanups.splice(0)) await c();
 });
 
-function makeHost(bound = false, profileIds: string[] = [], env: Record<string, string> = {}) {
+function makeHost(
+  bound = false,
+  profileIds: string[] = [],
+  env: Record<string, string> = {},
+  bot: (setup?: Parameters<HostOptions["createChannel"]>[1]) => FakeChannel = () =>
+    new FakeChannel(),
+) {
   // Short path: Unix socket paths are limited to about 104 bytes on macOS.
   const home = mkdtempSync(join(tmpdir(), "ah-"));
   if (bound) writeConfig(home, { channel: { channelId: "fake", ownerId: "owner", data: {} } });
@@ -53,8 +67,8 @@ function makeHost(bound = false, profileIds: string[] = [], env: Record<string, 
     log: (line) => logs.push(line),
     profiles: () =>
       profileIds.map((id) => ({ id, name: id, command: [id], env: {}, exporter: null })),
-    createChannel: () => {
-      const c = new FakeChannel();
+    createChannel: (_locale, setup) => {
+      const c = bot(setup);
       channels.push(c);
       return c;
     },
@@ -68,6 +82,605 @@ async function until(check: () => boolean): Promise<void> {
   for (let i = 0; i < 200 && !check(); i++) await new Promise((r) => setTimeout(r, 5));
   expect(check()).toBe(true);
 }
+
+describe("binding a bot to the running pet (ADR 0127)", () => {
+  function running(host: Host): Herd {
+    expect(host.status().herd).toEqual({ running: true });
+    return (host as unknown as { herd: Herd }).herd;
+  }
+
+  it("takes pet input to the Herder without a bot and keeps the same Herder", async () => {
+    const { host, channels } = makeHost();
+    await host.start();
+    expect(host.pet().connected).toBe(true);
+    expect(channels).toEqual([]);
+    const herd = running(host);
+    const faux = registerFauxProvider();
+    cleanups.push(async () => faux.unregister());
+    faux.setResponses([fauxAssistantMessage("A local reply")]);
+    await herd.setHerder(
+      (port) =>
+        new herderModels.Herder({ host: port, model: faux.getModel(), streamFn: streamSimple }),
+    );
+    const herder = herd.herderPort();
+    await host.petSay("Hello from the pet");
+    await expect.poll(() => host.pet().last?.text).toContain("A local reply");
+    host.setupFeishu();
+    await until(() => host.status().channel.connected);
+    expect(running(host).herderPort()).toBe(herder);
+    expect(channels[0]?.messages).toEqual([]);
+    await herd.tell("New message");
+    expect(channels[0]?.messages[0]?.view).toMatchObject({ text: "New message" });
+  });
+
+  it("E2E-APP-FEISHU-LATER / E2E-APP-FEISHU-CANCEL: one task survives cancellation, failure and binding", async () => {
+    const cancelled = new FakeChannel();
+    const skipped = vi.spyOn(cancelled, "start");
+    const offline = new FakeChannel();
+    vi.spyOn(offline, "start").mockRejectedValue(new Error("connection failed"));
+    const bot = new FakeChannel();
+    const attempts = [cancelled, offline];
+    const { host, home } = makeHost(false, [], {}, () => attempts.shift() ?? bot);
+    await host.start();
+    const herd = running(host);
+    const script = join(home, "steps.yaml");
+    writeFileSync(
+      script,
+      `
+turns:
+  - - request_permission:
+        toolCall: { id: first, title: "Private edit", kind: execute, command: "rm -rf ./*" }
+        expect: allow
+    - request_permission:
+        toolCall: { id: second, title: "Shared edit", kind: execute, command: "rm -rf ./*" }
+        expect: allow
+    - message: "Finished once"
+    - end_turn: end_turn
+`,
+    );
+    const bin = fileURLToPath(new URL("../../mock-agent/bin/mock-agent.ts", import.meta.url));
+    herd.setProfiles([
+      {
+        id: "mock",
+        name: "Mock",
+        ownModels: true,
+        command: [process.execPath, bin, "--script", script],
+        env: {},
+        exporter: null,
+      },
+    ]);
+    const { taskId, turn } = await herd.startTask("mock", home, "run");
+    await until(() => host.pet().pending.length === 1);
+    const session = herd.store.task(taskId)?.agentSessionId;
+    expect(session).toBeTruthy();
+    const old = host.pet().pending[0];
+    host.setupFeishu();
+    host.cancelSetup();
+    expect(herd.store.task(taskId)?.agentSessionId).toBe(session);
+    expect(host.pet().pending).toEqual([old]);
+    host.setupFeishu();
+    await until(() => host.setupState().phase === "failed");
+    expect(skipped).not.toHaveBeenCalled();
+    expect(herd.store.task(taskId)?.agentSessionId).toBe(session);
+    expect(host.pet().pending).toEqual([old]);
+    expect(readConfig(home).channel).toBeUndefined();
+    host.setupFeishu();
+    await until(() => host.status().channel.connected);
+    expect(running(host)).toBe(herd);
+    expect(host.pet().pending).toEqual([old]);
+    await bot.tap(old.target, "allow");
+    await bot.say("allow all");
+    expect(host.pet().pending).toEqual([old]);
+    expect(bot.ofKind("item")).toHaveLength(0);
+    await host.petPress(old.target, "allow");
+    const shared = await bot.waitFor(({ view }) => view.kind === "item");
+    if (shared.view.kind !== "item") throw new Error("missing approval");
+    const target = shared.view.itemId;
+    await until(() => host.pet().pending.some((p) => p.target === target));
+    await bot.tap(target, "allow", "app-owner");
+    await bot.tap(target, "allow", "other");
+    expect(herd.store.decisionsFor(target)).toHaveLength(0);
+    await bot.tap(target, "allow");
+    expect(shared.view.final).toBeDefined();
+    expect(host.pet().pending).toEqual([]);
+    await expect(host.petPress(target, "allow")).rejects.toThrow("这件事已经处理过了");
+    await bot.tap(target, "allow");
+    expect(await turn).toMatchObject({ sessionId: taskId, stopReason: "end_turn" });
+    expect(herd.store.task(taskId)?.agentSessionId).toBe(session);
+    expect(herd.store.auditRows("session.started")).toMatchObject([
+      { data: { sessionId: taskId, agentSessionId: session } },
+    ]);
+    expect(herd.store.auditRows("tasks.resume-asked")).toEqual([]);
+    expect(herd.store.decisionsFor(target)).toMatchObject([{ ownerId: "owner" }]);
+    const reports = bot.ofKind("report");
+    expect(reports).toMatchObject([{ view: { taskId, body: "Finished once" } }]);
+    expect(host.pet().cards.filter((c) => c.view.kind === "report")).toMatchObject([
+      { ref: `fake:${reports[0].ref.id}`, view: reports[0].view },
+    ]);
+    expect(JSON.stringify(bot.messages)).not.toContain("Private edit");
+  });
+
+  it("E2E-APP-FEISHU-CANCEL: the pet works after cancellation and failure, late input is ignored", async () => {
+    const first = new FakeChannel("old");
+    let release!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const start = first.start.bind(first);
+    const starting = vi.spyOn(first, "start").mockImplementation(async (binding, sink) => {
+      await start(binding, sink);
+      await ready;
+    });
+    const broken = new FakeChannel();
+    vi.spyOn(broken, "start").mockRejectedValue(new Error("unreachable"));
+    const bots = [first, broken, new FakeChannel()];
+    const { host, home, events } = makeHost(false, [], {}, () => {
+      const bot = bots.shift();
+      if (!bot) throw new Error("unexpected scan");
+      return bot;
+    });
+    await host.start();
+    const herd = running(host);
+    host.setupFeishu();
+    await until(() => starting.mock.calls.length === 1);
+    const incoming = starting.mock.calls[0][1];
+    await incoming({ kind: "message", text: "early", from: "app-owner" });
+    expect(host.pet().last).toBeUndefined();
+    await host.petSay("local");
+    const local = host.pet().last;
+    expect(local).toBeDefined();
+    expect(readConfig(home).channel).toBeUndefined();
+    host.cancelSetup();
+    const cancelled = await host.petSay("/help");
+    expect(cancelled.last?.id).toBeGreaterThan(local?.id ?? 0);
+    expect(host.status().channel).toEqual({ bound: false, connected: false });
+    host.setupFeishu();
+    await until(() => host.setupState().phase === "failed");
+    const failed = await host.petSay("/help");
+    expect(failed.last?.id).toBeGreaterThan(cancelled.last?.id ?? 0);
+    expect(host.status().channel).toEqual({ bound: false, connected: false });
+    expect(readConfig(home).channel).toBeUndefined();
+    expect(running(host)).toBe(herd);
+    host.setupFeishu();
+    await until(() => host.status().channel.connected);
+    release();
+    await new Promise((resolve) => setImmediate(resolve));
+    await incoming({ kind: "message", text: "late", from: "owner" });
+    expect(readConfig(home).channel?.ownerId).toBe("owner");
+    expect(host.pet().last).toEqual(failed.last);
+    expect(events.filter((e) => e.topic === "setup" && e.data.phase === "connected")).toHaveLength(
+      1,
+    );
+    expect(running(host)).toBe(herd);
+  });
+
+  it("discards cancelled registration and refuses a bot with no verified owner", async () => {
+    const stale = new FakeChannel();
+    let finish!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const start = vi.spyOn(stale, "start");
+    const invalid = new FakeChannel(" ");
+    let scans = 0;
+    const setup = stale.setup.bind(stale);
+    const { host, home, secrets } = makeHost(false, [], {}, (attempt) => {
+      if (!attempt) throw new Error("missing scan");
+      if (++scans === 2) return invalid;
+      vi.spyOn(stale, "setup").mockImplementation(async (ui) => {
+        await waiting;
+        ui.showStatus("verifying");
+        await attempt.saveSecret("cancelled", "fixture");
+        return setup(ui);
+      });
+      return stale;
+    });
+    await host.start();
+    host.setupFeishu();
+    host.cancelSetup();
+    finish();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(host.setupState().phase).toBe("idle");
+    expect(start).not.toHaveBeenCalled();
+    expect(secrets.saved).toEqual({});
+    host.setupFeishu();
+    await until(() => host.setupState().phase === "failed");
+    expect(host.status().herd.running).toBe(true);
+    expect(readConfig(home).channel).toBeUndefined();
+  });
+
+  it("keeps a scheduled board and its updates local until the owner requests a new board", async () => {
+    const { host, channels } = makeHost();
+    await host.start();
+    const { board } = running(host);
+    board.changed();
+    host.setupFeishu();
+    await until(() => host.status().channel.connected);
+    await board.flush();
+    await board.flush();
+    expect(channels[0].messages).toEqual([]);
+    await board.flush(true);
+    expect(channels[0].ofKind("board")).toMatchObject([{ pinned: true }]);
+  });
+
+  it("keeps the pet working if the bot cannot be created or a client disconnects", async () => {
+    let attempts = 0;
+    const { host, home } = makeHost(false, [], {}, () => {
+      if (++attempts === 1) throw new Error("bot unavailable");
+      return new FakeChannel();
+    });
+    await host.start();
+    const herd = running(host);
+    host.setupFeishu();
+    await until(() => host.setupState().phase === "failed");
+    expect(readConfig(home).channel).toBeUndefined();
+    await host.petSay("still local");
+    const off = host.onEvent((event) => {
+      if (event.topic === "pet") throw new Error("client disconnected");
+    });
+    host.setupFeishu();
+    await until(() => host.setupState().phase === "connected");
+    off();
+    expect(running(host)).toBe(herd);
+    expect(readConfig(home).channel?.ownerId).toBe("owner");
+  });
+
+  async function recordingHerder(herd: Herd) {
+    let port!: HerderHost;
+    const message = vi.fn();
+    const answer = vi.fn();
+    const retry = vi.fn();
+    await herd.setHerder((h) => {
+      port = h;
+      return {
+        ownerMessage: message,
+        ownerAnswer: answer,
+        retry,
+        event: () => {},
+        stop: async () => {},
+      };
+    });
+    return { port, message, answer, retry };
+  }
+
+  it("E2E-APP-FEISHU-HISTORY: old cards, echoes and retries stay local through binding and restart", async () => {
+    const { host, channels } = makeHost();
+    await host.start();
+    const herd = running(host);
+    const { port, message, answer } = await recordingHerder(herd);
+    await host.petSay("private request");
+    expect(message).toHaveBeenCalledExactlyOnceWith("private request");
+    const closed = await port.ask("already answered", ["no"]);
+    if (!closed) throw new Error("missing first question");
+    await host.petPress(closed, "0");
+    const open = await port.ask("still open", ["yes"]);
+    if (!open) throw new Error("missing second question");
+    const cards = host.pet().cards;
+    expect(cards).toMatchObject([
+      { open: false, view: { askId: closed, final: "no" } },
+      { open: true, view: { askId: open } },
+    ]);
+    const { ctx } = herd as unknown as { ctx: { outbox: { send(view: View): Promise<unknown> } } };
+    vi.spyOn(herd.store, "putOwnerCard").mockImplementationOnce(() => {
+      throw new Error("disk full");
+    });
+    const view: View = {
+      kind: "report",
+      result: "done",
+      taskId: "existing",
+      title: "Private report",
+      body: "private reply",
+      automaticDecisions: [],
+      summarized: false,
+    };
+    await ctx.outbox.send(view);
+    const [queued] = herd.store.appOutbox();
+    expect(queued).toMatchObject({ attempts: 1, view });
+    expect(herd.store.outbox()).toEqual([]);
+    host.setupFeishu();
+    await until(() => host.status().channel.connected);
+    expect(host.pet().cards).toEqual(cards);
+    const update = vi.spyOn(channels[0], "update");
+    await expect(host.petPress(closed, "0")).rejects.toThrow("这件事已经处理过了");
+    await host.petPress(open, "0");
+    expect(answer).toHaveBeenCalledTimes(2);
+    expect(answer).toHaveBeenLastCalledWith("still open", "yes", open);
+    expect(update).not.toHaveBeenCalled();
+    expect(channels[0].messages).toEqual([]);
+    await host.reconnect();
+    const next = running(host);
+    await until(() => next.store.appOutbox().length === 0);
+    expect(host.pet().last?.text).toBe("private reply");
+    expect(host.pet().cards).toMatchObject([
+      { ref: cards[0].ref, open: false, view: { askId: closed, final: "no" } },
+      { ref: cards[1].ref, open: false, view: { askId: open, final: "yes" } },
+      { ref: `app:${queued.localId}`, view },
+    ]);
+    expect(next.store.auditRows("send.retried")).toMatchObject([
+      { data: { kind: "report", attempts: 1 } },
+    ]);
+    expect(channels.flatMap((c) => c.messages)).toEqual([]);
+    await next.tell("new reply");
+    expect(channels[1]?.messages.map((m) => m.view)).toMatchObject([{ text: "new reply" }]);
+  });
+
+  it("keeps the bot inactive until the connection is ready and the binding is saved", async () => {
+    const bot = new FakeChannel();
+    let active!: () => boolean;
+    const { host, home } = makeHost(false, [], {}, (attempt) => {
+      if (!attempt) throw new Error("missing setup");
+      active = attempt.active;
+      return bot;
+    });
+    await host.start();
+    const herd = running(host);
+    const start = bot.start.bind(bot);
+    let release!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let listening = false;
+    vi.spyOn(bot, "start").mockImplementation(async (binding, sink) => {
+      await start(binding, sink);
+      listening = true;
+      await ready;
+    });
+    const states: boolean[] = [];
+    const save = configFiles.writeConfig;
+    const write = vi.spyOn(configFiles, "writeConfig").mockImplementation((path, config) => {
+      if (config.channel) states.push(active());
+      save(path, config);
+    });
+    try {
+      host.setupFeishu();
+      await until(() => listening);
+      expect(active()).toBe(false);
+      expect(readConfig(home).channel).toBeUndefined();
+      await bot.say("/help");
+      expect(host.pet().last).toBeUndefined();
+      await host.petSay("/help");
+      expect(host.pet().last).toBeDefined();
+      expect(bot.messages).toEqual([]);
+      release();
+      await until(() => host.setupState().phase === "connected");
+      expect(states).toEqual([false]);
+      expect(readConfig(home).channel?.ownerId).toBe("owner");
+      expect(active()).toBe(true);
+      expect(running(host)).toBe(herd);
+      expect(bot.messages).toEqual([]);
+      await bot.say("/help");
+      expect(bot.ofKind("text")).toHaveLength(1);
+    } finally {
+      release();
+      write.mockRestore();
+    }
+  });
+
+  it("restores credentials when saving the new configuration fails", async () => {
+    const bot = new FakeChannel();
+    const stop = vi.spyOn(bot, "stop");
+    const { host, secrets, home } = makeHost(false, [], {}, (attempt) => {
+      if (!attempt) throw new Error("missing setup");
+      vi.spyOn(bot, "setup").mockImplementation(async () => {
+        await attempt.saveSecret("fixture", "candidate");
+        expect(await attempt.getSecret("fixture")).toBe("candidate");
+        expect(secrets.get("feishu:fixture")).toBe("previous");
+        return { channelId: "fake", ownerId: "owner", data: { appId: "fixture" } };
+      });
+      return bot;
+    });
+    secrets.set("feishu:fixture", "previous");
+    await host.start();
+    const herd = running(host);
+    const write = vi.spyOn(configFiles, "writeConfig").mockImplementationOnce(() => {
+      throw new Error("cannot save binding");
+    });
+    try {
+      host.setupFeishu();
+      await until(() => host.setupState().phase === "failed");
+      expect(host.setupState()).toMatchObject({ error: "cannot save binding" });
+      expect(secrets.get("feishu:fixture")).toBe("previous");
+      expect(readConfig(home).channel).toBeUndefined();
+      expect(stop).toHaveBeenCalledTimes(1);
+      await host.petSay("still here");
+      expect(running(host)).toBe(herd);
+      expect(bot.messages).toEqual([]);
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it("can replace an invalid saved bot when there is no running session", async () => {
+    const broken = new FakeChannel();
+    vi.spyOn(broken, "start").mockRejectedValue(new Error("invalid credentials"));
+    const fresh = new FakeChannel("replacement");
+    const start = vi.spyOn(fresh, "start");
+    const { host, home } = makeHost(true, [], {}, (attempt) => (attempt ? fresh : broken));
+    await host.start();
+    expect(host.status().herd.running).toBe(false);
+    host.setupFeishu();
+    await until(() => host.status().channel.connected);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(readConfig(home).channel?.ownerId).toBe("replacement");
+    await running(host).tell("connected");
+    expect(fresh.messages[0]?.view).toMatchObject({ text: "connected" });
+    await fresh.say("/help");
+    expect(fresh.ofKind("text")).toHaveLength(2);
+  });
+
+  it.each(["cancel", "fail"])(
+    "E2E-APP-FEISHU-CANCEL: keeps the saved bot when replacement startup ends in %s",
+    async (outcome) => {
+      const broken = new FakeChannel();
+      vi.spyOn(broken, "start").mockRejectedValue(new Error("invalid credentials"));
+      const fresh = new FakeChannel("replacement");
+      const stop = vi.spyOn(fresh, "stop");
+      let active!: () => boolean;
+      const { host, home, secrets } = makeHost(true, [], {}, (attempt) => {
+        if (!attempt) return broken;
+        active = attempt.active;
+        vi.spyOn(fresh, "setup").mockImplementation(async (ui) => {
+          ui.showStatus("verifying");
+          await attempt.saveSecret("fixture", "candidate");
+          return { channelId: "fake", ownerId: "replacement", data: { appId: "fixture" } };
+        });
+        return fresh;
+      });
+      const saved = readConfig(home).channel;
+      secrets.set("feishu:fixture", "previous");
+      await host.start();
+      expect(host.status().herd.running).toBe(false);
+      const start = Herd.prototype.start;
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let waiting = false;
+      const startup = vi.spyOn(Herd.prototype, "start").mockImplementationOnce(async function (
+        this: Herd,
+      ) {
+        await start.call(this);
+        await this.tell("startup notice");
+        waiting = true;
+        await held;
+        if (outcome === "fail") throw new Error("replacement startup failed");
+      });
+      try {
+        host.setupFeishu();
+        await until(() => waiting);
+        expect(host.setupState().phase).toBe("verifying");
+        expect(readConfig(home).channel).toEqual(saved);
+        expect(secrets.get("feishu:fixture")).toBe("previous");
+        expect(active()).toBe(false);
+        await fresh.say("/help");
+        expect(fresh.messages).toEqual([]);
+        if (outcome === "cancel") host.cancelSetup();
+        release();
+        await until(() =>
+          outcome === "cancel" ? stop.mock.calls.length > 0 : host.setupState().phase === "failed",
+        );
+        expect(host.setupState().phase).toBe(outcome === "cancel" ? "idle" : "failed");
+        expect(host.status().channel.connected).toBe(false);
+        expect(host.status().herd.running).toBe(false);
+        expect(active()).toBe(false);
+        expect(readConfig(home).channel).toEqual(saved);
+        expect(secrets.get("feishu:fixture")).toBe("previous");
+        expect(fresh.messages).toEqual([]);
+        expect(stop).toHaveBeenCalledTimes(1);
+        await expect(fresh.say("/help")).rejects.toThrow("fake channel is not started");
+      } finally {
+        release();
+        startup.mockRestore();
+      }
+    },
+  );
+
+  it("stops a replacement bot's Herd that was still starting when the owner reconnects", async () => {
+    const broken = new FakeChannel();
+    vi.spyOn(broken, "start").mockRejectedValue(new Error("invalid credentials"));
+    let startups = 0;
+    const { host } = makeHost(true, [], {}, (attempt) =>
+      attempt || startups++ > 0 ? new FakeChannel() : broken,
+    );
+    await host.start();
+    expect(host.status().herd.running).toBe(false);
+    const live = new Set<Herd>();
+    const { start, stop } = Herd.prototype;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let starts = 0;
+    const started = vi.spyOn(Herd.prototype, "start").mockImplementation(async function (
+      this: Herd,
+    ) {
+      live.add(this);
+      if (++starts === 1) await held;
+      return start.call(this);
+    });
+    const stopped = vi.spyOn(Herd.prototype, "stop").mockImplementation(async function (
+      this: Herd,
+    ) {
+      live.delete(this);
+      return stop.call(this);
+    });
+    try {
+      // The replacement bot is attached and its Herd is starting; the reconnect button shows.
+      host.setupFeishu();
+      await until(() => starts === 1);
+      const reconnected = host.reconnect();
+      await new Promise((r) => setTimeout(r, 20));
+      release();
+      await reconnected;
+      expect([...live]).toEqual([running(host)]);
+      expect(host.status().channel.connected).toBe(true);
+      await host.stop();
+      expect(live.size).toBe(0);
+    } finally {
+      started.mockRestore();
+      stopped.mockRestore();
+    }
+  });
+
+  it("does not hand another bot the previous owner's pending cards", async () => {
+    const { host, home, channels } = makeHost(
+      true,
+      [],
+      {},
+      (attempt) => new FakeChannel(attempt ? "other" : "owner"),
+    );
+    await host.start();
+    const herd = running(host);
+    let port!: HerderHost;
+    const retry = vi.fn();
+    await herd.setHerder((h) => {
+      port = h;
+      return {
+        ownerMessage: vi.fn(),
+        ownerAnswer: vi.fn(),
+        retry,
+        event: vi.fn(),
+        stop: async () => {},
+      };
+    });
+    await port.alert("still pending", true);
+    host.setupFeishu();
+    await until(() => host.setupState().phase === "failed");
+    expect(readConfig(home).channel?.ownerId).toBe("owner");
+    expect(running(host)).toBe(herd);
+    expect(host.status().channel.connected).toBe(true);
+    const button = host.pet().pending[0];
+    await channels[0].tap(button.target, "retry");
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(channels[1].messages).toEqual([]);
+  });
+
+  it("keeps local questions open when the owner speaks or taps from the bot", async () => {
+    const { host, channels } = makeHost();
+    await host.start();
+    const herd = running(host);
+    const { port, message, answer, retry } = await recordingHerder(herd);
+    const id = await port.ask("private question", ["yes"]);
+    if (!id) throw new Error("missing local question");
+    await port.alert("private retry", true);
+    const retryButton = host.pet().pending[1];
+    host.setupFeishu();
+    await until(() => host.status().channel.connected);
+    const bot = channels[0];
+    await bot.tap(id, "0");
+    await bot.tap(retryButton.target, "retry");
+    expect(retry).not.toHaveBeenCalled();
+    await bot.say("another topic");
+    expect(message).toHaveBeenCalledTimes(1);
+    expect(answer).not.toHaveBeenCalled();
+    expect(host.pet().pending).toMatchObject([{ target: id }, retryButton]);
+    await host.petPress(id, "0");
+    await host.petPress(retryButton.target, "retry");
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(answer).toHaveBeenCalledExactlyOnceWith("private question", "yes", id);
+    expect(bot.messages).toEqual([]);
+  });
+});
 
 describe("Host", () => {
   it("redacts both memory model logs before and after the herd starts", async ({
@@ -610,7 +1223,6 @@ describe("Host", () => {
 
   it("timers and GitHub work live in the 信箱; a timer shows when it runs next (ADR 0100)", async () => {
     const off = makeHost(false);
-    await off.host.start();
     expect(off.host.mailbox().on).toBe(false);
     await expect(
       off.host.mailboxAdd({
@@ -620,6 +1232,8 @@ describe("Host", () => {
         when: { kind: "daily", at: "09:00" },
       }),
     ).rejects.toThrow(/not running/);
+    await off.host.start();
+    expect(off.host.mailbox().on).toBe(true);
 
     const t = makeHost(true);
     await t.host.start();
@@ -855,7 +1469,6 @@ describe("the owner's profile card (ADR 0091)", () => {
 
   it("keeps a 称呼 set in the guide until AgentHerd runs, then writes it to memory", async () => {
     const t = makeHost();
-    await t.host.start();
     expect(t.host.ownerProfile()).toEqual({});
     expect(t.host.setProfile("称呼", "  火哥 ")).toEqual({ 称呼: "火哥" });
     expect(readConfig(t.home).profileWaiting).toEqual({ 称呼: "火哥" });
@@ -863,14 +1476,17 @@ describe("the owner's profile card (ADR 0091)", () => {
     expect(() => t.host.setProfile("在做" as "称呼", "AgentHerd")).toThrow(/field must be one of/);
     expect(() => t.host.setProfile("身份", "很".repeat(61))).toThrow(/at most 60/);
 
-    expect(t.host.setupFeishu().phase).toBe("starting");
-    await until(() => t.host.status().channel.connected);
+    await t.host.start();
+    expect(t.host.status().channel.bound).toBe(false);
     expect(readConfig(t.home).profileWaiting).toBeUndefined();
     const card = t.host.memories().entries.filter((e) => e.kind === "profile");
     expect(card.map((e) => [e.abstract, e.source])).toEqual([["称呼：火哥", "owner_edit"]]);
     expect(t.host.memories().used.profile).toBe(5);
 
     expect(t.host.setProfile("身份", "agent 开发")).toEqual({ 称呼: "火哥", 身份: "agent 开发" });
+    t.host.setupFeishu();
+    await until(() => t.host.status().channel.connected);
+    expect(t.host.memories().entries.filter((e) => e.kind === "profile")).toHaveLength(2);
     expect(t.host.setProfile("称呼", "")).toEqual({ 身份: "agent 开发" });
     expect(t.host.memories().deleted.map((e) => e.abstract)).toContain("称呼：火哥");
   });

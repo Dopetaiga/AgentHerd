@@ -2,6 +2,7 @@
 // It is installed only when the preload script did not set `window.agentherd`.
 // `?sim=` picks the starting state:
 //   fresh (default)  not bound, no Herder model: the first run opens
+//   local            Herder chosen, no bot or lark-cli app configured
 //   bound            bound and connected, no Herder model
 //   network          bound, but connecting to Feishu failed; 重新连接 then works
 //   ready            bound, connected, Herder chosen
@@ -82,7 +83,16 @@ import { fakeProfile, profileFieldOf } from "./profile";
 
 type Listener<T> = (value: T) => void;
 
-const SIMS = ["fresh", "bound", "network", "ready", "empty", "no-agent", "offline"] as const;
+const SIMS = [
+  "fresh",
+  "local",
+  "bound",
+  "network",
+  "ready",
+  "empty",
+  "no-agent",
+  "offline",
+] as const;
 
 type Sim = (typeof SIMS)[number];
 
@@ -102,9 +112,10 @@ function installFakeBridge(): void {
 
   let status: HostStatus = {
     version: "0.0.0-dev",
+    herd: { running: sim !== "network" },
     home: "~/.agentherd",
     channel:
-      sim === "fresh"
+      sim === "fresh" || sim === "local"
         ? { bound: false, connected: false }
         : sim === "network"
           ? {
@@ -354,7 +365,7 @@ function installFakeBridge(): void {
     ...(petSim === "waiting" ? [waitingCard] : []),
   ];
   let pet: PetView = {
-    connected: sim !== "fresh" && sim !== "network",
+    connected: status.herd.running,
     last: petHistory.at(-1),
     history: petHistory,
     cards: petCards,
@@ -497,7 +508,9 @@ function installFakeBridge(): void {
       : s,
   );
   let watches: WatchView[] = sampleWatches(sim === "empty" || sim === "no-agent");
-  let lark: LarkView = sampleLark(sim === "empty" || sim === "no-agent");
+  let lark: LarkView = !status.channel.bound
+    ? { state: "no-app" }
+    : sampleLark(sim === "empty" || sim === "no-agent");
   // The owner's 问我 / 不问 choices; one is preset so the preview shows a row off its standard.
   const actionChoices = new Map<string, ActionChoice>([["app:XIAOHONGSHU_LIKE_FEED", "allow"]]);
   const wecomDisconnected: WecomView = { state: "disconnected", capabilities: [] };
@@ -705,6 +718,17 @@ function installFakeBridge(): void {
     emit({ topic: "status", data: structuredClone(status) });
     return models;
   };
+  const connectBot = (appId?: string): void => {
+    status = {
+      ...status,
+      herd: { running: true },
+      channel: { bound: true, appId, connected: true },
+    };
+    pet = { ...pet, connected: status.herd.running };
+    emit({ topic: "pet", data: structuredClone(pet) });
+    emit({ topic: "status", data: structuredClone(status) });
+  };
+
   const setSetup = (next: SetupState): void => {
     setup = next;
     emit({ topic: "setup", data: structuredClone(setup) });
@@ -901,7 +925,7 @@ function installFakeBridge(): void {
         lark,
       }),
     logoutLark: () => {
-      lark = { state: "signed-out", version: "1.4.0" };
+      setLark({ state: "signed-out", version: "1.4.0" });
       return delay(lark);
     },
     wecom: () => delay(wecom),
@@ -956,8 +980,7 @@ function installFakeBridge(): void {
     mijiaDevices: () => delay([]),
     pet: () => delay(pet),
     petSay: (text, paths = []) => {
-      if (!pet.connected)
-        return Promise.reject(new Error("AgentHerd 还没连上飞书，先在 App 里设置好"));
+      if (!pet.connected) return Promise.reject(new Error("主管还没启动"));
       const files = paths.map((p) => `[主人拖来文件「${p.split("/").at(-1)}」：${p}]`);
       const said = [text, ...files].filter((x) => x !== "").join("\n");
       petLine({ kind: "owner", text: said });
@@ -1451,13 +1474,7 @@ function installFakeBridge(): void {
     status: () => delay(status),
     reconnect: () => {
       // The second try connects.
-      if (status.channel.bound) {
-        status = {
-          ...status,
-          channel: { bound: true, appId: status.channel.appId, connected: true },
-        };
-        emit({ topic: "status", data: structuredClone(status) });
-      }
+      if (status.channel.bound) connectBot(status.channel.appId);
       return delay(status, 900);
     },
     tasks: () => delay(tasks),
@@ -1692,12 +1709,8 @@ function installFakeBridge(): void {
         setTimeout(() => setSetup({ phase: "waiting-confirm" }), 5000),
         setTimeout(() => setSetup({ phase: "verifying" }), 8000),
         setTimeout(() => {
-          status = {
-            ...status,
-            channel: { bound: true, appId: "cli_fake123", connected: true },
-          };
+          connectBot("cli_fake123");
           setSetup({ phase: "connected" });
-          emit({ topic: "status", data: structuredClone(status) });
         }, 10000),
       );
       return delay(setup);
@@ -1705,7 +1718,7 @@ function installFakeBridge(): void {
     cancelSetup: () => {
       for (const t of setupTimers) clearTimeout(t);
       setupTimers = [];
-      setup = { phase: "idle" };
+      setSetup({ phase: "idle" });
       return delay(setup);
     },
     setupState: () => delay(setup),

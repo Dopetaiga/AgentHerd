@@ -82,6 +82,7 @@ export interface HerderStatus {
 export interface HostStatus {
   version: string;
   home: string;
+  herd: { running: boolean };
   channel: ChannelStatus;
   herder: HerderStatus;
   mode: Mode;
@@ -745,7 +746,7 @@ export interface PetPending {
 }
 
 export interface PetView {
-  /** The chat channel is up, so the owner can talk and press buttons. */
+  /** The Herd is running, with or without the bot. */
   connected: boolean;
   /** The latest line AgentHerd sent; never the owner's own. */
   last?: PetLine;

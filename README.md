@@ -4,7 +4,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-[![macOS | Windows](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-111)](docs/spec/02-architecture.md) [![Feishu / Lark](https://img.shields.io/badge/chat-Feishu%20%2F%20Lark-3370ff)](docs/spec/05-channels.md) [![ACP](https://img.shields.io/badge/protocol-ACP-6b5bd6)](https://agentclientprotocol.com) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)<br>
+[![macOS | Windows](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-111)](docs/spec/02-architecture.md) [![Desktop pet · Feishu / Lark optional](https://img.shields.io/badge/chat-desktop%20pet%20%2B%20optional%20Feishu%20%2F%20Lark-3370ff)](docs/spec/05-channels.md) [![ACP](https://img.shields.io/badge/protocol-ACP-6b5bd6)](https://agentclientprotocol.com) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)<br>
 [![agent: Pi](https://img.shields.io/badge/agent-Pi-444)](https://github.com/earendil-works/pi) [![agent: Codex](https://img.shields.io/badge/agent-Codex-444)](https://github.com/openai/codex) [![agent: Claude Code](https://img.shields.io/badge/agent-Claude%20Code-444)](https://github.com/anthropics/claude-code) [![agent: Antigravity](https://img.shields.io/badge/agent-Antigravity-444)](https://antigravity.google) [![agent: ZCode](https://img.shields.io/badge/agent-ZCode-444)](https://github.com/william0wang/zcode-acp)
 
 [An example](#an-example) · [What it does](#what-it-does) · [Agents](#agents) · [Get started](#get-started) · [Docs](#docs) · [Contributing](#contributing)
@@ -31,13 +31,13 @@ Click the pet in the corner of your screen to tell the Herder what you want. The
 - **Click her to talk.** DeepSeek Chibi, Claude Chibi, Clawd or one of 14 anime figures sits in a corner of your screen. A click opens the conversation with the Herder, with task cards and approvals right there. Drop a file on her to hand it over.
 - **See what she is doing.** She reads a book while she thinks and hops when a reply arrives; a small dot above her for each running task shows which one waits for you.
 - **Out of sight, still in the loop.** System notifications, an icon in the menu bar for status, and quiet hours at night.
-- **Shortcuts.** ⇧⌘Space talks to her from any app; ⇧⌘Y twice allows the oldest approval.
+- **Shortcuts.** Press ⇧⌘Space to chat from any app. Press ⇧⌘Y twice to allow the oldest request you can approve in the pet.
 
 ### Hand out work and follow it
 
 - **The Herder keeps watch.** It picks the agent and model, follows progress, notices a stuck task, and tells you each result in its own words.
 - **Tasks keep going.** Each task works on a copy of your project and is kept after it ends, so you can pick it up days later.
-- **Away from your desk too.** The Herder is also in Feishu: the pet's conversation and cards are in Feishu too, so you can hand out work and approve from your phone.
+- **Away from your desk?** You can bind a Feishu or Lark bot in Settings, even while tasks run. Send work from your phone and receive new messages, reports and approval cards there. Earlier messages and cards stay on your computer.
 - **You can see what happened.** The app shows every task's conversation, why the Herder took each step, and the tokens and cost of every request.
 
 ### It asks only when it must
@@ -50,7 +50,7 @@ Click the pet in the corner of your screen to tell the Herder what you want. The
 
 - **Documents.** Ask the Herder to "write it up" and the task writes Markdown into `~/.agentherd/docs`. The app's Documents page lays it out like a Feishu document, with folders and pins, and every change is kept in Git.
 - **A mailbox.** "Keep an eye on new issues in openai/codex." A GitHub repository, an RSS feed, a Hacker News search, your own script and timers are looked at by code on their own clock; only new things reach the Herder. What matters now reaches you now; the rest waits for a morning digest.
-- **Your Feishu docs and calendar.** Sign in once with the official lark-cli and tasks read your docs, sheets and calendar and write results as new docs. Changing existing things asks you.
+- **Your Feishu docs and calendar.** Sign in separately under App connections → Feishu tools. With the permissions you grant, tasks can read docs, sheets and calendars and write results to new docs. Binding the bot grants no tool access. Signing out of the tools keeps the bot connected.
 - **Plugins.** Install Claude Code plugins and Gemini CLI extensions. You see what they run before you install.
 - **Memory.** The Herder remembers what to call you, who you are, your projects, and what you corrected. You can see and edit it on the Memory page.
 
@@ -77,7 +77,7 @@ To use Qwen Code, set up your account and model in `qwen`. Start with `/run qwen
 
 ## Get started
 
-Needs macOS or Windows, Node 22.18+, pnpm and a Feishu (or Lark) account.
+The desktop app needs macOS or Windows, Node 22.18+ and pnpm. Feishu and Lark are optional.
 
 ```bash
 pnpm install
@@ -85,7 +85,9 @@ pnpm --filter @agentherd/desktop fetch-agents   # from source: download Pi and C
 pnpm --filter @agentherd/desktop start
 ```
 
-The first run walks you through it: what the Herder should call you, its figure, a QR scan for Feishu, a model service and key (those already set up in Claude Code, Codex, CC Switch and similar apps are found for you, one tap to add; or a ChatGPT, Claude, Copilot or other plan), and the Herder's model. Then click the pet and tell the Herder what you want.
+On first run, choose what the Herder calls you and pick a figure. You can skip the Feishu bot step. Add a model service and choose the Herder's model. You can import settings from Claude Code, Codex or CC Switch, or sign in with a ChatGPT, Claude or Copilot subscription.
+
+Click the pet to chat and approve ordinary requests. Some actions still need confirmation in a bound chat. If you turn the pet off, tasks keep running. Turn it back on in Settings → Show desktop pet to continue the conversation.
 
 <details>
 <summary>Windows, packaging, development and the command line</summary>
@@ -93,7 +95,7 @@ The first run walks you through it: what the Herder should call you, its figure,
 - **Windows:** run the same commands in PowerShell. Closing the window keeps AgentHerd connected in the system tray; right-click the tray icon to quit. There is no Windows installer yet.
 - **macOS packaging:** `pnpm --filter @agentherd/desktop package:mac` builds `AgentHerd.app` and an unsigned `.dmg`. The packaged app includes Pi and Codex.
 - **UI development:** `pnpm --filter @agentherd/desktop dev` for live reload.
-- **Without the app:**
+- **Command line only.** The example below uses a Feishu or Lark bot for chat. Skip the first command if you already bound one or only want to start the local host. The standalone `run` command still requires a bot.
 
 ```bash
 node packages/cli/bin/agentherd.ts setup feishu                                # scan the QR code with Feishu

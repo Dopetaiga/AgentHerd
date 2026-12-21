@@ -304,9 +304,9 @@ export function eventOf(text: string): { task?: string; text: string } {
 }
 
 /** The line under 「主管」 at the top of the conversation. */
-export function statusOf(connected: boolean, working: number): string {
-  if (!connected) return "还没连上飞书";
-  return working > 0 ? `飞书已连接 · ${working} 个任务在跑` : "飞书已连接";
+export function statusOf(running: boolean, working: number): string {
+  if (!running) return "主管还没启动";
+  return working > 0 ? `运行中 · ${working} 个任务在跑` : "运行中";
 }
 
 /** The model of a task without its service: "deepseek/deepseek-flash" → "deepseek-flash". */

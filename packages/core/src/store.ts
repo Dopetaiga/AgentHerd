@@ -601,6 +601,11 @@ export class Store {
 
   /** Keeps a message for the owner until the channel took it. */
   addOutbox(row: OutboxRow): void {
+    // Older hosts and the standalone CLI must never drain private messages into a bot.
+    if (row.localId !== undefined) {
+      this.setState(`outbox.app.${row.id}`, row);
+      return;
+    }
     this.db
       .prepare(
         "INSERT OR REPLACE INTO outbox(id, view_json, task_id, attempts, next_at, created_at, error) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -614,6 +619,14 @@ export class Store {
         row.createdAt,
         row.error ?? null,
       );
+  }
+
+  appOutbox(): OutboxRow[] {
+    return this.db
+      .prepare("SELECT value_json FROM state WHERE key GLOB 'outbox.app.*' ORDER BY rowid")
+      .all()
+      .map((r) => JSON.parse(String(r.value_json)) as OutboxRow)
+      .filter((row) => typeof row.localId === "string");
   }
 
   /** Messages the channel has not taken yet, oldest first. */
@@ -654,8 +667,9 @@ export class Store {
   }
 
   /** The channel took the message, or it was given up. */
-  deleteOutbox(id: string): void {
-    this.db.prepare("DELETE FROM outbox WHERE id = ?").run(id);
+  deleteOutbox(id: string, local = false): void {
+    if (local) this.deleteState(`outbox.app.${id}`);
+    else this.db.prepare("DELETE FROM outbox WHERE id = ?").run(id);
   }
 
   /** The task a message is about, if AgentHerd sent it for one. */
@@ -678,6 +692,17 @@ export class Store {
   task(id: string): StoredTask | undefined {
     const row = this.db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
     return row === undefined ? undefined : toStoredTask(row);
+  }
+
+  /** A board or wait reminder must not quote a report made before binding. */
+  localReport(taskId: string): boolean {
+    return this.getState<boolean>(`report.local.${taskId}`) === true;
+  }
+
+  markLocalReport(taskId: string, local: boolean): void {
+    const key = `report.local.${taskId}`;
+    if (local) this.setState(key, true);
+    else if (this.localReport(taskId)) this.deleteState(key);
   }
 
   getState<T>(key: string): T | undefined {
@@ -923,6 +948,8 @@ export function prKey(w: Pick<PrWatch, "repo" | "number">): string {
 /** A message for the owner waiting in the outbox. */
 export interface OutboxRow {
   id: string;
+  /** Stable local message id, only for messages created in the app before binding. */
+  localId?: string;
   view: View;
   /** The task it is about: the owner's reply to it goes there. */
   taskId?: string;

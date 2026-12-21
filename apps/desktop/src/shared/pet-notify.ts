@@ -90,7 +90,8 @@ function oneLine(text: string, max: number): string {
 }
 
 function waitingNotice(p: PetPending): Notice {
-  const approval = p.options.some((o) => o.action === "allow");
+  const approval =
+    p.count !== undefined || p.options.some((o) => o.action === "allow" || o.action === "deny");
   const head = approval ? "⚠️ 等你确认" : "❓ 主管问你";
   const more = (p.count ?? 1) > 1 ? `（${p.count} 件）` : "";
   const notice: Notice = {
@@ -188,7 +189,7 @@ export interface MenuBarModel {
 
 export function menuBarModel(input: {
   connected: boolean;
-  status?: Pick<HostStatus, "channel" | "pet">;
+  status?: Pick<HostStatus, "herd" | "pet">;
   tasks: readonly Task[];
   view?: PetView;
   now: Date;
@@ -198,7 +199,8 @@ export function menuBarModel(input: {
   const quiet = quietLine(input.status?.pet, input.now);
   let status: string;
   if (!input.connected) status = "AgentHerd 服务未连接";
-  else if (input.view?.connected === false) status = "还没连上飞书";
+  else if ((input.status?.herd?.running ?? input.view?.connected) === false)
+    status = "主管还没启动";
   else status = running > 0 ? `${running} 个任务在跑` : "没有任务在跑";
   const tooltip = [
     "AgentHerd",

@@ -11,7 +11,8 @@ Applied ADRs: [0019](../adr/0019-relay-verbatim-board-and-reports.md),
 [0110](../adr/0110-one-tool-catalog-and-three-entry-tools.md),
 [0114](../adr/0114-the-owner-sets-each-connection-action.md),
 [0123](../adr/0123-mijia-uses-an-external-read-only-worker.md),
-[0124](../adr/0124-mijia-writes-require-exact-owner-confirmation.md).
+[0124](../adr/0124-mijia-writes-require-exact-owner-confirmation.md),
+[0127](../adr/0127-the-app-is-agentherds-own-channel.md).
 
 AgentHerd gives every task one MCP server, `agentherd`. Through it the agent reports progress
 (`herd_report`) and uses any tool of any source the owner has turned on, found through one
@@ -262,13 +263,23 @@ them does not mark them read.
 
 ## 3c. 飞书, news sources and notes (ADR 0059)
 
-**飞书** is the official [lark-cli](https://www.npmjs.com/package/@larksuite/cli), signed in as the
-owner. The host finds it (`PATH` with `.cmd`/`.exe` resolution on Windows, `~/.local/bin`,
+**飞书机器人** in 设置 connects the optional bot for chat, reports and approvals
+([channels](05-channels.md)). Binding it grants no user access to documents or calendars.
+**飞书工具** in 应用连接 shows the account signed in through the official
+[lark-cli](https://www.npmjs.com/package/@larksuite/cli) and the access that account has
+granted. Signing out of the tools leaves the bot connected.
+
+An existing lark-cli app configuration works without the bot. If lark-cli has no app,
+AgentHerd uses the bot's app credentials. When those are missing, 前往设置 takes the owner
+to Settings to bind or check the bot. The owner then returns to 飞书工具 to sign in and
+grant access. The approval choices in §3j still apply to each action.
+
+The host finds lark-cli (`PATH` with `.cmd`/`.exe` resolution on Windows, `~/.local/bin`,
 Homebrew, `%APPDATA%\npm`, `%LOCALAPPDATA%\pnpm`) or installs it with
 `npm install -g @larksuite/cli` (using hidden console windows and system proxy env from
-`applySystemProxy` on Windows), sets it up with AgentHerd's own Feishu app when it has none, and
-signs in with `auth login --no-wait --json --domain …` (QR in 应用连接, `--device-code` finishes
-in the background). On Windows the host starts the `lark-cli.exe` behind an npm shim
+`applySystemProxy` on Windows). To sign in, the host runs
+`auth login --no-wait --json --domain …` (QR in 应用连接, `--device-code` finishes in the
+background). On Windows the host starts the `lark-cli.exe` behind an npm shim
 (`node_modules\@larksuite\cli\bin\lark-cli.exe` next to `lark-cli.cmd`) directly: the shim's
 `run.js` starts the exe without hiding its console, so each check on 应用连接 flashed a terminal
 window. Without that exe the shim is used. `auth status` counts the owner signed in when the user identity is `ready`
@@ -280,7 +291,7 @@ it with its shell. `outboundCheck` reads lark-cli commands: reads, `--help`, `--
 note passes (the owner's own space); im, mail, calendar, vc and approval writes ask as `send`;
 other writes and non-GET `lark-cli api` ask as `edit`.
 
-The 飞书 drawer in 应用连接 shows what is true for this machine, not a fixed list:
+The 飞书工具 drawer in 应用连接 shows the following details for this machine.
 
 - **账号:** the signed-in user. **授权范围:** the areas the login holds, named from the first part
   of each scope in `auth status` (`LarkView.granted`; `docs`/`docx` → 云文档, `im` → 消息 …). The
@@ -300,7 +311,6 @@ The 飞书 drawer in 应用连接 shows what is true for this machine, not a fix
 - 退出登录 runs `auth logout` on the machine's lark-cli, so it asks for confirmation and says that
   the terminal and other tools sign out too. A signed-in drawer has no 重新扫码: 授权 adds an area,
   and 退出登录 then 连接 starts over.
-- The 飞书 bot the owner chats with the Herder through is a separate setting (设置 › 飞书).
 
 **News sources** need no sign-in and are on unless switched off in 应用连接 → 资讯: GitHub Trending
 (the web page; daily, weekly or monthly, per language), Hacker News (front page, best stories,
@@ -371,10 +381,11 @@ approved sending and recent conversation metadata are in scope; no chat history,
 archiving or incoming events.
 
 Herder lists WeCom among the connected apps once its tool catalog is ready; it reads with
-`tool_call` and delegates operations to tasks. WeCom is not a control channel. The owner
-continues to direct work and confirm writes through Feishu. Existing rules apply to
-verified reads. Every write or uncertain call asks for approval, even in auto mode or
-when an allow rule matches; existing denies still block. The official npm binary includes
+`tool_call` and delegates operations to tasks. WeCom is not a control channel. Existing
+rules apply to verified reads. Writes and uncertain calls ask by default (§3j). A WeCom
+request that reaches the inbox needs [channel approval](05-channels.md#approval-sources).
+The pet cannot allow it. Without a bot the owner can deny or skip it. Deny rules still apply.
+The official npm binary includes
 [upstream call-chain reporting](https://github.com/WecomTeam/wecom-cli/blob/main/docs/data-collection.md).
 
 ## 3h. DingTalk office connection ([ADR 0105](../adr/0105-dingtalk-office-tools-use-dws.md))
@@ -390,11 +401,12 @@ The capability badges describe tools, not grants.
 
 Task agents can list calendar events, find and read documents, find groups and read or
 search their messages, and find AI 听记 and read summaries or transcripts. Direct messages
-and the general video meeting history are out of scope. Every group text, new event or new
-document gets its own Feishu approval card, even in auto mode or under an allow rule.
-The bound owner must approve on that card; batch or text approvals do not count. Deny
-still wins. Changing or disconnecting the account invalidates waiting calls. A cancelled or
-uncertain write is not retried; check the destination before trying again.
+and the general video meeting history are out of scope. When a group text, new event or
+new document needs confirmation (§3j), it gets a separate card. Only the bound owner can
+allow it on that card in Feishu. Without a bot the pet offers deny and skip. Bulk and text
+approvals do not count. Deny still wins. Changing or disconnecting the account invalidates
+waiting calls. After a cancelled or uncertain write, check the destination before trying
+again. AgentHerd does not retry the write.
 
 The host runs the pinned [DingTalk Workspace CLI](https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli)
 with separate config and credential storage. There is no raw CLI, local file

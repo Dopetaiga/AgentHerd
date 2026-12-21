@@ -49,6 +49,8 @@ export interface HerdOptions {
   /** The user's home directory, for `~` in commands and rules. */
   userHome: string;
   channel: Channel;
+  /** The desktop can still deliver messages created before a bot was attached. */
+  sendLocal?: (view: View, id?: string) => Promise<MessageRef>;
   binding: ChannelBinding;
   mode: Mode;
   profiles: AgentProfile[];

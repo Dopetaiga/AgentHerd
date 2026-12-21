@@ -331,14 +331,14 @@ Update E2E-PET-APPROVE (`:89`): "a stopped channel is refused" becomes "a stoppe
 
 ## Done criteria
 
-- [ ] With no Feishu binding, the Herd runs and the owner talks to it in the pet.
-- [ ] Binding keeps running tasks in their original sessions. Failed or cancelled setup leaves local work intact.
-- [ ] The bot receives only new messages and eligible cards. Earlier content stays local.
-- [ ] The owner can reopen the pet from Settings. Bot and tool access have separate status and controls.
-- [ ] Channel-approval items still cannot be allowed from the pet.
-- [ ] First run completes without Feishu.
-- [ ] ADR 0127 in the index. Specs 05, 02, 07, 09, glossary and both READMEs updated.
-- [ ] `plans/README.md` state updated; a progress line in the master document.
+- [x] With no Feishu binding, the Herd runs and the owner talks to it in the pet.
+- [x] Binding keeps running tasks in their original sessions. Failed or cancelled setup leaves local work intact.
+- [x] The bot receives only new messages and eligible cards. Earlier content stays local.
+- [x] The owner can reopen the pet from Settings. Bot and tool access have separate status and controls.
+- [x] Channel-approval items still cannot be allowed from the pet.
+- [x] First run completes without Feishu.
+- [x] ADR 0127 in the index. Specs 05, 02, 07, 09, glossary and both READMEs updated.
+- [x] `plans/README.md` state updated; a progress line in the master document.
 
 ## STOP conditions
 

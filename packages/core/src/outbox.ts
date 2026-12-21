@@ -2,7 +2,7 @@
 // (docs/spec/04-herder.md "Delivery"). A failed send is retried with a growing delay, and what a
 // crash or stop left unsent goes out after the next start.
 
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { Channel, MessageRef, View } from "@agentherd/protocol";
 import type { Clock, Timer } from "./clock.ts";
 import type { OutboxRow, Store } from "./store.ts";
@@ -26,6 +26,7 @@ export class Outbox {
   private readonly channel: Channel;
   private readonly store: Store;
   private readonly clock: Clock;
+  private readonly sendLocal: ((view: View, id: string) => Promise<MessageRef>) | undefined;
   private readonly sent: ((view: View, ref: MessageRef) => void) | undefined;
 
   /** @param sent told each time the channel took a message, now or on a later try. */
@@ -34,7 +35,9 @@ export class Outbox {
     store: Store,
     clock: Clock,
     sent?: (view: View, ref: MessageRef) => void,
+    sendLocal?: (view: View, id: string) => Promise<MessageRef>,
   ) {
+    this.sendLocal = sendLocal;
     this.channel = channel;
     this.store = store;
     this.clock = clock;
@@ -62,6 +65,7 @@ export class Outbox {
     const now = this.clock.now().toISOString();
     const row: OutboxRow = {
       id: randomUUID(),
+      ...(this.channel.id === "app" && { localId: randomBytes(8).toString("hex") }),
       view,
       ...(taskId === undefined ? {} : { taskId }),
       attempts: 0,
@@ -79,7 +83,19 @@ export class Outbox {
 
   /** Messages still waiting for the channel. */
   pending(): number {
-    return this.store.outbox().length;
+    return this.rows().length;
+  }
+
+  private rows(): OutboxRow[] {
+    const rows = this.store.outbox();
+    if (!this.sendLocal && this.channel.id !== "app") return rows;
+    return [...this.store.appOutbox(), ...rows].sort((a, b) =>
+      a.createdAt.localeCompare(b.createdAt),
+    );
+  }
+
+  private remove(row: OutboxRow): void {
+    this.store.deleteOutbox(row.id, row.localId !== undefined);
   }
 
   /**
@@ -88,23 +104,27 @@ export class Outbox {
    */
   drop(match: (view: View) => boolean): number {
     let dropped = 0;
-    for (const row of this.store.outbox()) {
+    for (const row of this.rows()) {
       if (this.sending.has(row.id) || !match(row.view)) continue;
-      this.store.deleteOutbox(row.id);
+      this.remove(row);
       dropped++;
     }
     return dropped;
   }
 
   private async attempt(row: OutboxRow): Promise<MessageRef | undefined> {
+    if (row.localId && !this.sendLocal && this.channel.id !== "app") return undefined;
     if (this.sending.has(row.id)) return undefined;
     this.sending.add(row.id);
     try {
       // The row's id is the message's key: a crash after the channel took it, or a send that
       // failed after it arrived, does not send it twice (ADR 0115).
-      const ref = await this.channel.send(row.view, { key: row.id });
-      this.store.deleteOutbox(row.id);
-      if (row.taskId !== undefined && typeof ref?.id === "string") {
+      const ref =
+        row.localId !== undefined && this.sendLocal
+          ? await this.sendLocal(row.view, row.localId)
+          : await this.channel.send(row.view, { key: row.id });
+      this.remove(row);
+      if (row.localId === undefined && row.taskId !== undefined && typeof ref?.id === "string") {
         this.store.linkMessage(ref.id, row.taskId);
       }
       if (row.attempts > 0) {
@@ -131,7 +151,7 @@ export class Outbox {
     const attempts = row.attempts + 1;
     this.store.audit("send.error", { kind: row.view.kind, attempts, message });
     if (now - Date.parse(row.createdAt) >= OUTBOX_GIVE_UP_MS) {
-      this.store.deleteOutbox(row.id);
+      this.remove(row);
       this.store.audit("send.dropped", { kind: row.view.kind, attempts, message });
       return;
     }
@@ -166,7 +186,7 @@ export class Outbox {
     if (!this.running) return;
     let rows: OutboxRow[];
     try {
-      rows = this.store.outbox();
+      rows = this.rows();
     } catch {
       return;
     }

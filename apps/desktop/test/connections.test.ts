@@ -19,7 +19,39 @@ import {
   filterDirectoryEntries,
   larkAreas,
   larkGrantLanded,
+  larkSetupHint,
 } from "../src/renderer/src/connections";
+
+describe("Feishu tools and the optional bot", () => {
+  it("keeps the bundled Feishu icon and text fallback across connection states", () => {
+    const { active } = buildMyConnections(baseSnap);
+    const { attention } = buildMyConnections({ ...baseSnap, lark: { state: "failed" } });
+    const directory = buildDirectoryEntries(baseSnap, []);
+    const icon = { logo: expect.stringMatching(/feishu\.ico$/), tile: "飞" };
+    expect(active.find((item) => item.key === "lark")).toMatchObject(icon);
+    expect(attention.find((item) => item.key === "lark")).toMatchObject(icon);
+    expect(directory.find((entry) => entry.key === "builtin:lark")).toMatchObject(icon);
+  });
+
+  it("points to Settings when lark-cli needs an app, then lets a bound bot supply it", () => {
+    expect(larkSetupHint({ state: "no-app" }, false)).toContain("「设置」绑定机器人");
+    expect(larkSetupHint({ state: "no-app" }, true)).toBeUndefined();
+  });
+
+  it("keeps installation, independent login, grants and unrelated retries available", () => {
+    for (const state of ["missing", "installing", "signed-out", "ready", "failed"] as const) {
+      expect(larkSetupHint({ state }, false), state).toBeUndefined();
+    }
+  });
+
+  it("explains missing credentials discovered after install or with a missing bot secret", () => {
+    const failed: LarkView = { state: "failed", problem: "connect Feishu in AgentHerd first" };
+    expect(larkSetupHint(failed, false)).toContain("「设置」绑定机器人");
+    expect(larkSetupHint(failed, true)).toContain("「设置」检查");
+    const { attention } = buildMyConnections({ ...baseSnap, lark: failed });
+    expect(attention.find((item) => item.key === "lark")?.quickAction).toBe("manage-only");
+  });
+});
 
 describe("what the 飞书 sign-in reaches", () => {
   it("names the granted areas once each and says which ones tasks are told about but lack", () => {
@@ -191,7 +223,7 @@ describe("connections workspace helpers", () => {
     const res = buildMyConnections(baseSnap);
     expect(res.attention.map((i) => i.name)).toEqual(["知乎"]);
     expect(res.attention[0]?.quickAction).toBe("reconnect-social");
-    expect(res.active.map((i) => i.name)).toEqual(["飞书", "小红书", "腾讯自选股", "公开资讯"]);
+    expect(res.active.map((i) => i.name)).toEqual(["飞书工具", "小红书", "腾讯自选股", "公开资讯"]);
     // Disconnected or unavailable integrations must stay out of 我的连接.
     expect(res.active.some((i) => i.name === "企业微信" || i.name === "钉钉")).toBe(false);
   });
@@ -236,7 +268,15 @@ describe("connections workspace helpers", () => {
     const rows = [...res.attention, ...res.active];
     const off = (name: string) => rows.find((i) => i.name === name)?.disconnectable === true;
     // 断开 on rows that sign in, whether they work or ran out.
-    for (const name of ["飞书", "小红书", "知乎", "企业微信", "Obsidian", "雪球基金", "Notion"]) {
+    for (const name of [
+      "飞书工具",
+      "小红书",
+      "知乎",
+      "企业微信",
+      "Obsidian",
+      "雪球基金",
+      "Notion",
+    ]) {
       expect(off(name), name).toBe(true);
     }
     // A pending Composio sign-in has no account to drop yet.
@@ -254,7 +294,7 @@ describe("connections workspace helpers", () => {
       ...baseSnap,
       lark: { state: "failed", problem: "lark-cli 出错" },
     });
-    const lark = res.attention.find((i) => i.name === "飞书");
+    const lark = res.attention.find((i) => i.name === "飞书工具");
     expect(lark?.quickAction).toBe("reconnect-lark");
     expect(lark?.disconnectable).not.toBe(true);
   });
@@ -282,6 +322,10 @@ describe("connections workspace helpers", () => {
 
   it("builds a unified directory hiding unavailable DingTalk and filtering by kind, query, and category", () => {
     const entries = buildDirectoryEntries({ ...baseSnap, plugins: [samplePlugin] }, sampleCatalog);
+    expect(entries.find((e) => e.key === "builtin:lark")).toMatchObject({
+      name: "飞书工具",
+      active: true,
+    });
     expect(entries.some((e) => e.name === "钉钉")).toBe(false);
     expect(entries.some((e) => e.kind === "cloud" && e.name === "Notion")).toBe(true);
 

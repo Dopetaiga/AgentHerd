@@ -20,10 +20,12 @@ import {
   LARK_SIGN_OUT_CONFIRM,
   type LarkArea,
   larkAreas,
+  larkSetupHint,
   SOCIAL_ABILITIES,
   SOCIAL_WATCH_LABELS,
   WECOM_LOGOUT_FAILED,
 } from "../../connections";
+import feishuLogo from "../../feishu.ico";
 import { isMac } from "../../platform";
 import { call, errorText, host, useApp } from "../../store";
 import { ActionsCard } from "./ConnectionActions";
@@ -230,6 +232,8 @@ function LarkDrawer({
   const [busy, setBusy] = useState(false);
   const [tested, setTested] = useState<{ ok: boolean; message: string }>();
   const ready = lark.state === "ready";
+  const bound = useApp((s) => s.status?.channel.bound === true);
+  const setupHint = larkSetupHint(lark, bound);
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -247,11 +251,13 @@ function LarkDrawer({
   const signOut = () =>
     run(async () => {
       const next = await call((h) => h.logoutLark());
-      if (next !== undefined) useApp.setState({ lark: next });
+      if (next === undefined) return;
+      useApp.setState({ lark: next });
+      if (next.state === "signed-out") useApp.getState().toast("已退出飞书工具登录", "info");
     });
   const logout = () => {
     if (!window.confirm(LARK_SIGN_OUT_CONFIRM)) return;
-    void signOut().then(() => useApp.getState().toast("已退出飞书登录", "info"));
+    void signOut();
   };
   const areas = ready ? larkAreas(lark.granted) : undefined;
 
@@ -262,34 +268,42 @@ function LarkDrawer({
         <div className="flex items-start gap-3">
           <ConnectionTile
             tile="飞"
+            logo={feishuLogo}
             tone={ready ? "green" : lark.state === "failed" ? "red" : "gray"}
             size="lg"
           />
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="font-semibold text-[15px] text-ink">飞书</h2>
+              <h2 className="font-semibold text-[15px] text-ink">飞书工具</h2>
               {ready ? (
                 <Badge tone="green">
-                  已连接{lark.account !== undefined ? ` · ${lark.account}` : ""}
+                  已登录{lark.account !== undefined ? ` · ${lark.account}` : ""}
                 </Badge>
               ) : lark.state === "installing" ? (
                 <Badge tone="blue">安装中</Badge>
               ) : lark.state === "failed" ? (
                 <Badge tone="red">出错</Badge>
               ) : (
-                <Badge>{lark.state === "missing" ? "未安装" : "未连接"}</Badge>
+                <Badge>{lark.state === "missing" ? "未安装" : "未登录"}</Badge>
               )}
             </div>
-            <p className="mt-0.5 text-ink-muted text-xs">任务里的 Agent 用你的身份读写飞书</p>
+            <p className="mt-0.5 text-ink-muted text-xs">
+              Agent 按工具账号的授权范围访问云文档、日历等。
+            </p>
           </div>
         </div>
       }
       body={
         <>
-          {lark.state === "failed" && lark.problem !== undefined && (
-            <div className="rounded-lg bg-danger-soft px-3 py-2 text-danger-text text-xs">
-              {lark.problem}
-            </div>
+          {setupHint !== undefined ? (
+            <p className="text-ink-2 text-xs leading-relaxed">{setupHint}</p>
+          ) : (
+            lark.state === "failed" &&
+            lark.problem !== undefined && (
+              <div className="rounded-lg bg-danger-soft px-3 py-2 text-danger-text text-xs">
+                {lark.problem}
+              </div>
+            )
           )}
           {tested !== undefined && (
             <div
@@ -302,7 +316,7 @@ function LarkDrawer({
           )}
           {ready && (
             <div className="space-y-2.5 rounded-card border border-line bg-surface p-4 text-xs">
-              <DrawerFact label="账号">{lark.account ?? "已登录"}</DrawerFact>
+              <DrawerFact label="工具账号">{lark.account ?? "已登录"}</DrawerFact>
               {areas !== undefined && (
                 <DrawerFact label="授权范围">
                   {areas.names.join("、")}
@@ -345,7 +359,7 @@ function LarkDrawer({
             <CapabilitiesCard spec={LARK_ABILITIES} />
           )}
           <p className="text-ink-muted text-xs leading-relaxed">
-            跟主管聊天用的飞书机器人是另一项设置，在「设置 › 飞书」。
+            绑定飞书机器人不会授予工具权限。退出工具登录不影响机器人连接。
           </p>
         </>
       }
@@ -370,10 +384,10 @@ function LarkDrawer({
               variant="primary"
               size="sm"
               disabled={busy || lark.state === "installing"}
-              onClick={() => onConnect(lark)}
+              onClick={() => (setupHint ? useApp.getState().setPage("settings") : onConnect(lark))}
             >
               <Link2 size={12} />
-              扫码授权
+              {setupHint ? "前往设置" : "扫码授权"}
             </Button>
           </>
         )
@@ -503,7 +517,7 @@ function WecomDrawer({
             <div className="font-semibold text-ink-2 text-xs">安全边界</div>
             <p className="text-ink-2 text-xs leading-relaxed">
               Agent 只能使用你在企业微信授权的工具，不读取聊天记录。企业微信不能控制
-              AgentHerd；要先问你的操作，会在飞书等你确认。
+              AgentHerd。写入和无法判断是否只读的操作，需要你在飞书里确认。
             </p>
           </div>
         </>
@@ -651,7 +665,7 @@ function DingTalkDrawer({
           <div className="space-y-1.5 rounded-card border border-line bg-surface p-4">
             <div className="font-semibold text-ink-2 text-xs">安全边界</div>
             <p className="text-ink-2 text-xs leading-relaxed">
-              Agent 只能在任务中使用已授权的钉钉能力。发群消息、新建日程或文档，默认先在飞书问你，
+              Agent 只能在任务中使用已授权的钉钉能力。发群消息、新建日程或文档，默认先问你，
               {connected ? "可以在上面逐项改。" : "连上后可以逐项改。"}
             </p>
           </div>
