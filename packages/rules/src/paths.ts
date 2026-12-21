@@ -3,6 +3,8 @@ import path from "node:path";
 export interface PathContext {
   cwd: string;
   home: string;
+  /** AgentHerd's data home (`AGENTHERD_HOME`), when the guard list should also protect it. */
+  dataHome?: string;
 }
 
 /** True when `s` uses Windows drive, UNC, or backslash syntax. */

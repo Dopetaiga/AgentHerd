@@ -706,8 +706,8 @@ Approvals that come up together share one card; the owner taps per line, 「全�
 Built in, can be extended, cannot be overridden by rules or models. It applies to the Herder's
 own tool calls (and, before ADR 0029, to agent requests). Examples: recursive delete outside the
 session's working directory, `git push --force` to a default branch, piping a download into
-a shell, reading `~/.ssh`, keychains or `.env` files, changing AgentHerd's own files or the
-agents' permission configs.
+a shell, reading `~/.ssh`, keychains or `.env` files, changing AgentHerd's own files (in
+`~/.agentherd` and in the home `AGENTHERD_HOME` names) or the agents' permission configs.
 
 ### Rules
 
