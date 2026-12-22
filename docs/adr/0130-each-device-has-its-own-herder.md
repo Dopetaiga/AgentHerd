@@ -70,5 +70,4 @@ The design document has the details of each.
   is close to the task methods of `HerderHost` (`packages/core/src/herder-port.ts`). Plan 022 is on
   hold and has to be rewritten or dropped.
 - Memory scopes change from `project:<folder>` to a project id.
-- The sync server still needs its own ADR and a baseline change before it is built: frozen default 1
-  says AgentHerd has no server of its own.
+- The sync server has its own decision, [ADR 0131](0131-the-owner-chooses-the-sync-server.md).

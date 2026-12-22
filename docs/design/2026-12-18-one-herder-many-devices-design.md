@@ -13,7 +13,9 @@
   [05](../spec/05-channels.md), [06](../spec/06-security.md).
 - Plans: [020](../../plans/020-every-herd-db-write-is-kept-in-a-change-log.md),
   [021](../../plans/021-the-herd-runs-without-feishu.md),
-  [022](../../plans/022-the-host-has-a-herder-part-and-a-workstation-part.md) (on hold).
+  [022](../../plans/022-the-host-has-a-herder-part-and-a-workstation-part.md) (on hold),
+  [023](../../plans/023-one-sync-server-runs-on-node-and-on-cloudflare.md),
+  [024](../../plans/024-two-computers-pair-and-exchange-encrypted-messages.md).
 
 ## How to use this document
 
@@ -97,15 +99,15 @@ tasks also use `lark-cli`, the owner's Chrome (小红书, 知乎) and local tool
 for a device that is off. It never runs a Herder and never sees content. Why: maintainer,
 「不可能把主管放服务器的」. The reason as understood (assumed, not confirmed by the maintainer):
 AgentHerd is installed by each owner, the project does not run owners' Herders, and content stays with
-the owner.
+the owner. Which server is the owner's choice (D18).
 
 **D6. End-to-end encryption between the owner's devices.** Task updates, memory, commands and approvals
 are encrypted with keys only paired devices hold. Proposal, not settled (Q9): the first device makes a
 **herd key**; a new device gets it at pairing through a key exchange inside the QR flow (the pattern
 Happy uses for its account key); each device also has its own key pair to sign what it sends.
 
-**D7. Pairing.** A paired device shows a QR code; the new device scans it; both show a check code;
-the owner confirms on the paired device. Each device has its own identity and can be revoked alone.
+**D7. Pairing.** A paired device shows a link, for a phone as a QR code; the new device is given it;
+both show a check code; the owner confirms on the paired device. Each device has its own identity and can be revoked alone.
 The first device set up creates the herd.
 
 **D8. The app channel.** In phase 0 the pet is the only local chat entry. The owner can turn it
@@ -203,6 +205,19 @@ When the owner first gives work for a folder on a device, AgentHerd looks for it
 where they were set up. When it is off, they wait. No other device takes them over, so none runs
 twice.
 
+**D18. The owner chooses the sync server** (2026-12-22, [ADR 0131](../adr/0131-the-owner-chooses-the-sync-server.md)).
+
+- The first version offers two: the owner's own server, and Cloudflare in the owner's own account for
+  those who have no server. Both run the same small program (`packages/sync-server`), so to the app a
+  server is an address and an access code.
+- All devices of a herd use one server. The address travels in the pairing link, so only the first
+  device has it typed in.
+- Keys do not depend on the server. Moving to another one sends the new address to the paired devices
+  and needs no new pairing.
+- Later, when someone needs it: object storage or a shared drive, as a second transport. A public
+  server of the project comes after the maintainer has used his own for a while; it has to be paid for
+  and watched.
+
 ## Rejected, and why
 
 | Option | Why not |
@@ -220,6 +235,8 @@ twice.
 | Agents in cloud sandboxes (Omnara's current design) | Subscription logins need the owner's machine; cost; contradicts local-first. |
 | No server: LAN gateway with a listening port, or P2P only | The maintainer chose a version with a server: 「我们就只做有服务器的版本，通过服务器互联」. |
 | A splicing relay with one computer as the TLS server (LendHand's `relay.js`) | It fits the rejected fixed-home design. A device that is off must still get what it missed, so the server stores ciphertext and relays messages. LendHand's code stays a reference for pairing and the Android side. |
+| Radius, the relay behind Pi Roam | Its public API has no way to connect as a host, it keeps nothing for a device that is off, and its server code is not public (checked 2026-12-22). |
+| Tailscale, a tunnel, or `pi-env` port forwards as the only link | Both sides must be on. |
 | A project known by its git address or its folder | Some projects have no address and an address can change; a folder differs per computer (D16). |
 
 ## Shape
@@ -320,7 +337,7 @@ and open pull requests before assigning an ADR number.
 
 | Step | Outcome | Needs |
 | --- | --- | --- |
-| P1-a | Sync server and pairing: device keys, herd key, QR pairing with a check code, revoke, encrypted relay of messages, store and forward | Q1, Q9, an ADR and a baseline change |
+| P1-a | [023](../../plans/023-one-sync-server-runs-on-node-and-on-cloudflare.md): the sync server, on the owner's server and on Cloudflare. [024](../../plans/024-two-computers-pair-and-exchange-encrypted-messages.md): device keys, herd key, pairing with a check code, revoke, encrypted messages that wait for a device that is off | ADR 0131 accepted, a baseline change; Q9 for 024 |
 | P1-b | Projects have ids (D16), on one computer: memory scopes move from folders to ids | — |
 | P1-c | Shared tasks (D3, D9, D13): each computer sees the other's tasks, starts, prompts and stops them, and answers their approvals | P1-a, P1-b, Q5 |
 | P1-d | Results and ringing (D11) | P1-c, Q7 |
@@ -348,7 +365,7 @@ and open pull requests before assigning an ADR number.
 
 | # | Question | Blocks |
 | --- | --- | --- |
-| Q1 | Which server: share LendHand's (Aliyun 8.130.31.33, Node, systemd) or a new one? What runs there (Node, like the relay)? Can owners run their own? | P1-a |
+| Q1 | Answered 2026-12-22 (D18): the owner chooses; their own server or Cloudflare, with the same program. | — |
 | Q2 | Phone app stack. P2-b wants the TypeScript Herder on the phone: React Native / Expo, or an embedded JS engine or Node (dsh-go embeds Node), versus Kotlin native reusing LendHand's `android/core` and a second Herder implementation. SQLite's session extension is no longer needed there (D14). | P2-a, P2-b |
 | Q3 | Does the owner set up the Herder's model on each device, or is the key shared between devices, encrypted? | P2-b |
 | Q4 | Before P2-b, may the phone start a task on a chosen computer directly, without a Herder (Happy's model)? | P2-a |
@@ -356,7 +373,7 @@ and open pull requests before assigning an ADR number.
 | Q6 | The change log has no reader now and grows fast (3.3 MB in 30 minutes). Turn it off (`Store` has the option `changeLog: false`), or keep it for something else, such as backup? | — |
 | Q7 | Does opening the chat panel count as input for D11? | P1-d |
 | Q8 | Answered 2026-12-22 (D17): the Feishu connection belongs to the computer where it was bound. | — |
-| Q9 | Encryption design: herd key and device keys as proposed in D6; key change on revoke. | P1-a |
+| Q9 | Encryption design: herd key and device keys as proposed in D6; key change on revoke. Plan 024 §Keys has a full proposal to confirm. | plan 024 |
 | Q10 | Two devices change the same memory entry while apart: which one counts, and is the other kept? | P1-e |
 | Q11 | Which computer tidies the shared memory, and what happens when it is off for a long time? | P1-e |
 
@@ -418,8 +435,9 @@ Add to `docs/spec/glossary.md` with the first ADR of this work. **Relay** and "w
 ## Docs to update as the plans land
 
 - ADRs, one per group of decisions. Written: the app channel (0127); a Herder per device, shared tasks
-  and memory, project ids (0130). To write: the sync server and encryption (D5–D7), with a baseline
-  change, because frozen default 1 says AgentHerd has no server of its own; choosing a computer (D13).
+  and memory, project ids (0130); the sync server (0131), with a baseline change when plan 023 ships
+  it, because frozen default 1 says AgentHerd has no server of its own. To write: keys and pairing
+  (D6, D7); choosing a computer (D13).
 - Spec 01 lists "no cloud service", "no remote host" and "no mobile app" as non-goals for v1. Change it
   with the first step that ships one of them.
 - Spec 02 (processes, packages, storage), 05 (channels), 06 (trust boundaries), 07 (E2E scenarios),
@@ -467,3 +485,6 @@ Add to `docs/spec/glossary.md` with the first ADR of this work. **Relay** and "w
   duty lease and the copy of herd.db are gone. Q8 answered; Q10 and Q11 added. Plan 022 is on hold:
   its line between a Herder part and a workstation part is not where devices meet any more. Nothing
   reads plan 020's change log now (Q6). Pi Roam added to the research.
+- 2026-12-22: The owner chooses the sync server, and the first version offers an own server and
+  Cloudflare (D18, ADR 0131, proposed). A spike ran one core on Node and on Cloudflare's local runtime
+  with equal results. Q1 answered. Plans 023 (server) and 024 (pairing and encrypted messages) written.
