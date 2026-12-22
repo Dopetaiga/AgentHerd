@@ -1,6 +1,6 @@
 # ADR 0130: Each device has its own Herder; devices share tasks and memory
 
-- Status: Proposed
+- Status: Accepted (by the maintainer, 2026-12-22)
 - Date: 2026-12-22
 - Related: [A Herder on every device](../design/2026-12-18-one-herder-many-devices-design.md) (D1, D3,
   D9–D11, D13–D17), [0018](0018-one-herder-as-secretary-separate-approvals.md),

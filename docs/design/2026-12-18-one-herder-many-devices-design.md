@@ -337,7 +337,7 @@ and open pull requests before assigning an ADR number.
 
 | Step | Outcome | Needs |
 | --- | --- | --- |
-| P1-a | [023](../../plans/023-one-sync-server-runs-on-node-and-on-cloudflare.md): the sync server, on the owner's server and on Cloudflare. [024](../../plans/024-two-computers-pair-and-exchange-encrypted-messages.md): device keys, herd key, pairing with a check code, revoke, encrypted messages that wait for a device that is off | ADR 0131 accepted, a baseline change; Q9 for 024 |
+| P1-a | [023](../../plans/023-one-sync-server-runs-on-node-and-on-cloudflare.md): the sync server, on the owner's server and on Cloudflare. [024](../../plans/024-two-computers-pair-and-exchange-encrypted-messages.md): device keys, herd key, pairing with a check code, revoke, encrypted messages that wait for a device that is off | a baseline change; Q9 for 024 |
 | P1-b | Projects have ids (D16), on one computer: memory scopes move from folders to ids | — |
 | P1-c | Shared tasks (D3, D9, D13): each computer sees the other's tasks, starts, prompts and stops them, and answers their approvals | P1-a, P1-b, Q5 |
 | P1-d | Results and ringing (D11) | P1-c, Q7 |
@@ -488,3 +488,5 @@ Add to `docs/spec/glossary.md` with the first ADR of this work. **Relay** and "w
 - 2026-12-22: The owner chooses the sync server, and the first version offers an own server and
   Cloudflare (D18, ADR 0131, proposed). A spike ran one core on Node and on Cloudflare's local runtime
   with equal results. Q1 answered. Plans 023 (server) and 024 (pairing and encrypted messages) written.
+- 2026-12-22: The maintainer accepted ADR 0130 and ADR 0131. Plan 023 can start once its Feature Issue
+  is open. Plan 024 waits for the maintainer's yes to its key design (Q9).

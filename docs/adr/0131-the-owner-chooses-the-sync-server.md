@@ -1,6 +1,6 @@
 # ADR 0131: The owner chooses the sync server; one small program runs on a server or on Cloudflare
 
-- Status: Proposed
+- Status: Accepted (by the maintainer, 2026-12-22)
 - Date: 2026-12-22
 - Related: [A Herder on every device](../design/2026-12-18-one-herder-many-devices-design.md) (D5–D7,
   D18), [0130](0130-each-device-has-its-own-herder.md),
