@@ -257,6 +257,33 @@ describe("clean task publish", () => {
     expect(remoteFiles()).not.toContain("owner.txt");
   });
 
+  it("batches file and directory replacements with literal paths", {
+    timeout: 20_000,
+  }, async () => {
+    let updates = 0;
+    spaces = new Workspaces(home, (args, opts) => {
+      if (args[0] === "update-index") updates++;
+      return runGit(args, opts);
+    });
+    mkdirSync(join(project, "dir"));
+    writeFileSync(join(project, "dir", "old"), "old\n");
+    git("add", "dir");
+    git("commit", "-qm", "add directory");
+    const ws = await spaces.create(taskId, project);
+    const name = process.platform === "win32" ? "new file,1" : "new\tfile,1\nend";
+    rmSync(join(ws.cwd, "a.txt"));
+    mkdirSync(join(ws.cwd, "a.txt"));
+    writeFileSync(join(ws.cwd, "a.txt", name), "nested\n");
+    rmSync(join(ws.cwd, "dir"), { recursive: true });
+    writeFileSync(join(ws.cwd, "dir"), "flat\n");
+
+    expect(await spaces.publish(ws, options(ws.cwd))).toMatchObject({ kind: "pushed" });
+    expect(updates).toBe(1);
+    expect(at(remote, "show", `task:a.txt/${name}`)).toBe("nested");
+    expect(at(remote, "show", "task:dir")).toBe("flat");
+    expect(git("status", "--porcelain")).toBe("");
+  });
+
   it("publishes a deletion and fast-forwards a repeat publish", { timeout: 20_000 }, async () => {
     const ws = await spaces.create(taskId, project);
     at(ws.cwd, "rm", "b.txt");
