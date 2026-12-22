@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     "./protocol": "./src/protocol.ts",
-    "./node": "./src/node.ts"
+    "./node": "./src/node.ts",
+    "./cert": "./src/cert.ts"
   },
   "bin": {
     "agentherd-sync": "./bin/agentherd-sync.ts"
