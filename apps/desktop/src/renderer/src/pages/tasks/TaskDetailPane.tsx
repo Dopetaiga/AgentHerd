@@ -10,7 +10,8 @@ import { Markdown } from "../../components/Markdown";
 import { TaskTranscript, TaskTranscriptBody } from "../../components/TaskTranscript";
 import { Badge, Button } from "../../components/ui";
 import { pathLeaf } from "../../platform";
-import { call, host, type ItemSummary, type Task, useApp } from "../../store";
+import { type ItemSummary, type Task, useApp } from "../../store";
+import { answerItem, stopTask } from "../../task-actions";
 import {
   canStopTask,
   isRealProject,
@@ -36,15 +37,7 @@ function ApprovalCard({ item, pet }: { item: ItemSummary; pet: PetView | undefin
 
   const press = async (target: string, action: string, label: string) => {
     setBusyAction(action);
-    const nextPet = await call((h) => h.petPress(target, action));
-    if (nextPet !== undefined) {
-      useApp.setState({ pet: nextPet });
-      useApp.getState().toast(`已执行「${label}」`, "info");
-      void host()
-        .tasks()
-        .then((tasks) => useApp.setState({ tasks }))
-        .catch(() => {});
-    }
+    await answerItem(target, action, label);
     setBusyAction(undefined);
   };
 
@@ -172,16 +165,9 @@ export function TaskDetailPane({
 
   const stop = async () => {
     setStopping(true);
-    const ok = await call((h) => h.stopTask(task.id).then(() => true));
+    const stopped = await stopTask(task.id, task.title);
     setStopping(false);
-    if (ok === true) {
-      setConfirmStop(false);
-      useApp.getState().toast(`已停止任务「${task.title}」`, "info");
-      void host()
-        .tasks()
-        .then((tasks) => useApp.setState({ tasks }))
-        .catch(() => {});
-    }
+    if (stopped) setConfirmStop(false);
   };
 
   return (

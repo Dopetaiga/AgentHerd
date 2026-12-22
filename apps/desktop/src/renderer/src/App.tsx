@@ -4,6 +4,7 @@ import {
   Bot,
   Boxes,
   Brain,
+  Fence,
   FileText,
   Inbox,
   ListTodo,
@@ -26,12 +27,14 @@ import { HerdersPage } from "./pages/HerdersPage";
 import { MailboxPage } from "./pages/MailboxPage";
 import { MemoryPage } from "./pages/MemoryPage";
 import { ModelsPage } from "./pages/ModelsPage";
+import { PasturePage } from "./pages/PasturePage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { TasksPage } from "./pages/TasksPage";
 import { isMac } from "./platform";
 import { type Page, startStore, useApp } from "./store";
 
 const NAV: { page: Page; label: string; icon: LucideIcon }[] = [
+  { page: "pasture", label: "牧场", icon: Fence },
   { page: "tasks", label: "任务", icon: ListTodo },
   { page: "herders", label: "主管", icon: Bot },
   { page: "memory", label: "记忆", icon: Brain },
@@ -44,6 +47,7 @@ const NAV: { page: Page; label: string; icon: LucideIcon }[] = [
 ];
 
 const HEADERS: Record<Page, { title: string; hint: string }> = {
+  pasture: { title: "牧场", hint: "主管和 Agent 都在这里，点一只就能说话" },
   tasks: { title: "任务", hint: "Agent 在做什么，哪些在等你" },
   herders: {
     title: "主管",
@@ -156,6 +160,8 @@ function CurrentPage() {
 
 function PageBody({ page }: { page: Page }) {
   switch (page) {
+    case "pasture":
+      return <PasturePage />;
     case "tasks":
       return <TasksPage />;
     case "herders":
@@ -199,9 +205,10 @@ export function App() {
             {page === "docs" ||
             page === "herders" ||
             page === "mailbox" ||
+            page === "pasture" ||
             page === "tasks" ||
             page === "connections" ? (
-              // 文档 (ADR 0108), 主管, 信箱, 任务, and 应用连接 use the whole card for wide workspaces.
+              // 文档 (ADR 0108), 主管, 信箱, 牧场, 任务, and 应用连接 use the whole card for wide workspaces.
               <>
                 <ConnectionBanner />
                 <div className="app-no-drag min-h-0 flex-1">

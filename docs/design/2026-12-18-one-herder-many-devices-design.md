@@ -490,3 +490,6 @@ Add to `docs/spec/glossary.md` with the first ADR of this work. **Relay** and "w
   with equal results. Q1 answered. Plans 023 (server) and 024 (pairing and encrypted messages) written.
 - 2026-12-22: The maintainer accepted ADR 0130 and ADR 0131. Plan 023 can start once its Feature Issue
   is open. Plan 024 waits for the maintainer's yes to its key design (Q9).
+- 2026-12-22: The owner chose how several devices look together: the 牧场 page (issue #275, spec 08
+  §8), one meadow per device, the phone included. The first version shows this computer only.
+  P1-c adds the other computers there, P2-a the phone. 「添加设备」 will be on that page.

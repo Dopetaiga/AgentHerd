@@ -109,7 +109,8 @@ To continue or reopen any of these agents through the Herder, a fresh typed owne
 one saved task by title, full ID or eight-character ID. For Qwen Code and Oh My Pi it must begin with
 `Continue`, `Resume` or `继续`. The Herder can send that whole message, not a rewrite. Timers,
 intake and PR watches cannot dispatch work to any of these agents. A PR watch can still inform the owner.
-The owner can reply directly to a task's notice instead of going through the Herder.
+The owner can reply directly to a task's notice, or write to the task on the 牧场
+([08 §8](08-herder-interaction.md)), instead of going through the Herder.
 
 ### Verbatim rule
 

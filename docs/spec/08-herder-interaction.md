@@ -283,6 +283,31 @@ closing. The tray menu still opens the conversation without toggling it. If the 
 the shortcut opens the main window
 ([ADR 0080](../adr/0080-pet-shortcuts-and-where-it-floats.md)).
 
+## 8. The 牧场 page
+
+Agreed with the owner on 2026-12-22 (issue #275). It shows at a glance who is at work. It adds a
+view; 任务 stays the place for everything about a task.
+
+- A meadow is one device. This version has one: this computer. Other computers and the phone join
+  with the steps P1-c and P2-a of the
+  [multi-device design](../design/2026-12-18-one-herder-many-devices-design.md).
+- The Herder is the large white animal. Each task is one small animal, chosen by its agent
+  (`apps/desktop/src/renderer/src/pasture/NOTICE.md`); an agent without one gets the frog.
+- Up to nine tasks stand there: those that wait for the owner, the working, the stuck, then those
+  ended in the last 12 hours. The line under the title counts the live tasks without a place and
+  the requests that belong to no task. An animal keeps its place while it is there.
+- A working animal jumps, one that waits has a yellow bubble, a stuck or failed one is dim and
+  still. With `prefers-reduced-motion` nothing moves.
+- Nobody chosen: the box lists the latest tasks, the waiting ones first. A request can be answered
+  there only when the list shows it whole (one line, 60 characters wide); a longer one opens first.
+- A click, Enter or Space chooses an animal. The box then shows its latest report, its open requests
+  with their risk and buttons, 停止任务 (asks again), 完整对话 and an input. ✕, Escape or a click
+  beside the animals goes back.
+- Words typed to a task go to its agent unchanged, like a reply to one of its messages
+  ([ADR 0043](../adr/0043-tasks-work-on-hidden-copies.md)): at its next step when the agent takes
+  messages during a turn, else after the turn; an ended task starts again. They never answer an
+  approval. Words typed to the Herder are the same as words typed to the pet.
+
 ## Order of work
 
 1. `project_find`, `session_start` folder check, `herder_turns`.

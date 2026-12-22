@@ -29,6 +29,7 @@ Click the pet in the corner of your screen to tell the Herder what you want. The
 ### The Herder on your desktop
 
 - **Click her to talk.** DeepSeek Chibi, Claude Chibi, Clawd or one of 14 anime figures sits in a corner of your screen. A click opens the conversation with the Herder, with task cards and approvals right there. Drop a file on her to hand it over.
+- **See who is at work.** On the 牧场 (pasture) page the Herder and every task stand on a meadow, one animal per agent. A yellow bubble means it waits for you. Click one to read its report, answer its request or tell it something.
 - **See what she is doing.** She reads a book while she thinks and hops when a reply arrives; a small dot above her for each running task shows which one waits for you.
 - **Out of sight, still in the loop.** System notifications, an icon in the menu bar for status, and quiet hours at night.
 - **Shortcuts.** Press ⇧⌘Space to chat from any app. Press ⇧⌘Y twice to allow the oldest request you can approve in the pet.

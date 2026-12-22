@@ -41,6 +41,7 @@ export type Stage = Task["stage"];
 export type Mode = HostStatus["mode"];
 
 export type Page =
+  | "pasture"
   | "tasks"
   | "herders"
   | "memory"
@@ -108,6 +109,7 @@ interface AppState {
 }
 
 const PAGES: readonly Page[] = [
+  "pasture",
   "tasks",
   "herders",
   "memory",
