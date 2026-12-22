@@ -2,16 +2,28 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  deviceProblem,
+  digitsText,
+  linkText,
+  presenceText,
+} from "../src/renderer/src/pasture/device-texts.ts";
+import {
   bubbleText,
+  deviceLands,
   fitsRow,
   keepSlots,
+  LAND,
+  type Land,
   landPaths,
+  MAX_DEVICES,
   MAX_SHOWN,
   moodOf,
+  placeOn,
   recentRows,
   SLOTS,
   shortTitle,
   shownTasks,
+  VIEW,
 } from "../src/renderer/src/pasture/layout.ts";
 import { ANIMALS, animalOf, spriteOf } from "../src/renderer/src/pasture/sprites.ts";
 import type { ItemSummary, Task } from "../src/renderer/src/store.ts";
@@ -178,5 +190,65 @@ describe("the land", () => {
   it("is the same every time, so it does not flicker", () => {
     expect(landPaths(200, 120, 160, 80)).toEqual(landPaths(200, 120, 160, 80));
     expect(landPaths(200, 120, 160, 80).ground).not.toBe("");
+  });
+});
+
+describe("the meadows of other devices", () => {
+  const boxOf = (l: Land) => ({
+    left: l.x - l.rx,
+    right: l.x + l.rx,
+    top: l.y - l.ry,
+    bottom: l.y + l.ry,
+  });
+
+  it("leaves this computer's meadow as it is while it is alone", () => {
+    expect(deviceLands(0)).toEqual({ own: LAND, others: [] });
+    for (const at of SLOTS) expect(placeOn(LAND, at)).toEqual(at);
+  });
+
+  it("gives every device up to the most its own place inside the picture", () => {
+    for (let count = 1; count <= MAX_DEVICES + 2; count++) {
+      const { own, others } = deviceLands(count);
+      expect(others).toHaveLength(Math.min(count, MAX_DEVICES));
+      const boxes = [own, ...others].map(boxOf);
+      for (const [i, a] of boxes.entries()) {
+        expect(a.left).toBeGreaterThanOrEqual(0);
+        expect(a.right).toBeLessThanOrEqual(VIEW.width);
+        expect(a.top).toBeGreaterThanOrEqual(0);
+        expect(a.bottom).toBeLessThanOrEqual(VIEW.height);
+        for (const b of boxes.slice(i + 1))
+          expect(
+            a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top,
+          ).toBe(true);
+      }
+      // The animals stay on their meadow.
+      for (const at of SLOTS.map((slot) => placeOn(own, slot)))
+        expect(((at.x - own.x) / own.rx) ** 2 + ((at.y - own.y) / own.ry) ** 2).toBeLessThan(1);
+    }
+  });
+});
+
+describe("what the owner reads about devices", () => {
+  const device = { id: "d", name: "家里 iMac", system: "macOS", version: "1", online: false };
+
+  it("says when a device was last there", () => {
+    const now = new Date(2026, 11, 23, 9, 0);
+    const seen = new Date(2026, 11, 22, 23, 10).getTime();
+    expect(presenceText({ ...device, seen, online: true }, now)).toBe("在线");
+    expect(presenceText({ ...device, seen }, now)).toBe("昨天 23:10 离线");
+    expect(presenceText({ ...device, seen: 0 }, now)).toBe("还没上线过");
+  });
+
+  it("says why this computer is not connected, and only while it is not", () => {
+    const view = { ready: true, server: "s:1", self: { name: "A" }, devices: [] };
+    expect(linkText({ ...view, state: "online" })).toBe("已连上 s:1");
+    expect(linkText({ ...view, state: "offline", problem: "unreachable" })).toContain("连不上");
+    expect(linkText({ ...view, state: "offline" })).toContain("正在重试");
+  });
+
+  it("puts refusals into words and leaves other errors as they are", () => {
+    expect(deviceProblem("wrong-code")).toBe("访问码不对。");
+    expect(deviceProblem("AgentHerd is not running yet")).toBe("AgentHerd is not running yet");
+    expect(digitsText("482913")).toBe("482 913");
   });
 });

@@ -5,7 +5,17 @@ import { partitionTasks } from "../tasks";
 
 /** The drawing's own units; the page scales it to the window. */
 export const VIEW = { width: 1096, height: 420 } as const;
-export const LAND = { x: 548, y: 205, rx: 430, ry: 172 } as const;
+/** A meadow: the middle of an ellipse and its two radii. */
+export interface Land {
+  x: number;
+  y: number;
+  rx: number;
+  ry: number;
+}
+/** The meadow of this computer while it is alone. HERDER_AT and SLOTS are places on it. */
+export const LAND: Land = { x: 548, y: 205, rx: 430, ry: 172 };
+/** The same meadow next to those of other devices. */
+const LAND_SHARED: Land = { x: 366, y: 196, rx: 342, ry: 166 };
 /** Where the Herder's feet are. */
 export const HERDER_AT = { x: 250, y: 238 } as const;
 
@@ -23,6 +33,37 @@ export const SLOTS: readonly { x: number; y: number }[] = [
 ];
 
 export const MAX_SHOWN = SLOTS.length;
+
+/** Other devices with a meadow; the rest are only in the 「设备」 list. */
+export const MAX_DEVICES = 6;
+
+/** The meadows, this computer's and one for each other device (at most MAX_DEVICES). */
+export function deviceLands(others: number): { own: Land; others: Land[] } {
+  const count = Math.min(others, MAX_DEVICES);
+  if (count === 0) return { own: LAND, others: [] };
+  if (count === 1) return { own: LAND_SHARED, others: [{ x: 912, y: 196, rx: 150, ry: 88 }] };
+  const columns = count <= 3 ? [912] : [828, 1004];
+  const rows = Math.ceil(count / columns.length);
+  const rx = columns.length === 1 ? 140 : 80;
+  const ry = rows === 2 ? 62 : 46;
+  return {
+    own: LAND_SHARED,
+    others: Array.from({ length: count }, (_, i) => ({
+      x: columns[i % columns.length] as number,
+      y: 196 + (Math.floor(i / columns.length) - (rows - 1) / 2) * (rows === 2 ? 196 : 134),
+      rx,
+      ry,
+    })),
+  };
+}
+
+/** Where a place on LAND is on this meadow. */
+export function placeOn(land: Land, at: { x: number; y: number }): { x: number; y: number } {
+  return {
+    x: Math.round(land.x + ((at.x - LAND.x) * land.rx) / LAND.rx),
+    y: Math.round(land.y + ((at.y - LAND.y) * land.ry) / LAND.ry),
+  };
+}
 
 /** An ended task stays on the pasture this long. */
 const ENDED_STAYS_MS = 12 * 60 * 60_000;

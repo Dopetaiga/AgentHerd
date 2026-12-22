@@ -1,14 +1,18 @@
 // The picture of the 牧场: one meadow for this computer, the Herder and an animal for each task.
 
-import { memo, type ReactNode } from "react";
+import type { DevicesView } from "@agentherd/host/api";
+import { memo, type ReactNode, useMemo } from "react";
 import type { ItemSummary, Task } from "../store";
+import { presenceText } from "./device-texts";
 import {
   bubbleText,
+  deviceLands,
   HERDER_AT,
-  LAND,
+  type Land,
   landPaths,
   type Mood,
   moodOf,
+  placeOn,
   SLOTS,
   shortTitle,
   VIEW,
@@ -17,6 +21,11 @@ import { type Animal, animalOf, spriteOf } from "./sprites";
 
 /** The Herder's id among the chosen ones; task ids are UUIDs. */
 export const HERDER = "herder";
+
+type Device = DevicesView["devices"][number];
+
+/** The id of another device's Herder among the chosen ones. */
+export const deviceKey = (id: string): string => `device:${id}`;
 
 const MOTION: Record<Mood, string> = {
   busy: "pasture-hop",
@@ -92,11 +101,10 @@ export function AnimalPicture({
   );
 }
 
-const meadow = landPaths(LAND.x, LAND.y, LAND.rx, LAND.ry);
-
-const Meadow = memo(function Meadow() {
+const Meadow = memo(function Meadow({ x, y, rx, ry, off = false }: Land & { off?: boolean }) {
+  const meadow = useMemo(() => landPaths(x, y, rx, ry), [x, y, rx, ry]);
   return (
-    <g shapeRendering="crispEdges">
+    <g shapeRendering="crispEdges" className={off ? "pasture-off" : undefined}>
       <path d={meadow.shade} className="pasture-shade" />
       <path d={meadow.ground} className="pasture-ground" />
       <path d={meadow.tufts} className="pasture-tufts" />
@@ -183,12 +191,52 @@ function Dots({ x, y }: { x: number; y: number }) {
   );
 }
 
+/** Another device: its meadow and its Herder. Its tasks are not shared yet (P1-c). */
+function OtherDevice({
+  device,
+  land,
+  chosen,
+  onChoose,
+}: {
+  device: Device;
+  land: Land;
+  chosen: boolean;
+  onChoose: (id: string) => void;
+}) {
+  const herder = spriteOf("herder");
+  const at = { x: land.x, y: land.y + 10 };
+  const status = presenceText(device);
+  return (
+    <Someone
+      id={deviceKey(device.id)}
+      label={`${device.name} 的主管，${status}`}
+      name={`${shortTitle(device.name, 18)}${device.online ? "" : " · 离线"}`}
+      x={at.x}
+      y={at.y}
+      height={herder.height * herder.scale}
+      dim={!device.online}
+      chosen={chosen}
+      onChoose={onChoose}
+    >
+      <AnimalFigure
+        animal="herder"
+        x={at.x}
+        y={at.y}
+        size={herder.scale}
+        mood={device.online ? "resting" : "stuck"}
+      />
+    </Someone>
+  );
+}
+
 export function PastureMap({
   tasks,
   items,
   slots,
   herderOn,
   herderBusy,
+  name,
+  devices,
   chosen,
   onChoose,
 }: {
@@ -198,13 +246,24 @@ export function PastureMap({
   herderOn: boolean;
   /** The Herder works on an answer. */
   herderBusy: boolean;
+  /** What the owner calls this computer; shown when there are others. */
+  name: string;
+  /** The owner's other devices. */
+  devices: readonly Device[];
   chosen: string | undefined;
   onChoose: (id: string | undefined) => void;
 }) {
   const herder = spriteOf("herder");
+  const lands = useMemo(() => deviceLands(devices.length), [devices.length]);
+  const { own } = lands;
+  const others = lands.others.flatMap((land, i) => {
+    const device = devices[i];
+    return device === undefined ? [] : [{ device, land }];
+  });
+  const home = placeOn(own, HERDER_AT);
   const placed = tasks.flatMap((task) => {
     const at = SLOTS[slots.get(task.id) ?? -1];
-    return at === undefined ? [] : [{ task, at }];
+    return at === undefined ? [] : [{ task, at: placeOn(own, at) }];
   });
   // Those in front are drawn last, and read last by a screen reader.
   placed.sort((a, b) => a.at.y - b.at.y);
@@ -216,13 +275,28 @@ export function PastureMap({
       onClick={() => onChoose(undefined)}
     >
       <title>牧场</title>
-      <Meadow />
+      {others.map(({ device, land }) => (
+        <path
+          key={device.id}
+          d={`M${own.x + own.rx - 20} ${own.y}C${own.x + own.rx + 50} ${own.y} ${land.x - land.rx - 50} ${land.y} ${land.x - land.rx + 20} ${land.y}`}
+          className={`pasture-path ${device.online ? "" : "pasture-off"}`}
+        />
+      ))}
+      <Meadow {...own} />
+      {others.map(({ device, land }) => (
+        <Meadow key={device.id} {...land} off={!device.online} />
+      ))}
+      {others.length > 0 && (
+        <text x={own.x} y={own.y + own.ry + 34} className="pasture-place">
+          {shortTitle(name, 30)} · 这台
+        </text>
+      )}
       <Someone
         id={HERDER}
         label="主管"
         name={herderOn ? "主管" : "主管 · 没启动"}
-        x={HERDER_AT.x}
-        y={HERDER_AT.y}
+        x={home.x}
+        y={home.y}
         height={herder.height * herder.scale}
         dim={!herderOn}
         chosen={chosen === HERDER}
@@ -230,12 +304,12 @@ export function PastureMap({
       >
         <AnimalFigure
           animal="herder"
-          x={HERDER_AT.x}
-          y={HERDER_AT.y}
+          x={home.x}
+          y={home.y}
           size={herder.scale}
           mood={herderOn ? "resting" : "stuck"}
         />
-        {herderBusy && <Dots x={HERDER_AT.x} y={HERDER_AT.y - herder.height * herder.scale - 14} />}
+        {herderBusy && <Dots x={home.x} y={home.y - herder.height * herder.scale - 14} />}
       </Someone>
       {placed.map(({ task, at }) => {
         const animal = animalOf(task.agent);
@@ -271,6 +345,15 @@ export function PastureMap({
           </Someone>
         );
       })}
+      {others.map(({ device, land }) => (
+        <OtherDevice
+          key={device.id}
+          device={device}
+          land={land}
+          chosen={chosen === deviceKey(device.id)}
+          onChoose={onChoose}
+        />
+      ))}
     </svg>
   );
 }

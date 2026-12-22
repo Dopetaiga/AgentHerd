@@ -1,7 +1,7 @@
 // The box at the bottom of the 牧场. Nobody chosen: what happened lately, the ones that wait
 // first. Someone chosen: they stand in the box and talk, with their buttons and an input.
 
-import type { PetView } from "@agentherd/host/api";
+import type { DevicesView, PetView } from "@agentherd/host/api";
 import { CornerDownLeft, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { RISK_LABEL, STAGE_LABEL } from "../components/labels";
@@ -18,6 +18,7 @@ import {
   taskDurationText,
   taskTimeLabel,
 } from "../tasks";
+import { presenceText } from "./device-texts";
 import { fitsRow, landPaths, moodOf, type RecentRow } from "./layout";
 import { AnimalFigure, AnimalPicture } from "./PastureMap";
 import { type Animal, animalOf, spriteOf } from "./sprites";
@@ -218,7 +219,7 @@ function TalkBox({
   actions: ReactNode;
   onClose: () => void;
   children: ReactNode;
-  input: ReactNode;
+  input?: ReactNode;
 }) {
   return (
     <div className="flex h-full gap-4 px-5 py-4">
@@ -346,6 +347,42 @@ export function TaskTalk({
       </TalkBox>
       {reading && <TaskTranscript task={task} onClose={() => setReading(false)} />}
     </>
+  );
+}
+
+/** Another device's Herder. What it works on is not shared yet (P1-c), and the box says so. */
+export function DeviceTalk({
+  device,
+  onManage,
+  onClose,
+}: {
+  device: DevicesView["devices"][number];
+  onManage: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <TalkBox
+      animal="herder"
+      mood={device.online ? "resting" : "stuck"}
+      name={`${device.name} 的主管`}
+      about={device.system}
+      badge={<Badge tone={device.online ? "green" : "gray"}>{presenceText(device)}</Badge>}
+      onClose={onClose}
+      actions={
+        <Button variant="ghost" size="sm" onClick={onManage}>
+          管理设备
+        </Button>
+      }
+    >
+      <p className="text-ink text-md leading-relaxed">
+        {device.online
+          ? "我在这台电脑上，已经和你这边连上了。"
+          : "这台电脑现在没连上，开机后会自己回来。"}
+      </p>
+      <p className="text-ink-muted text-md">
+        它上面的任务暂时看不到，也还不能从这里派活，要到那台电脑上操作。
+      </p>
+    </TalkBox>
   );
 }
 

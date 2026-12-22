@@ -1,11 +1,16 @@
-// 牧场: who is at work on this computer, seen at a glance (issue #275). The Herder and one animal
-// for each task stand on a meadow; the box below says what happened, or talks for the chosen one.
+// 牧场: who is at work, seen at a glance (issue #275). The Herder and one animal for each task
+// stand on this computer's meadow, the owner's other devices have their own (issue #278); the box
+// below says what happened, or talks for the chosen one.
 
+import { Plus } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Button, Dot } from "../components/ui";
 import { devOpen } from "../dev-bridge";
+import { AddDevice } from "../pasture/AddDevice";
+import { DevicesDialog } from "../pasture/DevicesDialog";
 import { keepSlots, recentRows, shownTasks } from "../pasture/layout";
-import { HERDER, PastureMap } from "../pasture/PastureMap";
-import { HerderTalk, RecentList, TaskTalk } from "../pasture/TalkBox";
+import { deviceKey, HERDER, PastureMap } from "../pasture/PastureMap";
+import { DeviceTalk, HerderTalk, RecentList, TaskTalk } from "../pasture/TalkBox";
 import "../pasture/pasture.css";
 import { thinkingOf } from "../pet/sprite";
 import { call, useApp } from "../store";
@@ -24,9 +29,15 @@ export function PasturePage() {
     () => devOpen()?.replace(/^pasture-/, "") || undefined,
   );
 
+  const link = useApp((s) => s.devices);
+  const [dialog, setDialog] = useState<"add" | "devices" | undefined>();
+
   // The cards carry the buttons of the open approvals.
   useEffect(() => {
     void call((h) => h.pet()).then((next) => next !== undefined && useApp.setState({ pet: next }));
+    void call((h) => h.devices()).then(
+      (next) => next !== undefined && useApp.setState({ devices: next }),
+    );
   }, []);
 
   useEffect(() => {
@@ -58,7 +69,15 @@ export function PasturePage() {
   }, [slots]);
 
   const task = tasks.find((t) => t.id === chosen);
-  const talking = chosen === HERDER ? HERDER : task?.id;
+  const others = link?.devices ?? [];
+  const device = others.find((d) => deviceKey(d.id) === chosen);
+  const talking = chosen === HERDER || device !== undefined ? chosen : task?.id;
+  const linked = link !== undefined && link.state !== "off";
+  // The digits wait for the owner, also after they closed the dialog with the link.
+  const comparing = link?.pairing?.role === "first" && link.pairing.step === "compare";
+  useEffect(() => {
+    if (comparing) setDialog("add");
+  }, [comparing]);
   const thinking = herderOn && thinkingOf(pet?.history ?? [], 0, Date.now());
   const buckets = useMemo(() => partitionTasks(tasks, items), [tasks, items]);
   const busy = buckets.active.filter((t) => t.stage === "working").length;
@@ -73,12 +92,32 @@ export function PasturePage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 bg-canvas px-7 pt-5 pb-6">
-      <header className="shrink-0">
-        <h1 className="font-semibold text-ink text-xl tracking-[-0.2px]">牧场</h1>
-        <p className="mt-0.5 text-ink-muted text-md">
-          {summary.filter((part) => part !== "").join(" · ")}
-        </p>
+      <header className="flex shrink-0 items-center justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="font-semibold text-ink text-xl tracking-[-0.2px]">牧场</h1>
+          <p className="mt-0.5 text-ink-muted text-md">
+            {summary.filter((part) => part !== "").join(" · ")}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {linked && (
+            <Button variant="ghost" onClick={() => setDialog("devices")}>
+              <Dot tone={link.state === "online" ? "green" : "amber"} />
+              设备
+            </Button>
+          )}
+          <Button disabled={link === undefined} onClick={() => setDialog("add")}>
+            <Plus size={14} />
+            添加设备
+          </Button>
+        </div>
       </header>
+      {link !== undefined && dialog === "add" && (
+        <AddDevice view={link} onClose={() => setDialog(undefined)} />
+      )}
+      {linked && dialog === "devices" && (
+        <DevicesDialog view={link} onClose={() => setDialog(undefined)} />
+      )}
       <div className="min-h-0 flex-1">
         <PastureMap
           tasks={shown}
@@ -86,6 +125,8 @@ export function PasturePage() {
           slots={slots}
           herderOn={herderOn}
           herderBusy={thinking}
+          name={link?.self.name ?? ""}
+          devices={others}
           chosen={talking}
           onChoose={setChosen}
         />
@@ -97,6 +138,12 @@ export function PasturePage() {
             on={herderOn}
             busy={thinking}
             onDetails={() => setPage("herders")}
+            onClose={() => setChosen(undefined)}
+          />
+        ) : device !== undefined ? (
+          <DeviceTalk
+            device={device}
+            onManage={() => setDialog("devices")}
             onClose={() => setChosen(undefined)}
           />
         ) : task !== undefined ? (

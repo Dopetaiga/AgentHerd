@@ -5,6 +5,7 @@ import type {
   AgentView,
   AppsView,
   DanjuanView,
+  DevicesView,
   DocsTree,
   FeedView,
   HostApi,
@@ -89,6 +90,8 @@ interface AppState {
   mailbox: MailboxView | undefined;
   /** 文档 (ADR 0108); loaded when the page shows, then kept by "docs" events. */
   docs: DocsTree | undefined;
+  /** The owner's devices (ADR 0130); loaded when the 牧场 shows, then kept by "devices" events. */
+  devices: DevicesView | undefined;
   providers: ProviderView[];
   setup: SetupState | undefined;
   page: Page;
@@ -159,6 +162,7 @@ export const useApp = create<AppState>()((set, get) => ({
   plugins: undefined,
   mailbox: undefined,
   docs: undefined,
+  devices: undefined,
   providers: [],
   setup: undefined,
   page: hashPage() ?? "tasks",
@@ -273,6 +277,9 @@ function applyEvent(event: HostEvent): void {
       break;
     case "docs":
       useApp.setState({ docs: event.data });
+      break;
+    case "devices":
+      useApp.setState({ devices: event.data });
       break;
     case "login":
       useApp.setState({ login: event.data });

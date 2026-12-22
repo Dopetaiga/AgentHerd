@@ -291,6 +291,8 @@ view; 任务 stays the place for everything about a task.
 - A meadow is one device. This version has one: this computer. Other computers and the phone join
   with the steps P1-c and P2-a of the
   [multi-device design](../design/2026-12-18-one-herder-many-devices-design.md).
+- 「添加设备」 is at the top right. Until those steps are done it opens a dialog that says devices
+  cannot be added yet and how it will work. It starts nothing.
 - The Herder is the large white animal. Each task is one small animal, chosen by its agent
   (`apps/desktop/src/renderer/src/pasture/NOTICE.md`); an agent without one gets the frog.
 - Up to nine tasks stand there: those that wait for the owner, the working, the stuck, then those

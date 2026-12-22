@@ -492,4 +492,5 @@ Add to `docs/spec/glossary.md` with the first ADR of this work. **Relay** and "w
   is open. Plan 024 waits for the maintainer's yes to its key design (Q9).
 - 2026-12-22: The owner chose how several devices look together: the 牧场 page (issue #275, spec 08
   §8), one meadow per device, the phone included. The first version shows this computer only.
-  P1-c adds the other computers there, P2-a the phone. 「添加设备」 will be on that page.
+  P1-c adds the other computers there, P2-a the phone. 「添加设备」 is on that page and says it is
+  not ready; P1-a (plan 024) gives it the pairing of D7.

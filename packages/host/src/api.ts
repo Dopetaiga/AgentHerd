@@ -48,7 +48,7 @@ export type {
   MailboxSource,
   ScheduleWhen,
 } from "@agentherd/core";
-export type { DevicesProblem, PairingProblem, PairingView } from "@agentherd/devices";
+export type { PairingProblem, PairingView } from "@agentherd/devices";
 export type {
   ControlInventory,
   ControlProposal,

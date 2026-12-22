@@ -45,6 +45,26 @@
 .pasture-shadow {
   fill: var(--pasture-shadow);
 }
+/* The meadow of a device that is offline, and the way to it. */
+.pasture-off {
+  filter: saturate(0.3);
+  opacity: 0.6;
+}
+.pasture-path {
+  fill: none;
+  stroke: var(--pasture-gold);
+  stroke-width: 3;
+  stroke-dasharray: 3 9;
+}
+.pasture-path.pasture-off {
+  stroke: var(--ah-text-dim);
+}
+.pasture-place {
+  font-size: 13.5px;
+  font-weight: 600;
+  text-anchor: middle;
+  fill: var(--ah-text-primary);
+}
 
 .pasture-body {
   filter: var(--pasture-edge);

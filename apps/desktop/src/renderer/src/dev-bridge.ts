@@ -21,6 +21,7 @@
 // The pet window (/pet.html, ADR 0070) uses the same bridge; `?pet=` picks what it shows:
 //   waiting          an approval waits for the owner
 //   done             a task just finished
+// `?devices=` picks what the 牧场 knows of other devices (see dev-devices.ts).
 // `&arm=1` with `?pet=waiting` shows the approve shortcut's first press (ADR 0080).
 
 import type {
@@ -60,6 +61,7 @@ import { HERD_UI_TARGET, herdUiChoices, herdUiFence } from "@agentherd/protocol/
 import type { Bridge } from "../../shared/bridge";
 import type { Theme } from "../../shared/theme";
 import { sampleConnectionActions } from "./dev-actions";
+import { fakeDevices } from "./dev-devices";
 import {
   PLACEHOLDER_QR,
   providers,
@@ -850,6 +852,7 @@ function installFakeBridge(): void {
   };
 
   const fake: RemoteHost = {
+    ...fakeDevices(new URLSearchParams(location.search).get("devices"), emit, delay),
     apps: (search) =>
       delay({
         ...apps,
