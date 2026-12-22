@@ -821,6 +821,27 @@ describe("mail, GitHub work and 小红书 through the mailbox (ADR 0100)", () =>
     ).rejects.toThrow(/assigned/);
   });
 
+  it("follow-up of a work source is turned on and off without losing where it looks (#266)", async () => {
+    const mailbox: MailboxSource[] = [];
+    const { call } = tools({}, { mailbox });
+    const config = { what: ["reviews"], repo: "acme/app" };
+    await call("mailbox_add", { kind: "work", name: "PR", note: "要我审的", config });
+    expect(mailbox[0]?.config).toEqual(config);
+    await call("mailbox_change", { source: "PR", skipOwn: true, remind: true });
+    expect(mailbox[0]?.config).toEqual({ ...config, skipOwn: true, remind: true });
+    await call("mailbox_change", { source: "PR", remind: false });
+    expect(mailbox[0]?.config).toEqual({ ...config, skipOwn: true });
+    await call("mailbox_add", {
+      kind: "mail",
+      name: "信",
+      note: "y",
+      config: { query: "in:inbox" },
+    });
+    await expect(call("mailbox_change", { source: "信", remind: true })).rejects.toThrow(
+      /only a work source/,
+    );
+  });
+
   it("小红书 comments and @ are a social source", async () => {
     const mailbox: MailboxSource[] = [];
     const { call } = tools({}, { mailbox });

@@ -209,7 +209,7 @@ describe("watches that moved into the mailbox (ADR 0100)", () => {
         },
       ]);
     };
-    const letters = await workLetters(gh, {
+    const { letters, reminders } = await workLetters(gh, {
       what: ["assigned", "reviews"],
       repo: "openai/codex",
       label: "bug",
@@ -226,9 +226,125 @@ describe("watches that moved into the mailbox (ADR 0100)", () => {
         link: "https://github.com/openai/codex/pull/8",
       },
     ]);
+    expect(reminders).toBeUndefined();
+    expect(calls.flat()).not.toContain("-author:@me");
     expect(calls[0]).toEqual(expect.arrayContaining(["--assignee=@me", "--repo", "openai/codex"]));
     expect(calls[1]).toEqual(expect.arrayContaining(["--review-requested=@me"]));
     await expect(workLetters(gh, { what: [] })).rejects.toThrow("work needs what");
+  });
+
+  describe("GitHub work: follow-up (issue #266)", () => {
+    const DAY = 24 * 60 * 60_000;
+    const start = Date.parse("2026-12-01T00:00:00Z");
+    const at = (days: number) => new Date(start + days * DAY);
+    const url = (n: number) => `https://github.com/acme/app/pull/${n}`;
+    const config = { what: ["reviews"], skipOwn: true, remind: true };
+    type Item = {
+      n: number;
+      opened: number;
+      state?: string;
+      reviews?: number;
+      pages?: boolean[][];
+    };
+
+    /** GitHub with these pull requests; `down` fails the reads of single items. */
+    function github(items: Item[]) {
+      const hub = { items, down: false, calls: [] as string[][] };
+      const gh = async (args: string[]): Promise<string> => {
+        hub.calls.push(args);
+        if (args[0] === "search") {
+          return JSON.stringify(
+            hub.items.map((i) => ({
+              number: i.n,
+              title: `PR ${i.n}`,
+              url: url(i.n),
+              repository: { nameWithOwner: "acme/app" },
+              createdAt: at(i.opened).toISOString(),
+            })),
+          );
+        }
+        if (args[1] === "user") return "me\n";
+        if (hub.down) throw new Error("offline");
+        const item = hub.items.find((i) => args.includes(`url=${url(i.n)}`));
+        const pages = item?.pages ?? [[]];
+        const before = args.find((a) => a.startsWith("before="));
+        const page = before === undefined ? 0 : Number(before.slice("before=".length));
+        return JSON.stringify({
+          data: {
+            resource: {
+              state: item?.state ?? "OPEN",
+              comments: {
+                nodes: (pages[page] ?? []).map((viewerDidAuthor) => ({ viewerDidAuthor })),
+                pageInfo: { hasPreviousPage: page + 1 < pages.length, startCursor: `${page + 1}` },
+              },
+              reviews: { totalCount: item?.reviews ?? 0 },
+            },
+          },
+        });
+      };
+      return { hub, gh };
+    }
+
+    it("asks GitHub to leave out the owner's own items", async () => {
+      const { hub, gh } = github([]);
+      await workLetters(gh, config, undefined, at(0));
+      expect(hub.calls[0]?.slice(-2)).toEqual(["--", "-author:@me"]);
+    });
+
+    it("reminds once at two days, only about what nobody answered or closed", async () => {
+      const { hub, gh } = github([]);
+      let r = await workLetters(gh, config, undefined, at(0));
+      hub.items = [
+        { n: 1, opened: 1 },
+        { n: 2, opened: 1, reviews: 1 },
+        { n: 3, opened: 1, state: "CLOSED" },
+        { n: 4, opened: 1, pages: [[false], [true]] },
+      ];
+      r = await workLetters(gh, config, r.state, at(1));
+      expect(r.reminders).toEqual([]);
+      hub.calls = [];
+      r = await workLetters(gh, config, r.state, at(2.99));
+      expect(r.reminders).toEqual([]);
+      expect(hub.calls).toHaveLength(1);
+      r = await workLetters(gh, config, r.state, at(3));
+      expect(r.reminders?.map((l) => l.id)).toEqual([url(1)]);
+      r = await workLetters(gh, config, r.state, at(9));
+      expect(r.reminders).toEqual([]);
+    });
+
+    it("does not tell an item twice when it leaves the search and comes back", async () => {
+      const { hub, gh } = github([{ n: 1, opened: 0 }]);
+      let r = await workLetters(gh, config, undefined, at(0));
+      r = await workLetters(gh, config, r.state, at(2));
+      expect(r.reminders).toHaveLength(1);
+      const items = hub.items;
+      hub.items = [];
+      r = await workLetters(gh, config, r.state, at(3));
+      hub.items = items;
+      r = await workLetters(gh, config, r.state, at(9));
+      expect(r.reminders).toEqual([]);
+    });
+
+    it("never tells what was old on the first look; an old item asked later gets two days", async () => {
+      const { hub, gh } = github([{ n: 1, opened: -5 }]);
+      let r = await workLetters(gh, config, undefined, at(0));
+      hub.items.push({ n: 2, opened: -5 });
+      r = await workLetters(gh, config, r.state, at(1));
+      expect(r.reminders).toEqual([]);
+      r = await workLetters(gh, config, r.state, at(3));
+      expect(r.reminders?.map((l) => l.id)).toEqual([url(2)]);
+    });
+
+    it("sends nothing while GitHub cannot be read, then reminds once after days away", async () => {
+      const { hub, gh } = github([{ n: 1, opened: 0 }]);
+      const first = await workLetters(gh, config, undefined, at(0));
+      hub.down = true;
+      await expect(workLetters(gh, config, first.state, at(2))).rejects.toThrow("offline");
+      hub.down = false;
+      const back = await workLetters(gh, config, first.state, at(6));
+      expect(back.reminders?.map((l) => l.id)).toEqual([url(1)]);
+      expect((await workLetters(gh, config, back.state, at(7))).reminders).toEqual([]);
+    });
   });
 
   it("mail: a Gmail search since the source was made; a missing Gmail is said plainly", async () => {

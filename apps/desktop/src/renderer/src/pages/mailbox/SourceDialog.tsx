@@ -439,6 +439,24 @@ export function SourceDialog({
                 />
               </Field>
             </div>
+            <div className="flex flex-wrap items-center gap-4 text-md">
+              <label className="flex cursor-pointer items-center gap-1.5 text-ink-2">
+                <input
+                  type="checkbox"
+                  checked={draft.skipOwn === true}
+                  onChange={(e) => set({ skipOwn: e.target.checked ? true : undefined })}
+                />
+                不看我自己提的
+              </label>
+              <label className="flex cursor-pointer items-center gap-1.5 text-ink-2">
+                <input
+                  type="checkbox"
+                  checked={draft.remind === true}
+                  onChange={(e) => set({ remind: e.target.checked ? true : undefined })}
+                />
+                开了两天我还没回应，提醒我一次
+              </label>
+            </div>
           </>
         )}
 
