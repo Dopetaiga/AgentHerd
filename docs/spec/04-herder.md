@@ -57,6 +57,11 @@ Images in a message go the same way as its text; how the Herder and agents get t
 
 ### What the Herder does with a direct message
 
+The system prompt identifies the computer running this Herder from Node's `process.platform`,
+independent of the owner's language or chat device. It names the local mailbox script shell
+(`cmd.exe` by default on Windows, `/bin/sh` on macOS) and asks for UTF-8 JSON on stdin and
+stdout. A task on another computer can have a different environment.
+
 1. **Not a task** (a question about state, small talk, a quick question about the web): it
    answers from the store, or with `web_search` / `web_read` (ADR 0071). An answer with facts
    (numbers, dates, prices, versions, news, what a person, company, product or named idea is)

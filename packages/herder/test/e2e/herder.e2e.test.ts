@@ -109,6 +109,19 @@ turns:
     - end_turn: end_turn
 `;
 
+describe("E2E-HERDER-HOST-OS", () => {
+  it("sends the current host platform with a local monitoring request", async () => {
+    const { channel, faux, store } = await setup(ONE_TURN);
+    faux.setResponses([fauxAssistantMessage("Checking local storage.")]);
+    await channel.say("Watch the free space on this computer.");
+    await until(() => texts(channel).length === 1);
+    const prompt = store.herder.prompt();
+    expect(prompt?.system).toContain(process.platform);
+    expect(prompt?.system).toContain(process.platform === "win32" ? "cmd.exe" : "/bin/sh");
+    expect(JSON.stringify(prompt)).not.toMatch(/owner's Mac|this Mac|leaving the Mac/);
+  });
+});
+
 describe("E2E-RUN-FROM-CHAT", () => {
   it("a plain message starts a task with the owner's words, then the report arrives", async () => {
     const { channel, herd, herder, faux } = await setup(ONE_TURN);
