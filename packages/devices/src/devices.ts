@@ -4,6 +4,7 @@
 // Who is a device is decided here and by the owner, never by the server: a message counts only when
 // a device on this list signed it.
 
+import type { HerdLink, KnownDevice, OutMessage } from "@agentherd/core";
 import {
   CLOSE,
   type DevicePresence,
@@ -24,7 +25,6 @@ import {
   loadKeys,
   makeHerdKey,
   makeKeys,
-  type PublicKeys,
   type StoredKeys,
 } from "./crypto.ts";
 import { FirstSide, formatLink, type Introduction, parseLink, SecondSide } from "./pairing.ts";
@@ -46,37 +46,9 @@ export interface About {
   version: string;
 }
 
-export interface KnownDevice extends About, PublicKeys {
-  id: string;
-  /** When it was last connected, in ms; 0 when never. */
-  seen: number;
-}
-
-/** A message on its way out. Its words are kept until the server has them. */
-export interface OutMessage {
-  id: string;
-  /** One device; every other one without it. */
-  to?: string;
-  kind: OutKind;
-  /** Never a key: `key` and `welcome` name them, and are filled in when they are sent. */
-  body: Record<string, unknown>;
-}
-
 export type OutKind = "about" | "joined" | "welcome" | "key" | "left" | "state-wanted" | "revoke";
 
-/** What this device has to do with a herd. Not secret. */
-export interface HerdLink {
-  server: string;
-  herd: string;
-  /** Number of the last message dealt with. */
-  received: number;
-  /** What the others were last told about this device. */
-  told?: string;
-  /** Another device removed this one. */
-  removed?: boolean;
-}
-
-/** Kept in herd.db. */
+/** Kept in herd.db: `DeviceStore` in core. */
 export interface DeviceStorage {
   link(): HerdLink | undefined;
   setLink(link: HerdLink | undefined): void;
@@ -84,7 +56,8 @@ export interface DeviceStorage {
   putKnown(device: KnownDevice): void;
   dropKnown(id: string): void;
   out(): OutMessage[];
-  putOut(message: OutMessage): void;
+  /** `key` and `welcome` name no key here: those are filled in when they are sent. */
+  putOut(message: OutMessage & { kind: OutKind }): void;
   dropOut(id: string): void;
   /** @returns false when a message with this id was dealt with before. */
   noteIn(id: string, at: number): boolean;

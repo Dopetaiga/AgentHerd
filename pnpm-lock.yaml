@@ -163,6 +163,9 @@ importers:
 
   packages/devices:
     dependencies:
+      '@agentherd/core':
+        specifier: workspace:*
+        version: link:../core
       '@agentherd/sync-server':
         specifier: workspace:*
         version: link:../sync-server
@@ -224,6 +227,9 @@ importers:
       '@agentherd/core':
         specifier: workspace:*
         version: link:../core
+      '@agentherd/devices':
+        specifier: workspace:*
+        version: link:../devices
       '@agentherd/herder':
         specifier: workspace:*
         version: link:../herder

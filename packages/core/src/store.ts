@@ -12,6 +12,7 @@ import {
   herdDb,
 } from "./change-log.ts";
 import { headTail } from "./cut-text.ts";
+import { DEVICE_TABLES_SQL, DeviceStore } from "./device-store.ts";
 import type {
   HerderEventRecord,
   HerderFoldRecord,
@@ -113,6 +114,8 @@ export class Store {
   readonly mailbox: MailboxStore;
   /** Outside actions of tasks (ADR 0115). */
   readonly actions: ActionStore;
+  /** The owner's other devices (ADR 0130). */
+  readonly devices: DeviceStore;
 
   private readonly stmtUpsertSession: HerdStatement;
   private readonly stmtGetSession: HerdStatement;
@@ -169,6 +172,7 @@ export class Store {
     this.herder = new HerderStore(this.db);
     this.mailbox = new MailboxStore(this.db);
     this.actions = new ActionStore(this.db, this.secrets);
+    this.devices = new DeviceStore(this.db);
     this.stmtUpsertSession = this.db.prepare(
       "INSERT OR REPLACE INTO sessions(id, profile_id, cwd, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
     );
@@ -888,6 +892,11 @@ export class Store {
         this.addDecisionsKey();
         this.raw.exec(CHANGE_LOG_TABLES_SQL);
         this.raw.prepare("UPDATE schema_version SET version = ?").run(23);
+      }
+      if (version < 24) {
+        // The owner's other devices (ADR 0130).
+        this.raw.exec(DEVICE_TABLES_SQL);
+        this.raw.prepare("UPDATE schema_version SET version = ?").run(24);
       }
     }
     return versionRow === undefined || Number(versionRow.version) < LATEST_SCHEMA_VERSION;

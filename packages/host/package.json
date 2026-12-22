@@ -19,6 +19,7 @@
     "@agentherd/acp-client": "workspace:*",
     "@agentherd/channel-feishu": "workspace:*",
     "@agentherd/core": "workspace:*",
+    "@agentherd/devices": "workspace:*",
     "@agentherd/herder": "workspace:*",
     "@agentherd/pi-acp": "workspace:*",
     "@agentherd/protocol": "workspace:*",
