@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DocEntry } from "../src/api.ts";
 import {
   DOCS_CHECK_TOOL,
@@ -259,6 +259,50 @@ describe("documents (ADR 0108)", () => {
       writeFileSync(join(root, "AI/草稿", "index.md"), "---\ntitle: 草稿\nby: 主管\n---\n写完了");
       docs.tellFinished();
       expect(told).toEqual(["草稿"]);
+    } finally {
+      docs.stop();
+    }
+  });
+
+  it("shares one library scan on save and reads the pins once per tree", () => {
+    const home = mkdtempSync(join(tmpdir(), "ah-docs-"));
+    dirs.push(home);
+    const pinned = vi.fn(() => ["b.md", "missing.md", "a.md"]);
+    const changed = vi.fn();
+    const docs = new Docs({
+      home,
+      pinned,
+      setPinned: () => undefined,
+      changed,
+      git: () => {
+        throw new Error("Git unavailable");
+      },
+    });
+    mkdirSync(docs.root);
+    writeFileSync(join(docs.root, "a.md"), "# A");
+    writeFileSync(join(docs.root, "b.md"), "# B");
+    docs.start();
+    try {
+      const { updated } = docs.doc("a.md");
+      const tree = vi.spyOn(docs, "tree");
+      pinned.mockClear();
+      const saved = docs.save("a.md", {
+        title: "Edited",
+        summary: "",
+        body: "Text",
+        since: updated,
+      });
+      expect(tree).toHaveBeenCalledTimes(1);
+      expect(pinned).toHaveBeenCalledTimes(2); // One library and one article view.
+      expect(saved.pinned).toBe(true);
+      expect(changed).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          pinned: ["b.md", "a.md"],
+          docs: expect.arrayContaining([
+            expect.objectContaining({ title: "Edited", pinned: true }),
+          ]),
+        }),
+      );
     } finally {
       docs.stop();
     }

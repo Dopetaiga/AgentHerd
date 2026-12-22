@@ -452,7 +452,7 @@ export class Host implements HostApi {
       home: opts.home,
       pinned: () => this.config().docsPinned ?? [],
       setPinned: (ids) => writeConfig(this.opts.home, { ...this.config(), docsPinned: ids }),
-      changed: () => this.emit({ topic: "docs", data: this.docList.tree() }),
+      changed: (data) => this.emit({ topic: "docs", data }),
       finished: (docs) => this.docHold.finished(docs),
       log: (line) => this.log(line),
     });
