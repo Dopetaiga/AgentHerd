@@ -1,0 +1,22 @@
+{
+  "name": "@agentherd/sync-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./protocol": "./src/protocol.ts",
+    "./node": "./src/node.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run --root ../.. packages/sync-server"
+  },
+  "dependencies": {
+    "ws": "8.22.1"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2",
+    "esbuild": "0.28.2",
+    "miniflare": "~4.20260730.0"
+  }
+}

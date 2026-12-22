@@ -56,6 +56,8 @@ either was off. Shared tasks (P1-c) and memory (P1-e) are sent over this.
 - **Revoking:** a remaining device revokes at the server, makes the next herd key and sends it sealed to
   each other device. The revoked one keeps what it already had. Two revokes at once both count; the key
   with the higher version wins, then the lower sender id.
+  **The other devices notice nothing** (maintainer, 2026-12-23): they stay connected, do not pair again
+  and the owner does nothing. Only the removed device is cut off.
 - Keys are in `secrets.json` and never in herd.db, a log, a card or a prompt.
 
 ## Scope
