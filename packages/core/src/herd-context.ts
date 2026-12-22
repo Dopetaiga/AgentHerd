@@ -322,6 +322,9 @@ export function steerable(f: Following, from: PromptFrom): boolean {
   );
 }
 
+/** When the agent reads the owner's words: now, at its next step, or after the running turn. */
+export type TaskTold = "sent" | "steered" | "queued";
+
 export interface RunResult {
   sessionId: string;
   stopReason: string;

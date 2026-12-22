@@ -28,6 +28,8 @@ import {
   saveTask,
   say,
   send,
+  steerable,
+  type TaskTold,
 } from "./herd-context.ts";
 import {
   type FeedQuery,
@@ -66,6 +68,7 @@ export type {
   ModelLaunch,
   PromptFrom,
   RunResult,
+  TaskTold,
 } from "./herd-context.ts";
 export { RELAY_IDLE_MINUTES, RELAY_KEY, type RelayState } from "./relay.ts";
 export { SESSION_IDLE_MINUTES } from "./task-runner.ts";
@@ -682,6 +685,28 @@ export class Herd {
     if (!this.tasks().some((t) => t.id === taskId)) throw new Error(`no task ${taskId}`);
     // Also a task that ended while it waited on the owner stops waiting (ADR 0081).
     await this.runner.letGo(taskId, this.texts.endedByOwner);
+  }
+
+  /**
+   * The owner wrote to one task from the app: the same as a reply to one of its messages
+   * (ADR 0043). The words go to its agent unchanged and are never read as an approval.
+   * @returns When the agent reads them: `steered` at its next step, `queued` after this turn,
+   *   `sent` now.
+   */
+  tellTask(taskId: string, text: string): TaskTold {
+    const f = this.ctx.following.get(taskId);
+    if (f === undefined) throw new Error(`no task ${taskId}`);
+    if (text.trim() === "") throw new Error("nothing to say");
+    this.store.audit("app.message", { taskId });
+    f.ownerAttempt?.abort();
+    const told = !f.busy ? "sent" : steerable(f, "owner") ? "steered" : "queued";
+    // A chat message the Herder still works on keeps its place for the reply (ADR 0049).
+    const chat = this.ctx.ownerMessage;
+    delete this.ctx.ownerMessage;
+    // Words that do not arrive are reported to the owner by the task itself.
+    void this.runner.promptTask(taskId, text, [], "owner").catch(() => {});
+    if (chat !== undefined) this.ctx.ownerMessage = chat;
+    return told;
   }
 
   /**

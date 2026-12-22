@@ -36,6 +36,7 @@ export type {
   PromptFrom,
   RelayState,
   RunResult,
+  TaskTold,
 } from "./herd.ts";
 export { Herd } from "./herd.ts";
 export {

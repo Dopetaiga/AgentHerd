@@ -37,6 +37,7 @@ import {
   runGh,
   type SecretStore,
   Store,
+  type TaskTold,
   ToolCatalog,
   UnknownTokenError,
   writeActionChoice,
@@ -1727,6 +1728,12 @@ export class Host implements HostApi {
     const herd = this.herd;
     if (herd === undefined) throw new Error("AgentHerd is not running");
     await herd.stopTask(taskId);
+  }
+
+  async tellTask(taskId: string, text: string): Promise<TaskTold> {
+    const herd = this.herd;
+    if (herd === undefined) throw new Error("AgentHerd is not running");
+    return herd.tellTask(taskId, text);
   }
 
   tasks(): TasksView {
