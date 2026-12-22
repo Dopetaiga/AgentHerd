@@ -63,7 +63,7 @@ async function setup(script: string, store = fileStore(), now?: () => number) {
   const channel = new FakeChannel("owner");
   let herder: Herder | undefined;
   const herd = new Herd({
-    home: dir,
+    home: join(dir, "data"), // apart from the project: the guard list blocks tasks in the data home
     userHome: "/Users/me",
     channel,
     binding: { channelId: "fake", ownerId: "owner", data: {} },
