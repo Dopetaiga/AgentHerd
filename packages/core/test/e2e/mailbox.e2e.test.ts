@@ -422,6 +422,28 @@ describe("E2E-MAILBOX-ALL (ADR 0100)", () => {
     expect([work, deliveries, scheduled]).toEqual([[], [], []]);
   });
 
+  it("E2E-MAILBOX-REPO-FOLLOW-UP: a repository reminder uses its own delay and no model", async () => {
+    const { herd, channel, clock, source, work, deliveries, scheduled } = await setup();
+    herd.mailbox?.add({
+      kind: "github",
+      name: "repo",
+      config: { repo: "acme/app", what: ["issues", "prs"], remind: true, remindHours: 12 },
+    });
+    await herd.checkMailbox();
+    const before = channel.messages.length;
+    source.reminders = [issue(1, "unassigned")];
+    await clock.advance(10 * 60_000);
+    await herd.checkMailbox();
+    const told = channel.messages.slice(before).map((m) => (m.view as TextView).text);
+    expect(told).toHaveLength(1);
+    expect(told[0]).toContain("12");
+    expect(told[0]).toContain("unassigned");
+    await clock.advance(10 * 60_000);
+    await herd.checkMailbox();
+    expect(channel.messages).toHaveLength(before + 1);
+    expect([work, deliveries, scheduled]).toEqual([[], [], []]);
+  });
+
   it("an account that is not signed in is not a look; 小红书 looks move a few minutes either way", async () => {
     const { herd, clock, source } = await setup();
     const mailbox = herd.mailbox;

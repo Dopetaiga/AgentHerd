@@ -129,6 +129,29 @@ describe("the 信箱 page (ADR 0099)", () => {
       throw new Error("sample sources missing");
     }
     expect(whatText(work)).toBe("vastsa/PI-Desktop 里派给你的 issue");
+    const repo = {
+      ...work,
+      kind: "github" as const,
+      config: {
+        repo: "acme/app",
+        what: ["issues", "prs"],
+        skipOwn: true,
+        skipBots: true,
+        remind: true,
+        remindHours: 12,
+      },
+    };
+    const draft = draftOf(repo);
+    expect(whatText(repo)).toContain("不看自己提的，不看机器人提的，12 小时没回应提醒一次");
+    expect(editPatch(repo, draft)).toEqual({});
+    expect(editPatch(repo, { ...draft, remindHours: 24 }).fields).toMatchObject({
+      remindHours: 24,
+      skipBots: true,
+      skipOwn: true,
+      remind: true,
+    });
+    expect(draftProblem({ ...draft, remindHours: 0 })).toContain("正整数");
+
     const followed = { ...work, config: { ...work.config, skipOwn: true, remind: true } };
     expect(whatText(followed)).toBe(
       "vastsa/PI-Desktop 里派给你的 issue，不看自己提的，两天没回应提醒一次",

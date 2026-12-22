@@ -285,6 +285,150 @@ describe("watches that moved into the mailbox (ADR 0100)", () => {
       return { hub, gh };
     }
 
+    it("filters repository authors independently and leaves releases alone", async () => {
+      const gh = async (args: string[]) => {
+        if (args[1] === "user") return "Me";
+        if (args[1]?.includes("/releases")) return JSON.stringify([{ id: 5, tag_name: "v5" }]);
+        return JSON.stringify([
+          { number: 4, user: { login: "me" } },
+          { number: 3, user: { login: "robot", type: "Bot" }, pull_request: {} },
+          { number: 2, user: { login: "ci[bot]" } },
+          { number: 1, user: { login: "alice" }, body: "@me", pull_request: {} },
+        ]);
+      };
+      const ids = async (filters: Record<string, boolean>) =>
+        (
+          await githubLetters(gh, {
+            repo: "acme/app",
+            what: ["issues", "prs", "releases"],
+            ...filters,
+          })
+        ).map((l) => l.id);
+      expect(await ids({ skipOwn: true })).toEqual(["pr:3", "issue:2", "pr:1", "release:5"]);
+      expect(await ids({ skipBots: true })).toEqual(["issue:4", "pr:1", "release:5"]);
+      expect(await ids({ skipOwn: true, skipBots: true })).toEqual(["pr:1", "release:5"]);
+    });
+
+    it("rechecks unassigned contributions at the selected hour even after they leave the feed", async () => {
+      const { gh, hub } = github([
+        { n: 1, opened: 0, pages: [[false]] },
+        { n: 2, opened: 0, pages: [[false], [true]] },
+        { n: 3, opened: 0, reviews: 1 },
+        { n: 4, opened: 0, state: "MERGED" },
+      ]);
+      const source = sourceOf("github", {
+        repo: "acme/app",
+        what: ["issues", "prs"],
+        remind: true,
+        remindHours: 6,
+        words: ["match"],
+      });
+      let now = at(0);
+      let show = true;
+      const check = mailboxCheck({
+        home: tmpdir(),
+        now: () => now,
+        gh: async (args) => {
+          if (args[1]?.includes("/issues?"))
+            return JSON.stringify(
+              show
+                ? [1, 2, 3, 4, 5, 6].map((number) => ({
+                    number,
+                    created_at: at(0).toISOString(),
+                    title: number === 6 ? "other" : "match",
+                    ...(number < 5 ? { pull_request: {} } : {}),
+                  }))
+                : [],
+            );
+          return gh(args);
+        },
+      });
+      const first = await check(source, undefined);
+      show = false;
+      now = at(0.24);
+      expect((await check(source, first.state)).reminders).toEqual([]);
+      expect(hub.calls.flat()).not.toContain("graphql");
+      now = at(0.25);
+      hub.down = true;
+      await expect(check(source, first.state)).rejects.toThrow("offline");
+      hub.down = false;
+      const r = await check(source, first.state);
+      expect(r.reminders?.map((l) => l.id).sort()).toEqual(["issue:5", "pr:1"]);
+      now = at(5);
+      expect((await check(source, r.state)).reminders).toEqual([]);
+    });
+
+    it("does not settle a pending PR under a different login or on incomplete GitHub data", async () => {
+      const source = sourceOf("github", { repo: "acme/app", what: ["prs"], remind: true });
+      let login = "other";
+      const check = mailboxCheck({
+        home: tmpdir(),
+        now: () => at(3),
+        gh: async (args) => {
+          if (args[1] === "user") return login;
+          if (args[1] === "graphql")
+            return JSON.stringify({
+              data: {
+                resource: {
+                  state: "OPEN",
+                  comments: { nodes: [], pageInfo: { hasPreviousPage: false } },
+                },
+              },
+            });
+          return "[]";
+        },
+      });
+      const pending = { login: "me", through: 1, due: { "pr:1": at(2).getTime() } };
+      await expect(check(source, pending)).rejects.toThrow("account changed");
+      login = "me";
+      await expect(check(source, pending)).rejects.toThrow("complete status");
+      expect(pending.due["pr:1"]).toBe(at(2).getTime());
+    });
+
+    it("keeps all contributions across pages and uses 48 hours by default", async () => {
+      const { gh } = github([]);
+      const source = sourceOf("github", {
+        repo: "acme/app",
+        what: ["issues", "prs"],
+        remind: true,
+      });
+      let now = at(0);
+      let count = 0;
+      const check = mailboxCheck({
+        home: tmpdir(),
+        now: () => now,
+        gh: async (args) => {
+          const path = args[1] ?? "";
+          if (!path.includes("/issues?")) return gh(args);
+          const page = Number(path.match(/&page=(\d+)/)?.[1] ?? 1);
+          return JSON.stringify(
+            Array.from({ length: count }, (_, i) => ({
+              number: count - i,
+              created_at: at(0).toISOString(),
+            })).slice((page - 1) * 30, page * 30),
+          );
+        },
+      });
+      let r = await check(source, undefined);
+      count = 65;
+      const ids: string[] = [];
+      for (let i = 0; i < 4; i++) {
+        r = await check(source, r.state);
+        ids.push(...r.letters.map((l) => l.id));
+      }
+      expect(ids).toHaveLength(65);
+      expect(new Set(ids).size).toBe(65);
+      now = at(1.99);
+      expect((await check(source, r.state)).reminders).toEqual([]);
+      now = at(2);
+      const notified: string[] = [];
+      for (let i = 0; i < 5; i++) {
+        r = await check(source, r.state);
+        notified.push(...(r.reminders ?? []).map((l) => l.id));
+      }
+      expect(notified.sort()).toEqual(ids.sort());
+    });
+
     it("asks GitHub to leave out the owner's own items", async () => {
       const { hub, gh } = github([]);
       await workLetters(gh, config, undefined, at(0));

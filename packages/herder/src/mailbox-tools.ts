@@ -29,7 +29,7 @@ function ownerAsked(turn: () => TurnContext, what: string): void {
 }
 
 const KIND_HELP = [
-  'github: a repository, config {repo: "owner/name", what: ["issues","prs","releases"] (default issues and releases), words?}.',
+  'github: a repository, config {repo: "owner/name", what: ["issues","prs","releases"] (default issues and releases), words?, skipOwn?, skipBots?, remind?, remindHours?}.',
   "rss: a feed, {url, words?}.",
   'hn: Hacker News stories, {words: "agent memory", points?: 50}.',
   'work: GitHub work waiting for the owner, {what: ["assigned"] (issues assigned to them) or ["reviews"] (pull requests asking for their review), repo?, label?, skipOwn?, remind?}.',
@@ -58,7 +58,19 @@ const whenSchema = obj({
   hours: opt(num({ description: "every only: hours between runs, at least 1" })),
 });
 
+const githubFollow = {
+  skipBots: opt(bool({ description: "github: skip issues and PRs opened by bots." })),
+  remindHours: opt(
+    int({
+      minimum: 1,
+      description:
+        "github: positive whole hours from opening. Setting a delay enables reminders unless remind is false. Default 48.",
+    }),
+  ),
+};
+
 const configSchema = obj({
+  ...githubFollow,
   repo: opt(str({ description: "github and work: owner/name." })),
   what: opt(arr(oneOf(["issues", "prs", "releases", "assigned", "reviews"] as const))),
   url: opt(str({ description: "rss: the feed's address." })),
@@ -70,11 +82,13 @@ const configSchema = obj({
   ),
   points: opt(int({ minimum: 0, description: "hn: only stories with at least this many points." })),
   label: opt(str({ description: "work: only items with this label." })),
-  skipOwn: opt(bool({ description: "work: true leaves out what the owner opened themselves." })),
+  skipOwn: opt(
+    bool({ description: "github and work: true leaves out what the owner opened themselves." }),
+  ),
   remind: opt(
     bool({
       description:
-        "work: true reminds the owner once about an item they have not answered two days after it was opened. Code does it; add no timer for it.",
+        "github and work: remind once if still unanswered after opening (github: remindHours, work: two days). Code does it; add no timer for it.",
     }),
   ),
   query: opt(str({ description: "mail: a Gmail search." })),
@@ -131,8 +145,9 @@ const changeSchema = obj({
   note: opt(str()),
   everyMinutes: opt(int({ minimum: 1 })),
   when: opt(whenSchema),
-  skipOwn: opt(bool({ description: "work only: as in mailbox_add's config." })),
-  remind: opt(bool({ description: "work only: as in mailbox_add's config." })),
+  ...githubFollow,
+  skipOwn: opt(bool({ description: "github and work: as in mailbox_add's config." })),
+  remind: opt(bool({ description: "github and work: as in mailbox_add's config." })),
   act: actSchema,
   trial: trialSchema,
 });
@@ -162,6 +177,8 @@ type ConfigArgs = {
   words?: string;
   points?: number;
   label?: string;
+  skipBots?: boolean;
+  remindHours?: number;
   skipOwn?: boolean;
   remind?: boolean;
   query?: string;
@@ -195,6 +212,9 @@ function repoOf(text: string | undefined): string {
 
 /** The config a kind needs, checked so a source that cannot work is refused when it is added. */
 export function sourceConfig(kind: MailboxKind, args: ConfigArgs = {}): Record<string, unknown> {
+  if (kind !== "github" && (args.skipBots !== undefined || args.remindHours !== undefined)) {
+    throw new Error("only github supports skipBots and remindHours");
+  }
   const words = (args.words ?? "")
     .split(/[,，、]/)
     .map((w) => w.trim())
@@ -203,9 +223,22 @@ export function sourceConfig(kind: MailboxKind, args: ConfigArgs = {}): Record<s
     const repo = repoOf(args.repo);
     if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error("github needs repo as owner/name");
     const what = (args.what ?? []).filter((w) => ["issues", "prs", "releases"].includes(w));
+    if (
+      args.remindHours !== undefined &&
+      (!Number.isInteger(args.remindHours) ||
+        args.remindHours < 1 ||
+        !Number.isFinite(new Date(Date.now() + args.remindHours * 3600000).getTime()))
+    ) {
+      throw new Error("remindHours must be a valid positive whole number of hours");
+    }
     return {
       repo,
       what: what.length > 0 ? what : ["issues", "releases"],
+      ...(args.skipOwn === true ? { skipOwn: true } : {}),
+      ...(args.skipBots === true ? { skipBots: true } : {}),
+      ...((args.remind ?? args.remindHours !== undefined)
+        ? { remind: true, remindHours: args.remindHours ?? 48 }
+        : {}),
       ...(words.length === 0 ? {} : { words }),
     };
   }
@@ -429,7 +462,7 @@ export function mailboxTools(host: HerderHost, turn: () => TurnContext): AgentTo
         name: "mailbox_change",
         label: "Change a mailbox source",
         description:
-          "Pauses, resumes or renames a source or timer, or changes its note, how often it is looked at, a timer's time, what happens to its letters, or whether a work source skips the owner's own items and reminds, when the owner asks.",
+          "Pauses, resumes or renames a source or timer, or changes its note, how often it is looked at, a timer's time, what happens to its letters, or GitHub author filters and reminder settings, when the owner asks.",
         parameters: changeSchema,
         execute: async (
           _id: string,
@@ -440,6 +473,8 @@ export function mailboxTools(host: HerderHost, turn: () => TurnContext): AgentTo
             note?: string;
             everyMinutes?: number;
             when?: WhenArgs;
+            skipBots?: boolean;
+            remindHours?: number;
             skipOwn?: boolean;
             remind?: boolean;
             act?: "sort" | "offer" | "auto";
@@ -451,9 +486,13 @@ export function mailboxTools(host: HerderHost, turn: () => TurnContext): AgentTo
           if (args.when !== undefined && s.kind !== "timer") {
             throw new Error("only a timer has a time; change everyMinutes for other sources");
           }
-          const follow = args.skipOwn !== undefined || args.remind !== undefined;
-          if (follow && s.kind !== "work") {
-            throw new Error("only a work source has skipOwn and remind");
+          const follow =
+            args.skipOwn !== undefined ||
+            args.remind !== undefined ||
+            args.skipBots !== undefined ||
+            args.remindHours !== undefined;
+          if (follow && s.kind !== "work" && s.kind !== "github") {
+            throw new Error("only a work source or github source supports follow-up");
           }
           const act =
             args.act === undefined && args.trial === undefined
@@ -471,8 +510,11 @@ export function mailboxTools(host: HerderHost, turn: () => TurnContext): AgentTo
               : { config: { ...s.config, when: whenFrom(args.when) } }),
             ...(follow
               ? {
-                  config: sourceConfig("work", {
+                  config: sourceConfig(s.kind, {
                     ...(s.config as ConfigArgs),
+                    ...(Array.isArray(s.config.words) ? { words: s.config.words.join(",") } : {}),
+                    ...(args.skipBots === undefined ? {} : { skipBots: args.skipBots }),
+                    ...(args.remindHours === undefined ? {} : { remindHours: args.remindHours }),
                     ...(args.skipOwn === undefined ? {} : { skipOwn: args.skipOwn }),
                     ...(args.remind === undefined ? {} : { remind: args.remind }),
                   }),
