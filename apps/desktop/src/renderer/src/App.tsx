@@ -14,14 +14,13 @@ import {
   SquareTerminal,
   WifiOff,
 } from "lucide-react";
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { Logo } from "./components/Logo";
 import { SidebarStatus } from "./components/SidebarStatus";
 import { Dot, Toasts } from "./components/ui";
 import { FirstRun } from "./firstrun/FirstRun";
 import { AgentsPage } from "./pages/AgentsPage";
 import { ConnectionsPage } from "./pages/ConnectionsPage";
-import { DocsPage } from "./pages/DocsPage";
 import { HerdersPage } from "./pages/HerdersPage";
 import { MailboxPage } from "./pages/MailboxPage";
 import { MemoryPage } from "./pages/MemoryPage";
@@ -30,6 +29,9 @@ import { SettingsPage } from "./pages/SettingsPage";
 import { TasksPage } from "./pages/TasksPage";
 import { isMac } from "./platform";
 import { type Page, startStore, useApp } from "./store";
+
+// Load the Markdown editor and its styles only when the owner opens Documents.
+const DocsPage = lazy(() => import("./pages/DocsPage").then((m) => ({ default: m.DocsPage })));
 
 const NAV: { page: Page; label: string; icon: LucideIcon }[] = [
   { page: "tasks", label: "任务", icon: ListTodo },
@@ -143,15 +145,18 @@ function ConnectionBanner() {
 function CurrentPage() {
   const page = useApp((s) => s.page);
   const loaded = useApp((s) => s.loaded);
-  if (!loaded) {
-    return (
-      <div className="flex flex-1 items-center justify-center gap-2 text-ink-muted text-md">
-        <Loader2 size={16} className="animate-spin" />
-        正在加载…
-      </div>
-    );
-  }
-  return <PageBody page={page} />;
+  const loading = (
+    <div className="flex flex-1 items-center justify-center gap-2 text-ink-muted text-md">
+      <Loader2 size={16} className="animate-spin" />
+      正在加载…
+    </div>
+  );
+  if (!loaded) return loading;
+  return (
+    <Suspense fallback={loading}>
+      <PageBody page={page} />
+    </Suspense>
+  );
 }
 
 function PageBody({ page }: { page: Page }) {
@@ -205,7 +210,7 @@ export function App() {
               <>
                 <ConnectionBanner />
                 <div className="app-no-drag min-h-0 flex-1">
-                  {loaded ? <PageBody page={page} /> : <CurrentPage />}
+                  <CurrentPage />
                 </div>
               </>
             ) : (
