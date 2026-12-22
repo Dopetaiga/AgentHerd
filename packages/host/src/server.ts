@@ -39,16 +39,20 @@ export function socketPath(home: string, platform: NodeJS.Platform = process.pla
  */
 export function lineReader(onLine: (line: string) => void): (chunk: Buffer) => void {
   const decoder = new StringDecoder("utf8");
-  let rest = "";
+  let partial = "";
   return (chunk) => {
-    rest += decoder.write(chunk);
-    let nl = rest.indexOf("\n");
-    while (nl >= 0) {
-      const line = rest.slice(0, nl).trim();
-      rest = rest.slice(nl + 1);
+    // Only the new text can contain a newline. Rescanning a long partial reply is quadratic.
+    const text = decoder.write(chunk);
+    let start = 0;
+    let end = text.indexOf("\n");
+    while (end >= 0) {
+      const line = (partial + text.slice(start, end)).trim();
+      partial = "";
       if (line !== "") onLine(line);
-      nl = rest.indexOf("\n");
+      start = end + 1;
+      end = text.indexOf("\n", start);
     }
+    partial += text.slice(start);
   };
 }
 
