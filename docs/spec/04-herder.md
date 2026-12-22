@@ -515,7 +515,7 @@ the same 信箱 ([ADR 0099](../adr/0099-a-mailbox-for-the-herder.md),
   started; after the owner says 「放开」 the Herder calls `mailbox_change` with `trial: false`,
   and each letter goes straight to an intake turn (「按你的规则开工（信箱「x」）：…」). The intake
   turn may start a task; only the repository's name picks a project without asking (ADR 0043).
-- **Follow-up** (`work` only, both off by default, [issue #266](https://github.com/zszz3/AgentHerd/issues/266)).
+- **Follow-up** (`work`, both off by default, [issue #266](https://github.com/zszz3/AgentHerd/issues/266)).
   `skipOwn` leaves out what the owner opened. `remind` tells the owner once about an item they
   have not answered two days after it was opened, or two days after AgentHerd first saw it when
   it was already older. What is that old on the first look is never told. When an item is due,
@@ -525,6 +525,24 @@ the same 信箱 ([ADR 0099](../adr/0099-a-mailbox-for-the-herder.md),
   GitHub cannot be read, the look fails and the item stays due. 「忽略」 on an offer is not an
   answer on GitHub, so the reminder still comes. The source keeps due times and settled items
   in its `state_json`; turning either setting on or off starts the source over.
+- **Repository follow-up** ([issue #266](https://github.com/zszz3/AgentHerd/issues/266#issuecomment-7960199021)).
+  In a `github` source the owner can follow issues and PRs without an assignment or review
+  request. Choose the types explicitly. Releases ignore these options. The source dialog and
+  mailbox tools offer independent filters for the signed-in author's own items (`skipOwn`) and
+  bots (`skipBots`, GitHub Bot accounts or logins ending in `[bot]`). Both default to off.
+  `remind` is also off by default. Its delay is a positive whole number of hours from creation
+  (`remindHours`, default 48). Setting the delay enables it unless explicitly turned off.
+  Changing the filters or delay restarts the source. The first look sends nothing and only
+  schedules items on that page whose deadline is still ahead.
+  On later looks a source with any of these options reads back to its saved issue number.
+  It processes the oldest new matches first within the mailbox limit, reserving ten places
+  when releases are included. Its `state_json` keeps that number and pending deadlines keyed
+  by type and number. A due item stays eligible even after it leaves the latest page.
+  Before reminding, check up to 20 due items per look. Skip closed or merged items and
+  those the owner commented on or reviewed. Another person's reply does not settle the item.
+  Send one grouped reminder directly, without starting a task or calling a model. A failed
+  read retains the previous progress. A different signed-in account cannot inherit pending
+  reminders. Each source tracks its own items independently.
 - **Timers.** `config.when`: `daily` at `HH:MM` (optional `days`, 1 Monday … 7 Sunday), `every`
   N hours (1–168), or `once` at `YYYY-MM-DD HH:MM`, in the Mac's local time. At its time the
   Herder gets a scheduled turn with the timer's sentence as the owner's words: it may answer,

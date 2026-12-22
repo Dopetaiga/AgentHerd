@@ -211,8 +211,15 @@ export function SourceDialog({
   const timer = draft.kind === "timer";
   const what = draft.what ?? [];
 
-  const toggleWhat = (w: "issues" | "prs" | "releases" | "assigned" | "reviews") =>
-    set({ what: what.includes(w) ? what.filter((x) => x !== w) : [...what, w] });
+  const toggleWhat = (w: "issues" | "prs" | "releases" | "assigned" | "reviews") => {
+    const next = what.includes(w) ? what.filter((x) => x !== w) : [...what, w];
+    set({
+      what: next,
+      ...(draft.kind === "github" && !next.includes("issues") && !next.includes("prs")
+        ? { skipOwn: undefined, skipBots: undefined, remind: undefined, remindHours: undefined }
+        : {}),
+    });
+  };
 
   const tryIt = async () => {
     setBusy("try");
@@ -439,25 +446,62 @@ export function SourceDialog({
                 />
               </Field>
             </div>
-            <div className="flex flex-wrap items-center gap-4 text-md">
-              <label className="flex cursor-pointer items-center gap-1.5 text-ink-2">
-                <input
-                  type="checkbox"
-                  checked={draft.skipOwn === true}
-                  onChange={(e) => set({ skipOwn: e.target.checked ? true : undefined })}
-                />
-                不看我自己提的
-              </label>
-              <label className="flex cursor-pointer items-center gap-1.5 text-ink-2">
-                <input
-                  type="checkbox"
-                  checked={draft.remind === true}
-                  onChange={(e) => set({ remind: e.target.checked ? true : undefined })}
-                />
-                开了两天我还没回应，提醒我一次
-              </label>
-            </div>
           </>
+        )}
+
+        {(draft.kind === "work" ||
+          (draft.kind === "github" && (what.includes("issues") || what.includes("prs")))) && (
+          <div className="flex flex-wrap items-center gap-4 text-md">
+            <label className="flex cursor-pointer items-center gap-1.5 text-ink-2">
+              <input
+                type="checkbox"
+                checked={draft.skipOwn === true}
+                onChange={(e) => set({ skipOwn: e.target.checked ? true : undefined })}
+              />
+              不看我自己提的
+            </label>
+            {draft.kind === "github" && (
+              <label className="flex cursor-pointer items-center gap-1.5 text-ink-2">
+                <input
+                  type="checkbox"
+                  checked={draft.skipBots === true}
+                  onChange={(e) => set({ skipBots: e.target.checked ? true : undefined })}
+                />
+                不看机器人提的
+              </label>
+            )}
+            <label className="flex cursor-pointer items-center gap-1.5 text-ink-2">
+              <input
+                type="checkbox"
+                checked={draft.remind === true}
+                onChange={(e) =>
+                  set({
+                    remind: e.target.checked ? true : undefined,
+                    remindHours: e.target.checked && draft.kind === "github" ? 48 : undefined,
+                  })
+                }
+              />
+              {draft.kind === "work"
+                ? "开了两天我还没回应，提醒我一次"
+                : "未回应的 issue 和 PR 提醒我一次"}
+            </label>
+            {draft.kind === "github" && draft.remind && (
+              <label className="flex items-center gap-1.5 text-ink-2">
+                创建后
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  className={inputClass}
+                  style={{ width: 88 }}
+                  aria-label="未回应提醒小时数"
+                  value={Number.isNaN(draft.remindHours) ? "" : (draft.remindHours ?? 48)}
+                  onChange={(e) => set({ remindHours: e.target.valueAsNumber })}
+                />
+                小时
+              </label>
+            )}
+          </div>
         )}
 
         {draft.kind === "mail" && (

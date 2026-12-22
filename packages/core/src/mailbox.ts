@@ -656,7 +656,11 @@ export class Mailbox {
   /** Tells the owner, in one message and without a model, what still waits for their answer. */
   private async remind(source: MailboxSource, items: readonly Letter[]): Promise<void> {
     if (items.length === 0) return;
-    const text = this.ctx.texts.mailboxRemind(source.name, items);
+    const text = this.ctx.texts.mailboxRemind(
+      source.name,
+      items,
+      source.kind === "github" ? Number(source.config.remindHours ?? 48) : undefined,
+    );
     this.ctx.store.audit("mailbox.remind", { id: source.id, items: items.length });
     // Kept for the owner's next message, so the Herder knows what was told.
     this.ctx.herder()?.event({ kind: "intake", title: source.name, text });

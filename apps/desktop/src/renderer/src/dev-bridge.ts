@@ -1111,6 +1111,8 @@ function installFakeBridge(): void {
               ...(draft.query === undefined ? {} : { query: draft.query }),
               ...(draft.platform === undefined ? {} : { platform: draft.platform }),
               ...(draft.label === undefined ? {} : { label: draft.label }),
+              ...(draft.skipBots === undefined ? {} : { skipBots: draft.skipBots }),
+              ...(draft.remindHours === undefined ? {} : { remindHours: draft.remindHours }),
               ...(draft.skipOwn === undefined ? {} : { skipOwn: draft.skipOwn }),
               ...(draft.remind === undefined ? {} : { remind: draft.remind }),
               ...(draft.when === undefined ? {} : { when: draft.when }),

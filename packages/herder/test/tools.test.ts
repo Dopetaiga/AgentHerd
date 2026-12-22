@@ -842,6 +842,42 @@ describe("mail, GitHub work and 小红书 through the mailbox (ADR 0100)", () =>
     );
   });
 
+  it("edits GitHub follow-up without changing the repository, types or words", async () => {
+    const mailbox: MailboxSource[] = [];
+    const { call } = tools({}, { mailbox });
+    await call("mailbox_add", {
+      kind: "github",
+      name: "repo",
+      note: "external",
+      config: { repo: "acme/app", what: ["issues", "prs"], words: "bug,fix", remind: true },
+    });
+    expect(mailbox[0]?.config.remindHours).toBe(48);
+    await call("mailbox_change", {
+      source: "repo",
+      skipOwn: true,
+      skipBots: true,
+      remindHours: 12,
+    });
+    const scope = { repo: "acme/app", what: ["issues", "prs"], words: ["bug", "fix"] };
+    expect(mailbox[0]?.config).toEqual({
+      ...scope,
+      skipOwn: true,
+      skipBots: true,
+      remind: true,
+      remindHours: 12,
+    });
+    await expect(call("mailbox_change", { source: "repo", remindHours: 0 })).rejects.toThrow(
+      /remindHours/,
+    );
+    await call("mailbox_change", {
+      source: "repo",
+      skipOwn: false,
+      skipBots: false,
+      remind: false,
+    });
+    expect(mailbox[0]?.config).toEqual(scope);
+  });
+
   it("小红书 comments and @ are a social source", async () => {
     const mailbox: MailboxSource[] = [];
     const { call } = tools({}, { mailbox });
