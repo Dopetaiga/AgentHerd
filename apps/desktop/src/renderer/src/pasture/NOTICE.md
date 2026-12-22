@@ -1,7 +1,7 @@
 # Pasture animals
 
 The animals in `sprites.ts` are drawn for AgentHerd, pixel by pixel. No picture file of another
-project is copied. Five of them follow a character or a mark that belongs to someone else. They are
+project is copied. Six of them follow a character or a mark that belongs to someone else. They are
 here only to show which agent works on a task. AgentHerd is not affiliated with or endorsed by any
 of these companies or projects.
 
