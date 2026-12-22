@@ -37,6 +37,7 @@ export interface CardTexts {
   fileFailed: (name: string, why: string) => string;
   appName: string;
   appDesc: string;
+  bindingDenied: string;
 }
 
 export const CARD_TEXTS: Record<Locale, CardTexts> = {
@@ -80,6 +81,8 @@ export const CARD_TEXTS: Record<Locale, CardTexts> = {
     fileFailed: (name, why) => `[文件 ${name} 没能下载：${why}]`,
     appName: "AgentHerd",
     appDesc: "只在你的 Agent 需要你时才打扰你",
+    bindingDenied:
+      "飞书拒绝了连接请求（21001）。用豆包账号登录飞书时可能遇到这个问题。请优先切换到飞书组织账号再扫码，也可以试试飞书个人账号。",
   },
   en: {
     risk: { low: "Low risk", medium: "Medium risk", high: "High risk" },
@@ -121,5 +124,7 @@ export const CARD_TEXTS: Record<Locale, CardTexts> = {
     fileFailed: (name, why) => `[could not download the file ${name}: ${why}]`,
     appName: "AgentHerd",
     appDesc: "Only pings you when your agents need you",
+    bindingDenied:
+      "Feishu denied the connection (21001). This can happen if you signed in with Doubao. Switch to a Feishu organization or personal account and scan again.",
   },
 };

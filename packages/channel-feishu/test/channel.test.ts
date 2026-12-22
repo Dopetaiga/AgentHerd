@@ -1,5 +1,5 @@
 import type { Inbound, SetupUI } from "@agentherd/protocol";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { FeishuApi, FeishuCredentials } from "../src/api.ts";
 import { CALLBACKS, EVENTS, FeishuChannel, imageType, SCOPES } from "../src/channel.ts";
 
@@ -85,6 +85,35 @@ describe("FeishuChannel.setup", () => {
     await channel.setup(setupUi);
     expect(states).toEqual(["waiting-scan", "verifying", "connected"]);
   });
+
+  it.each([
+    ["feishu", "zh-CN", 21001, /21001.*豆包.*飞书组织账号.*飞书个人账号/],
+    ["feishu", "en", 21001, /21001.*Doubao/],
+    ["lark", "en", 21001, /credentials rejected: 21001/],
+    ["feishu", "zh-CN", 10014, /credentials rejected: 10014/],
+  ] as const)(
+    "explains policy refusals only for Feishu (%s, %s, %i)",
+    async (brand, locale, code, message) => {
+      const saveSecret = vi.fn();
+      const channel = new FeishuChannel({
+        locale,
+        getSecret: async () => "",
+        saveSecret,
+        register: (async () => ({
+          client_id: "cli_1",
+          client_secret: "x",
+          user_info: { open_id: "ou", tenant_brand: brand },
+        })) as never,
+      });
+      const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ code }));
+      try {
+        await expect(channel.setup(ui().setupUi)).rejects.toThrow(message);
+        expect(saveSecret).not.toHaveBeenCalled();
+      } finally {
+        request.mockRestore();
+      }
+    },
+  );
 
   it("does not store the secret when verification fails", async () => {
     const saved: string[] = [];

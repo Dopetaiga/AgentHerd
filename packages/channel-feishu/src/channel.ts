@@ -26,6 +26,7 @@ import {
   type Brand,
   cardRefused,
   type FeishuApi,
+  FeishuApiError,
   type FeishuCredentials,
   sdkApi,
   verifyCredentials,
@@ -211,7 +212,13 @@ export class FeishuChannel implements Channel {
     const brand: Brand = result.user_info?.tenant_brand ?? "feishu";
     const creds = { appId: result.client_id, appSecret: result.client_secret, brand };
     ui.showStatus("verifying");
-    await (this.opts.verify ?? verifyCredentials)(creds);
+    try {
+      await (this.opts.verify ?? verifyCredentials)(creds);
+    } catch (error) {
+      if (error instanceof FeishuApiError && error.code === 21001)
+        throw new Error(CARD_TEXTS[this.locale].bindingDenied);
+      throw error;
+    }
     await this.opts.saveSecret(creds.appId, creds.appSecret);
     ui.showStatus("connected");
     return { channelId: CHANNEL_ID, ownerId, data: { appId: creds.appId, brand } };
