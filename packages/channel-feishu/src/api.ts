@@ -246,6 +246,8 @@ export async function verifyCredentials(creds: FeishuCredentials): Promise<void>
     },
   );
   const body = (await res.json()) as ApiResult;
+  if (creds.brand === "feishu" && body.code === 21001)
+    throw new FeishuApiError("tenant_access_token", body.code);
   if (body.code !== 0)
     throw new Error(`feishu credentials rejected: ${body.code} ${body.msg ?? ""}`.trim());
 }

@@ -182,7 +182,8 @@ ID, App Secret and the owner's `open_id`, and no separate publish step is needed
 - The desktop app shows the QR code and the state of the flow (waiting for scan, waiting for
   confirm, verifying, connected). The QR code is valid for one hour.
 - After the scan the app verifies the credentials (tenant access token) and sends a welcome
-  card.
+  card. If Feishu denies the token with code 21001, setup suggests switching from a Doubao
+  login to a Feishu organization or personal account before scanning again.
 
 ### Connection
 
