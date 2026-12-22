@@ -10,6 +10,7 @@ import {
   fetchMail,
   type GhRun,
   type IntakeKind,
+  LETTERS_PER_LOOK,
   type Letter,
   type MailboxCheck,
   type MailboxSource,
@@ -80,7 +81,9 @@ interface GhIssue {
   title?: string;
   body?: string | null;
   html_url?: string;
-  user?: { login?: string };
+  created_at?: string;
+  state?: string;
+  user?: { login?: string; type?: string };
   pull_request?: unknown;
   labels?: ({ name?: string } | string)[];
 }
@@ -103,8 +106,53 @@ function parseJson<T>(raw: string, what: string): T {
   }
 }
 
-/** New issues, pull requests and releases of one repository, newest first. */
+interface RepositoryState {
+  // The last issue or PR number processed, including filtered contributions.
+  through: number;
+  due: Record<string, number>;
+  login?: string;
+}
+
+/** Read past the latest page after a burst. Process the oldest unseen items first. */
+async function repositoryIssues(gh: GhRun, repo: string, through?: number): Promise<GhIssue[]> {
+  const items = new Map<number, GhIssue>();
+  for (let page = 1; ; page++) {
+    const path = `repos/${repo}/issues?state=all&sort=created&direction=desc&per_page=30`;
+    const raw = await gh(["api", page === 1 ? path : `${path}&page=${page}`]);
+    const batch = parseJson<GhIssue[]>(raw, "GitHub");
+    const previous = items.size;
+    for (const item of batch) {
+      if (typeof item.number !== "number") continue;
+      if (through !== undefined && item.number <= through) continue;
+      items.set(item.number, item);
+    }
+    if (
+      through === undefined ||
+      batch.length < 30 ||
+      batch.some((i) => i.number !== undefined && i.number <= through)
+    )
+      break;
+    if (items.size === previous) throw new Error("GitHub returned a repeated issue page");
+  }
+  return [...items.values()];
+}
+
+async function githubLogin(gh: GhRun): Promise<string> {
+  const login = (await gh(["api", "user", "--jq", ".login"])).trim();
+  if (!login) throw new Error("GitHub did not return the signed-in account");
+  return login;
+}
+
 export async function githubLetters(gh: GhRun, config: Record<string, unknown>): Promise<Letter[]> {
+  return (await repositoryLook(gh, config)).letters;
+}
+
+async function repositoryLook(
+  gh: GhRun,
+  config: Record<string, unknown>,
+  previous?: unknown,
+  now = new Date(),
+): Promise<CheckResult> {
   const repo = text(config.repo).trim();
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error("github needs repo as owner/name");
   const what =
@@ -112,15 +160,33 @@ export async function githubLetters(gh: GhRun, config: Record<string, unknown>):
       ? config.what.map(String)
       : ["issues", "releases"];
   const letters: Letter[] = [];
+  const words = wordsOf(config);
+  const follow = config.remind === true || config.skipOwn === true || config.skipBots === true;
+  const old = previous as RepositoryState | undefined;
+  const state: RepositoryState = { through: old?.through ?? 0, due: { ...old?.due } };
   if (what.includes("issues") || what.includes("prs")) {
-    const raw = await gh([
-      "api",
-      `repos/${repo}/issues?state=all&sort=created&direction=desc&per_page=30`,
-    ]);
-    for (const i of parseJson<GhIssue[]>(raw, "GitHub")) {
+    if (config.skipOwn === true || config.remind === true) {
+      state.login = await githubLogin(gh);
+      if (old?.login && old.login !== state.login)
+        throw new Error("GitHub account changed. Check the repository source.");
+    }
+    const items = await repositoryIssues(gh, repo, old?.through);
+    // Reserve room for the ten releases that may share this delivery.
+    if (old) items.sort((a, b) => Number(a.number) - Number(b.number));
+    const limit = LETTERS_PER_LOOK - (what.includes("releases") ? 10 : 0);
+    for (const i of items) {
+      if (old && letters.length >= limit) break;
       if (typeof i.number !== "number") continue;
+      state.through = Math.max(state.through, i.number);
       const pr = i.pull_request !== undefined;
       if (pr ? !what.includes("prs") : !what.includes("issues")) continue;
+      if ((config.skipOwn === true || config.skipBots === true) && !i.user?.login) {
+        throw new Error(`GitHub did not return the author of #${i.number}`);
+      }
+      if (config.skipOwn === true && i.user?.login?.toLowerCase() === state.login?.toLowerCase())
+        continue;
+      if (config.skipBots === true && (i.user?.type === "Bot" || i.user?.login?.endsWith("[bot]")))
+        continue;
       const labels = (i.labels ?? [])
         .map((l) => (typeof l === "string" ? l : text(l.name)))
         .filter((l) => l !== "");
@@ -128,29 +194,57 @@ export async function githubLetters(gh: GhRun, config: Record<string, unknown>):
       const head = [by, labels.length === 0 ? "" : `标签：${labels.join("、")}`]
         .filter((s) => s !== "")
         .join(" · ");
-      letters.push({
+      const letter: Letter = {
         id: `${pr ? "pr" : "issue"}:${i.number}`,
         title: `${pr ? "PR " : ""}#${i.number} ${text(i.title)}`,
         body: cut([head, text(i.body)].filter((s) => s !== "").join("\n")),
         ...(i.html_url === undefined ? {} : { link: i.html_url }),
-      });
+      };
+      if (withWords([letter], words).length === 0) continue;
+      letters.push(letter);
+      if (config.remind === true && i.state !== "closed") {
+        const opened = Date.parse(i.created_at ?? "");
+        if (!Number.isFinite(opened)) throw new Error("GitHub did not return an opening time");
+        const due = opened + Number(config.remindHours ?? 48) * 3600000;
+        if (old || due > now.getTime()) state.due[letter.id] = due;
+      }
     }
+    if (old) letters.reverse();
   }
   if (what.includes("releases")) {
     const raw = await gh(["api", `repos/${repo}/releases?per_page=10`]);
+    const releases: Letter[] = [];
     for (const r of parseJson<GhRelease[]>(raw, "GitHub")) {
       if (typeof r.id !== "number" || r.draft === true) continue;
       const name = text(r.name).trim();
       const tag = text(r.tag_name);
-      letters.push({
+      releases.push({
         id: `release:${r.id}`,
         title: `发布 ${tag}${name !== "" && name !== tag ? ` ${name}` : ""}`,
         body: cut(text(r.body)),
         ...(r.html_url === undefined ? {} : { link: r.html_url }),
       });
     }
+    letters.push(...withWords(releases, words));
   }
-  return withWords(letters, wordsOf(config));
+  if (!follow) return { letters };
+  const reminders: Letter[] = [];
+  if (state.login && config.remind === true) {
+    // An item can still be waiting long after it falls off the repository's first page.
+    const pending = Object.entries(state.due)
+      .filter(([, at]) => at <= now.getTime())
+      .sort((a, b) => a[1] - b[1]);
+    for (const [id] of pending.slice(0, REMIND_PER_LOOK)) {
+      const [kind, number] = id.split(":");
+      const pr = kind === "pr";
+      const link = `https://github.com/${repo}/${pr ? "pull" : "issues"}/${number}`;
+      if (await stillWaits(gh, link, state.login)) {
+        reminders.push({ id, title: `${pr ? "PR" : "Issue"} ${repo}#${number}`, link });
+      }
+      delete state.due[id];
+    }
+  }
+  return { letters, state, reminders };
 }
 
 // --- RSS and Atom ------------------------------------------------------------------------------
@@ -300,6 +394,7 @@ const ANSWERED_QUERY =
   "reviews(last:1,author:$login,states:[APPROVED,CHANGES_REQUESTED,COMMENTED,DISMISSED]){totalCount}}}}";
 
 interface Answered {
+  errors?: unknown[];
   data?: {
     resource?: {
       state?: string;
@@ -327,14 +422,30 @@ async function stillWaits(gh: GhRun, url: string, login: string): Promise<boolea
       `login=${login}`,
       ...(before === undefined ? [] : ["-f", `before=${before}`]),
     ]);
-    const item = parseJson<Answered>(raw, "GitHub").data?.resource;
+    const response = parseJson<Answered>(raw, "GitHub");
+    const item = response.errors?.length ? undefined : response.data?.resource;
     if (item?.state === undefined || item.comments?.nodes === undefined) {
       throw new Error(`GitHub did not say whether ${url} was answered`);
     }
-    if (item.state !== "OPEN" || (item.reviews?.totalCount ?? 0) > 0) return false;
+    if (item.state === "CLOSED" || item.state === "MERGED") return false;
+    if (
+      item.state !== "OPEN" ||
+      (/\/pull\/\d+$/.test(url) && typeof item.reviews?.totalCount !== "number")
+    ) {
+      throw new Error(`GitHub did not return a complete status for ${url}`);
+    }
+    if ((item.reviews?.totalCount ?? 0) > 0) return false;
     if (item.comments.nodes.some((c) => c.viewerDidAuthor === true)) return false;
     const page = item.comments.pageInfo;
-    if (page?.hasPreviousPage !== true || typeof page.startCursor !== "string") return true;
+    if (
+      item.comments.nodes.some((c) => typeof c.viewerDidAuthor !== "boolean") ||
+      typeof page?.hasPreviousPage !== "boolean"
+    ) {
+      throw new Error(`Incomplete GitHub comments for ${url}`);
+    }
+    if (!page.hasPreviousPage) return true;
+    if (!page.startCursor || before === page.startCursor)
+      throw new Error("Invalid GitHub comment cursor");
     before = page.startCursor;
   }
 }
@@ -399,7 +510,7 @@ export async function workLetters(
     })
     .slice(0, REMIND_PER_LOOK);
   if (dueNow.length > 0) {
-    const login = (await gh(["api", "user", "--jq", ".login"])).trim();
+    const login = await githubLogin(gh);
     for (const letter of dueNow) {
       if (await stillWaits(gh, letter.id, login)) reminders.push(letter);
       found[letter.id] = null;
@@ -539,7 +650,7 @@ export function mailboxCheck(opts: MailboxSourcesOptions): MailboxCheck {
     const config = source.config;
     switch (source.kind) {
       case "github":
-        return { letters: await githubLetters(opts.gh, config) };
+        return repositoryLook(opts.gh, config, state, opts.now?.());
       case "rss": {
         const url = text(config.url).trim();
         if (!/^https?:\/\/\S+$/.test(url)) throw new Error("rss needs the feed's url");

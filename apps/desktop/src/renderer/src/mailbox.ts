@@ -122,7 +122,15 @@ export function whatText(s: MailboxSource): string {
   if (s.kind === "github") {
     const what = Array.isArray(c.what) ? (c.what as string[]) : ["issues", "releases"];
     const names = what.map((w) => ({ issues: "issue", prs: "PR", releases: "发布" })[w] ?? w);
-    return `${String(c.repo ?? "")} 的新 ${names.join("、")}${words === "" ? "" : `，带「${words}」`}`;
+    const filters = [
+      c.skipOwn ? "不看自己提的" : "",
+      c.skipBots ? "不看机器人提的" : "",
+      c.remind ? `${c.remindHours ?? 48} 小时没回应提醒一次` : "",
+    ].filter(Boolean);
+    return [
+      `${String(c.repo ?? "")} 的新 ${names.join("、")}${words === "" ? "" : `，带「${words}」`}`,
+      ...filters,
+    ].join("，");
   }
   if (s.kind === "rss") {
     return `${String(c.url ?? "")}${words === "" ? "" : `，带「${words}」`}`;
@@ -223,6 +231,14 @@ export function draftProblem(d: MailboxDraft, view?: MailboxView): string | unde
       .replace(/^https?:\/\/github\.com\//, "")
       .replace(/\/$/, "");
     if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return "仓库写成 owner/name，比如 openai/codex";
+    if (
+      d.remind &&
+      d.remindHours !== undefined &&
+      (!Number.isInteger(d.remindHours) ||
+        d.remindHours < 1 ||
+        !Number.isFinite(new Date(Date.now() + d.remindHours * 3600000).getTime()))
+    )
+      return "提醒时间请填有效的正整数小时";
     if (d.what !== undefined && d.what.length === 0) return "至少选一样：issue、PR 或发布";
   }
   if (d.kind === "work") {
@@ -315,6 +331,8 @@ export function draftOf(s: MailboxSource): MailboxDraft {
     command: text(c.command),
     cwd: text(c.cwd),
     label: text(c.label),
+    skipBots: c.skipBots === true ? true : undefined,
+    remindHours: typeof c.remindHours === "number" ? c.remindHours : undefined,
     skipOwn: c.skipOwn === true ? true : undefined,
     remind: c.remind === true ? true : undefined,
     query: text(c.query),
@@ -336,6 +354,8 @@ const FIELD_KEYS = [
   "command",
   "cwd",
   "label",
+  "skipBots",
+  "remindHours",
   "skipOwn",
   "remind",
   "query",

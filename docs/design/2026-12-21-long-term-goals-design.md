@@ -139,9 +139,11 @@ and sends the reminder without a model call. With nothing new and nothing due, a
 nothing. If GitHub cannot be read, the look fails, the item keeps waiting and the mailbox's
 usual failure notice applies.
 
-`work` covers issues assigned to the owner and PRs that request their review. An external
-issue with no assignee appears only in a `github` source. Whether phase 1 also adds the two
-settings to `github` is an open question for the maintainer in issue #266.
+`work` covers issues assigned to the owner and PRs that request their review. The
+[scope agreed in #266](https://github.com/zszz3/AgentHerd/issues/266#issuecomment-7960199021)
+also includes `github` sources, even for unassigned issues and PRs with no review request.
+Each repository source has separate owner and bot filters and a configurable reminder
+delay in whole hours (default 48). The two source kinds share the GitHub response check.
 
 ### 4.2 Alternatives: extend what exists
 
@@ -302,6 +304,7 @@ decision and what supports the outcome.
 | Phase | Exercise | Expected result |
 | --- | --- | --- |
 | 1. Repository | In a `work` source, include the owner's PR and three external PRs. The owner reviews one, another closes and one is still open after two days. | Announce only external contributions. Remind once about the outstanding PR. Continue watching. |
+| 1. Repository source | Watch unassigned issues and PRs with both author filters enabled and a custom delay. | Exclude the owner and bots. Check the current state before reminding once. Another maintainer’s reply does not count as the owner’s. |
 | 2. Research | Supply a repeated finding, an existing feature and a useful new development during the month. | Record the new comparison with its source in the same document. Avoid repeat suggestions. Deliver the closing summary and stop unless the owner extends the goal. |
 | 3. Release | An agent finishes before merge. Build B replaces tested build A. The owner confirms B and authorizes publication. | Wait for the merge. Ask the owner to confirm B again. Complete the goal only after the owner confirms the release. |
 

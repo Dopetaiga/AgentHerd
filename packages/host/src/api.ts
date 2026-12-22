@@ -1084,9 +1084,13 @@ export interface MailboxFields {
   /** script: the command line and the folder it runs in. */
   command?: string;
   cwd?: string;
-  /** work: leave out what the owner opened. */
+  /** github and work: leave out what the owner opened. */
   skipOwn?: boolean;
-  /** work: remind once about an item not answered two days after it was opened. */
+  /** github: leave out issues and PRs opened by bots. */
+  skipBots?: boolean;
+  /** github: whole hours from opening, default 48. */
+  remindHours?: number;
+  /** github and work: remind once when still unanswered. */
   remind?: boolean;
   /** work: only items with this label. */
   label?: string;
