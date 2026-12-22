@@ -179,6 +179,8 @@ export class Devices {
   #sending: string | undefined;
   #pause: NodeJS.Timeout | undefined;
   #pairing: Pairing | undefined;
+  /** Ends the conversation of `#talk`. */
+  #endTalk: (() => void) | undefined;
   /** Frames and the owner's requests are handled one after the other. */
   #tail: Promise<unknown> = Promise.resolve();
 
@@ -203,6 +205,7 @@ export class Devices {
     clearTimeout(this.#retry);
     clearTimeout(this.#pause);
     this.#endPairing();
+    this.#endTalk?.();
     const connection = this.#connection;
     this.#connection = undefined;
     connection?.close();
@@ -486,6 +489,7 @@ export class Devices {
       const done = (error?: Error): void => {
         if (over) return;
         over = true;
+        this.#endTalk = undefined;
         clearTimeout(timer);
         connection.close();
         if (error === undefined) resolve();
@@ -503,6 +507,7 @@ export class Devices {
         },
         this.#connectOptions(),
       );
+      this.#endTalk = () => done(new DevicesError("disconnected"));
     });
   }
 

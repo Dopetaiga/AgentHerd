@@ -32,6 +32,7 @@
   "devDependencies": {
     "@agentherd/channel-fake": "workspace:*",
     "@agentherd/mock-agent": "workspace:*",
+    "@agentherd/sync-server": "workspace:*",
     "@types/qrcode": "^1.5.6"
   }
 }

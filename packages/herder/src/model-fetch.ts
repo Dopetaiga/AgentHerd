@@ -9,6 +9,13 @@ import { EnvHttpProxyAgent, fetch as proxyFetch } from "undici";
 /** The variables the proxy is read from. */
 export type ProxyEnv = Record<string, string | undefined>;
 
+/** Proxies as Undici's `EnvHttpProxyAgent` takes them; "" is none. */
+export interface ProxyRoutes {
+  httpProxy: string;
+  httpsProxy: string;
+  noProxy: string;
+}
+
 let cached: typeof fetch | undefined;
 
 /**
@@ -20,19 +27,26 @@ export function modelFetch(): typeof fetch {
   return cached;
 }
 
-/** `fetch` that follows `HTTPS_PROXY`/`HTTP_PROXY`, with `NO_PROXY` staying direct. */
-export function createModelFetch(env: ProxyEnv): typeof fetch {
+/** The proxies in `env`; undefined without one. Throws when one is not a URL with a host. */
+export function proxyRoutes(env: ProxyEnv): ProxyRoutes | undefined {
   const httpProxy = proxyValue(env, "http_proxy") ?? proxyValue(env, "HTTP_PROXY");
   const httpsProxy = proxyValue(env, "https_proxy") ?? proxyValue(env, "HTTPS_PROXY");
-  if (httpProxy === undefined && httpsProxy === undefined) return fetch;
+  if (httpProxy === undefined && httpsProxy === undefined) return undefined;
+  return {
+    // Empty strings keep Undici from reading a second proxy from process.env.
+    httpProxy: proxyUrl(httpProxy),
+    httpsProxy: proxyUrl(httpsProxy),
+    noProxy: direct(proxyValue(env, "no_proxy") ?? proxyValue(env, "NO_PROXY")),
+  };
+}
+
+/** `fetch` that follows `HTTPS_PROXY`/`HTTP_PROXY`, with `NO_PROXY` staying direct. */
+export function createModelFetch(env: ProxyEnv): typeof fetch {
   let dispatcher: EnvHttpProxyAgent;
   try {
-    dispatcher = new EnvHttpProxyAgent({
-      // Empty strings keep Undici from reading a second proxy from process.env.
-      httpProxy: proxyUrl(httpProxy),
-      httpsProxy: proxyUrl(httpsProxy),
-      noProxy: direct(proxyValue(env, "no_proxy") ?? proxyValue(env, "NO_PROXY")),
-    });
+    const routes = proxyRoutes(env);
+    if (routes === undefined) return fetch;
+    dispatcher = new EnvHttpProxyAgent(routes);
   } catch {
     // A URL parser error can carry the raw proxy URL, including credentials.
     throw new Error("Invalid model proxy configuration. Check HTTP_PROXY and HTTPS_PROXY.");

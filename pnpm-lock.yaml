@@ -261,6 +261,9 @@ importers:
       '@agentherd/mock-agent':
         specifier: workspace:*
         version: link:../mock-agent
+      '@agentherd/sync-server':
+        specifier: workspace:*
+        version: link:../sync-server
       '@types/qrcode':
         specifier: ^1.5.6
         version: 1.5.6
