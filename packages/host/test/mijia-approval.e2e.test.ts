@@ -116,7 +116,7 @@ async function setup(startupFallback = false) {
     release = resolve;
   });
   const herd = new Herd({
-    home,
+    home: join(home, "data"), // apart from the project: the guard list blocks tasks in the data home
     userHome: home,
     channel: pet.wrap(channel),
     binding: { channelId: channel.id, ownerId: "owner", data: {} },

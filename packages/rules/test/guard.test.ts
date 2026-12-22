@@ -138,6 +138,14 @@ describe("self-config", () => {
   it.each(["cat .claude/commands/x.md", "ls ~/.claude", "cat settings.json"])("misses %s", (c) => {
     expect(hitId(cmd(c))).toBeNull();
   });
+
+  it("protects a data home moved with AGENTHERD_HOME", () => {
+    const moved = { ...ctx, dataHome: "/Volumes/Data/AgentHerd" };
+    const at = (c: string) => guardCheck(cmd(c), moved).hit;
+    expect(at("cat /Volumes/Data/AgentHerd/secrets.json")).toBe(true);
+    expect(at("cat /Volumes/Data/AgentHerd-old/secrets.json")).toBe(false);
+    expect(at("echo x > ~/.agentherd/rules.json")).toBe(true);
+  });
 });
 
 describe("sudo", () => {
@@ -304,6 +312,14 @@ describe("Windows paths and commands", () => {
       hitWin({ kind: "edit", title: "edit", paths: ["c:\\work\\proj\\.claude\\settings.json"] }),
     ).toBe("self-config");
     expect(hitWin(cmd("type .claude\\commands\\x.md"))).toBeNull();
+  });
+
+  it("self-config protects a data home moved to another drive", () => {
+    const moved = { ...winCtx, dataHome: "D:\\AgentHerd" };
+    const at = (c: string) => guardCheck(cmd(c), moved).hit;
+    expect(at("type d:\\agentherd\\secrets.json")).toBe(true);
+    expect(at('notepad "D:\\AgentHerd\\config.json"')).toBe(true);
+    expect(at("type D:\\AgentHerd-old\\secrets.json")).toBe(false);
   });
 
   it.each([

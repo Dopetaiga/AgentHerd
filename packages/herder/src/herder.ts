@@ -1176,7 +1176,7 @@ export class Herder implements HerderPort {
     }
     const result = guardCheck(
       { kind: "session_start", title: "session_start", paths: [cwd] },
-      { cwd, home: this.host.userHome },
+      { cwd, home: this.host.userHome, dataHome: this.host.home },
     );
     if (!result.hit) return undefined;
     this.host.audit("herder.guard", { name, id: result.id, reason: result.reason });

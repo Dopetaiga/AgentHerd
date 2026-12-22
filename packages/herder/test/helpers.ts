@@ -140,6 +140,8 @@ export function fakeHost(
     embedder?: Embedder;
     apps?: string[];
     userHome?: string;
+    /** AgentHerd's data home; `<userHome>/.agentherd` by default. */
+    home?: string;
     /** Mailbox sources and timers kept in memory (ADR 0099, 0100). */
     mailbox?: MailboxSource[];
     /** What every new task is told about this Mac (ADR 0059). */
@@ -180,6 +182,7 @@ export function fakeHost(
     locale: "zh-CN",
     texts: CORE_TEXTS["zh-CN"],
     userHome: opts.userHome ?? "/Users/me",
+    home: opts.home ?? `${opts.userHome ?? "/Users/me"}/.agentherd`,
     profiles: () => opts.profiles ?? [{ id: "mock", name: "Mock" }],
     tasks: () => tasks,
     openTasks: () => tasks.filter((t) => !(opts.ended ?? []).includes(t.id)),

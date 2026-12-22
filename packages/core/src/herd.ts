@@ -290,6 +290,7 @@ export class Herd {
       locale: this.opts.locale ?? DEFAULT_LOCALE,
       texts: this.texts,
       userHome: this.opts.userHome,
+      home: this.opts.home,
       profiles: () =>
         this.opts.profiles.map((p) => ({
           id: p.id,

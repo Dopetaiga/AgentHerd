@@ -458,6 +458,28 @@ describe("Herder", () => {
     expect(rec.said[1]).toBe("被拦下了");
   });
 
+  it("the guard list also blocks session_start in a data home moved with AGENTHERD_HOME", async () => {
+    const { herder, rec, faux } = setup({ home: "/Volumes/Data/AgentHerd" });
+    faux.setResponses([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("session_start", {
+            name: "看配置",
+            project: "/Volumes/Data/AgentHerd",
+            profile: "mock",
+            ownerText: "看看配置",
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("被拦下了"),
+    ]);
+    herder.ownerMessage("在 /Volumes/Data/AgentHerd 里看看配置");
+    await herder.idle();
+    expect(rec.started).toEqual([]);
+    expect(rec.audits.some((a) => a.type === "herder.guard")).toBe(true);
+  });
+
   it("saves the whole conversation; nothing is cut (ADR 0045)", async () => {
     const { herder, make, rec, faux } = setup();
     const replies = Array.from({ length: 30 }, (_, i) => fauxAssistantMessage(`好${i}`));

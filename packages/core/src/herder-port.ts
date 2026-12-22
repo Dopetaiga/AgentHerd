@@ -130,6 +130,8 @@ export interface HerderHost {
   readonly locale: Locale;
   readonly texts: CoreTexts;
   readonly userHome: string;
+  /** AgentHerd's data home (`AGENTHERD_HOME` or `~/.agentherd`). */
+  readonly home: string;
   /** ownModels: the agent brings its own sign-in and models (ADR 0104). */
   profiles(): { id: string; name: string; ownModels?: boolean }[];
   tasks(): Task[];

@@ -296,6 +296,7 @@ function checkSelfConfig(paths: readonly string[], ctx: PathContext): GuardResul
     if (SELF_CONFIG_DIRS.some((d) => isInside(p, homePath.join(ctx.home, d)))) {
       return hit("self-config");
     }
+    if (ctx.dataHome !== undefined && isInside(p, ctx.dataHome)) return hit("self-config");
     const pPath = pathModFor(p);
     if (
       pPath.basename(pPath.dirname(p)).toLowerCase() === ".claude" &&
