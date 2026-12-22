@@ -234,9 +234,10 @@ describe("what the owner reads about devices", () => {
   it("says when a device was last there", () => {
     const now = new Date(2026, 11, 23, 9, 0);
     const seen = new Date(2026, 11, 22, 23, 10).getTime();
-    expect(presenceText({ ...device, seen, online: true }, now)).toBe("在线");
-    expect(presenceText({ ...device, seen }, now)).toBe("昨天 23:10 离线");
-    expect(presenceText({ ...device, seen: 0 }, now)).toBe("还没上线过");
+    expect(presenceText({ ...device, seen, online: true }, true, now)).toBe("在线");
+    expect(presenceText({ ...device, seen }, true, now)).toBe("昨天 23:10 离线");
+    expect(presenceText({ ...device, seen: 0 }, true, now)).toBe("还没上线过");
+    expect(presenceText({ ...device, seen }, false, now)).toBe("不知道在不在线");
   });
 
   it("says why this computer is not connected, and only while it is not", () => {

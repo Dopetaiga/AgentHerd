@@ -142,8 +142,8 @@ export function DevicesDialog({ view, onClose }: { view: DevicesView; onClose: (
                   title={d.name}
                   description={
                     <span className="flex items-center gap-1.5">
-                      <Dot tone={d.online ? "green" : "gray"} />
-                      {[d.system, online ? presenceText(d) : "不知道在不在线"]
+                      <Dot tone={online && d.online ? "green" : "gray"} />
+                      {[d.system, presenceText(d, online)]
                         .filter((part) => part !== "")
                         .join(" · ")}
                     </span>

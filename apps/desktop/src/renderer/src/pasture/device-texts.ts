@@ -37,8 +37,12 @@ export function deviceProblem(code: string): string {
 
 type Device = DevicesView["devices"][number];
 
-/** "在线", "昨天 23:10 离线" or "还没上线过". */
-export function presenceText(device: Device, now: Date = new Date()): string {
+/**
+ * "在线", "昨天 23:10 离线" or "还没上线过".
+ * @param reached This computer is connected itself; otherwise nobody knows about the others.
+ */
+export function presenceText(device: Device, reached: boolean, now: Date = new Date()): string {
+  if (!reached) return "不知道在不在线";
   if (device.online) return "在线";
   return device.seen === 0
     ? "还没上线过"

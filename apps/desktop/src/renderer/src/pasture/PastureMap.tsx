@@ -194,23 +194,26 @@ function Dots({ x, y }: { x: number; y: number }) {
 /** Another device: its meadow and its Herder. Its tasks are not shared yet (P1-c). */
 function OtherDevice({
   device,
+  reached,
   land,
   chosen,
   onChoose,
 }: {
   device: Device;
+  /** This computer is connected itself, so it knows who is online. */
+  reached: boolean;
   land: Land;
   chosen: boolean;
   onChoose: (id: string) => void;
 }) {
   const herder = spriteOf("herder");
   const at = { x: land.x, y: land.y + 10 };
-  const status = presenceText(device);
+  const status = presenceText(device, reached);
   return (
     <Someone
       id={deviceKey(device.id)}
       label={`${device.name} 的主管，${status}`}
-      name={`${shortTitle(device.name, 18)}${device.online ? "" : " · 离线"}`}
+      name={`${shortTitle(device.name, 18)}${device.online || !reached ? "" : " · 离线"}`}
       x={at.x}
       y={at.y}
       height={herder.height * herder.scale}
@@ -237,6 +240,7 @@ export function PastureMap({
   herderBusy,
   name,
   devices,
+  reached,
   chosen,
   onChoose,
 }: {
@@ -250,6 +254,8 @@ export function PastureMap({
   name: string;
   /** The owner's other devices. */
   devices: readonly Device[];
+  /** This computer is connected to the sync server. */
+  reached: boolean;
   chosen: string | undefined;
   onChoose: (id: string | undefined) => void;
 }) {
@@ -349,6 +355,7 @@ export function PastureMap({
         <OtherDevice
           key={device.id}
           device={device}
+          reached={reached}
           land={land}
           chosen={chosen === deviceKey(device.id)}
           onChoose={onChoose}

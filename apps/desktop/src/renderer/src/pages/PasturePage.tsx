@@ -127,6 +127,7 @@ export function PasturePage() {
           herderBusy={thinking}
           name={link?.self.name ?? ""}
           devices={others}
+          reached={link?.state === "online"}
           chosen={talking}
           onChoose={setChosen}
         />
@@ -143,6 +144,7 @@ export function PasturePage() {
         ) : device !== undefined ? (
           <DeviceTalk
             device={device}
+            reached={link?.state === "online"}
             onManage={() => setDialog("devices")}
             onClose={() => setChosen(undefined)}
           />

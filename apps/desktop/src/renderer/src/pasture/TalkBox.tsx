@@ -353,10 +353,13 @@ export function TaskTalk({
 /** Another device's Herder. What it works on is not shared yet (P1-c), and the box says so. */
 export function DeviceTalk({
   device,
+  reached,
   onManage,
   onClose,
 }: {
   device: DevicesView["devices"][number];
+  /** This computer is connected itself, so it knows who is online. */
+  reached: boolean;
   onManage: () => void;
   onClose: () => void;
 }) {
@@ -366,7 +369,7 @@ export function DeviceTalk({
       mood={device.online ? "resting" : "stuck"}
       name={`${device.name} 的主管`}
       about={device.system}
-      badge={<Badge tone={device.online ? "green" : "gray"}>{presenceText(device)}</Badge>}
+      badge={<Badge tone={device.online ? "green" : "gray"}>{presenceText(device, reached)}</Badge>}
       onClose={onClose}
       actions={
         <Button variant="ghost" size="sm" onClick={onManage}>
@@ -375,9 +378,11 @@ export function DeviceTalk({
       }
     >
       <p className="text-ink text-md leading-relaxed">
-        {device.online
-          ? "我在这台电脑上，已经和你这边连上了。"
-          : "这台电脑现在没连上，开机后会自己回来。"}
+        {!reached
+          ? "你这台电脑没连上同步服务器，连上才知道我在不在。"
+          : device.online
+            ? "我在这台电脑上，已经和你这边连上了。"
+            : "这台电脑现在没连上，开机后会自己回来。"}
       </p>
       <p className="text-ink-muted text-md">
         它上面的任务暂时看不到，也还不能从这里派活，要到那台电脑上操作。
