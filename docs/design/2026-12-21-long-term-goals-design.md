@@ -288,10 +288,11 @@ untrusted evidence. Redact secrets before storage, model calls and delivery. The
 cannot approve a release, merge or send on the owner's behalf.
 
 On one computer, that computer manages the goal and runs background checks. Under the
-[multi-device design](2026-12-18-one-herder-many-devices-design.md), the turn-lock holder
-writes the agreement and the duty-lease holder records checks and sends notices. A task
-stays on its workstation. Only one computer handles a given background check. Respect
-each entry's [card and approval restrictions](2026-12-20-desktop-approvals-and-app-accounts.md).
+[multi-device design](2026-12-18-one-herder-many-devices-design.md), a goal belongs to the
+computer whose Herder agreed on it: that computer writes the agreement, records checks and
+sends notices. A task stays on the computer that runs it. Only one computer handles a given
+background check. Respect each entry's
+[card and approval restrictions](2026-12-20-desktop-approvals-and-app-accounts.md).
 
 ## 5. How to verify the design
 
