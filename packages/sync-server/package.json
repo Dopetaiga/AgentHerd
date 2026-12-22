@@ -7,9 +7,13 @@
     "./protocol": "./src/protocol.ts",
     "./node": "./src/node.ts"
   },
+  "bin": {
+    "agentherd-sync": "./bin/agentherd-sync.ts"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit -p .",
-    "test": "vitest run --root ../.. packages/sync-server"
+    "test": "vitest run --root ../.. packages/sync-server",
+    "build": "node scripts/build.ts"
   },
   "dependencies": {
     "ws": "8.22.1"
