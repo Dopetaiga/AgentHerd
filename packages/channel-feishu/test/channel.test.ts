@@ -87,7 +87,7 @@ describe("FeishuChannel.setup", () => {
   });
 
   it.each([
-    ["feishu", "zh-CN", 21001, /21001.*豆包.*飞书组织账号.*飞书个人账号/],
+    ["feishu", "zh-CN", 21001, /21001.*豆包.*飞书个人账号或组织账号/],
     ["feishu", "en", 21001, /21001.*Doubao/],
     ["lark", "en", 21001, /credentials rejected: 21001/],
     ["feishu", "zh-CN", 10014, /credentials rejected: 10014/],

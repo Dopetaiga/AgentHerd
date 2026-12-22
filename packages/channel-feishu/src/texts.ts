@@ -82,7 +82,7 @@ export const CARD_TEXTS: Record<Locale, CardTexts> = {
     appName: "AgentHerd",
     appDesc: "只在你的 Agent 需要你时才打扰你",
     bindingDenied:
-      "飞书拒绝了连接请求（21001）。用豆包账号登录飞书时可能遇到这个问题。请优先切换到飞书组织账号再扫码，也可以试试飞书个人账号。",
+      "飞书拒绝了连接请求（21001）。用豆包账号登录飞书时可能遇到这个问题。请切换到飞书个人账号或组织账号，再重新扫码。",
   },
   en: {
     risk: { low: "Low risk", medium: "Medium risk", high: "High risk" },
