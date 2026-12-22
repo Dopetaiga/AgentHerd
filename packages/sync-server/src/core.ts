@@ -212,6 +212,7 @@ export class SyncCore {
       if (f.t === "hello") return this.#hello(peer, state, f);
       if (f.t === "create") return this.#create(peer, state, f);
       if (f.t === "pair") return this.#pair(peer, state, f);
+      if (f.t === "pair-more" && f.pairing === state.pairing) return this.#pairMore(f);
       return peer.close(CLOSE.badFrame, "sign in first");
     }
     const device = state.device;
@@ -226,6 +227,8 @@ export class SyncCore {
         return this.#revoke(peer, f.device);
       case "pair-open":
         return this.#pairOpen(peer, device, f.pairing);
+      case "pair-more":
+        return this.#pairMore(f, device);
       case "pair-close":
         return this.#pairClose(f.pairing);
       default:
@@ -501,6 +504,20 @@ export class SyncCore {
     peer.set({ ...state, pairing: f.pairing });
     this.#send(peer, { t: "waiting", pairing: f.pairing });
     for (const p of openers) this.#send(p, { t: "pair", pairing: f.pairing, body: f.body });
+  }
+
+  /** The two sides of a slot talk: from the new device, or from the opener when it is named. */
+  #pairMore(f: Extract<DeviceFrame, { t: "pair-more" }>, opener?: string): void {
+    const slot = this.#sql.exec(
+      "SELECT opener FROM pairing WHERE id = ? AND used = 1",
+      f.pairing,
+    )[0];
+    if (slot === undefined || (opener !== undefined && opener !== slot.opener)) return;
+    const to =
+      opener === undefined
+        ? this.#connections(String(slot.opener))
+        : [...this.#peers()].filter((p) => p.get()?.pairing === f.pairing);
+    for (const p of to) this.#send(p, { t: "pair-more", pairing: f.pairing, body: f.body });
   }
 
   async #signed(

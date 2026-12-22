@@ -279,6 +279,11 @@ export function scenario(name: string, start: () => Promise<TestHost>): void {
         second.send({ t: "pair", pairing, body: "bWUgdG9v" });
         expect((await second.next("refused")).why).toBe("pairing-over");
 
+        a.send({ t: "pair-more", pairing, body: "eW91cnM" });
+        expect((await c.next("pair-more")).body).toBe("eW91cnM");
+        c.send({ t: "pair-more", pairing, body: "bWluZQ" });
+        expect((await a.next("pair-more")).body).toBe("bWluZQ");
+
         await a.add(device);
         expect((await c.next("added")).device).toBe(device.id);
         await c.hello(device);

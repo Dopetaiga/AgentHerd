@@ -55,6 +55,7 @@ export type DeviceFrame =
   | { t: "pair-open"; pairing: string }
   | { t: "pair-close"; pairing: string }
   | { t: "pair"; pairing: string; body: string }
+  | { t: "pair-more"; pairing: string; body: string }
   | { t: "ping" };
 
 export type RefusedWhy =
@@ -87,6 +88,7 @@ export type ServerFrame =
   | { t: "revoked"; device: string }
   | { t: "pair-opened"; pairing: string }
   | { t: "pair"; pairing: string; body: string }
+  | { t: "pair-more"; pairing: string; body: string }
   | { t: "waiting"; pairing: string }
   | { t: "refused"; why: RefusedWhy; id?: string }
   | { t: "pong" };
@@ -121,6 +123,7 @@ const SHAPES: Record<DeviceFrame["t"], Record<string, Check>> = {
   "pair-open": { pairing: id },
   "pair-close": { pairing: id },
   pair: { pairing: id, body: matches(base64url, LIMITS.pairBody) },
+  "pair-more": { pairing: id, body: matches(base64url, LIMITS.pairBody) },
   ping: {},
 };
 
