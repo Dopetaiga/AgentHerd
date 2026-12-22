@@ -216,6 +216,10 @@ launchctl setenv AGENTHERD_HOME /Volumes/Data/AgentHerd
 echo 'export AGENTHERD_HOME=/Volumes/Data/AgentHerd' >> ~/.zshrc
 ```
 
+To go back: run `launchctl unsetenv AGENTHERD_HOME`, delete the `export` line from `~/.zshrc` and
+open a new terminal. `unset` alone changes only the current terminal; the next one would use the
+new home again while the app uses the old one.
+
 The Herder's guard list protects the home `AGENTHERD_HOME` names as well as `~/.agentherd`
 (04-herder §"Guard list").
 
