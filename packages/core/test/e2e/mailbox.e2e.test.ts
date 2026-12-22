@@ -29,6 +29,7 @@ afterEach(async () => {
 /** A source that answers what the test put in it. */
 class FakeSource {
   letters: Letter[] = [];
+  reminders: Letter[] = [];
   fail: string | undefined;
   skip = false;
   looks: { source: MailboxSource; state: unknown }[] = [];
@@ -37,7 +38,9 @@ class FakeSource {
     this.looks.push({ source, state });
     if (this.fail !== undefined) throw new Error(this.fail);
     if (this.skip) return { letters: [], skipped: true };
-    return { letters: this.letters, state: { looks: this.looks.length } };
+    const reminders = this.reminders;
+    this.reminders = [];
+    return { letters: this.letters, state: { looks: this.looks.length }, reminders };
   };
 }
 
@@ -391,6 +394,32 @@ describe("E2E-MAILBOX-ALL (ADR 0100)", () => {
     expect(said.some((t) => t.includes("要我审的 PR") && t.includes("#22 review me too"))).toBe(
       true,
     );
+  });
+
+  it("tells what still waits in one message, without a Herder turn, and nothing when nothing is due (#266)", async () => {
+    const { herd, channel, clock, source, work, deliveries, scheduled } = await setup();
+    const mailbox = herd.mailbox;
+    if (mailbox === undefined) throw new Error("no mailbox");
+    mailbox.add({
+      kind: "work",
+      name: "要我审的 PR",
+      config: { what: ["reviews"], remind: true },
+      act: "offer",
+    });
+    await herd.checkMailbox();
+    const before = channel.messages.length;
+    source.reminders = [issue(31, "still open"), issue(32, "open too")];
+    await clock.advance(5 * 60_000);
+    await herd.checkMailbox();
+    const told = channel.messages.slice(before).map((m) => m.view as TextView);
+    expect(told).toHaveLength(1);
+    expect(told[0]?.text).toContain("#31 still open");
+    expect(told[0]?.text).toContain("#32 open too");
+
+    await clock.advance(5 * 60_000);
+    await herd.checkMailbox();
+    expect(channel.messages).toHaveLength(before + 1);
+    expect([work, deliveries, scheduled]).toEqual([[], [], []]);
   });
 
   it("an account that is not signed in is not a look; 小红书 looks move a few minutes either way", async () => {

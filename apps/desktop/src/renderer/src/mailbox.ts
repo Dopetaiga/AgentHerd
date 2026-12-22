@@ -106,7 +106,9 @@ export function whatText(s: MailboxSource): string {
     );
     const where = typeof c.repo === "string" && c.repo !== "" ? `${c.repo} 里` : "";
     const label = typeof c.label === "string" && c.label !== "" ? `，标签「${c.label}」` : "";
-    return `${where}${names.join("、")}${label}`;
+    const own = c.skipOwn === true ? "，不看自己提的" : "";
+    const remind = c.remind === true ? "，两天没回应提醒一次" : "";
+    return `${where}${names.join("、")}${label}${own}${remind}`;
   }
   if (s.kind === "mail") return `Gmail 搜「${String(c.query ?? "")}」`;
   if (s.kind === "social") {
@@ -313,6 +315,8 @@ export function draftOf(s: MailboxSource): MailboxDraft {
     command: text(c.command),
     cwd: text(c.cwd),
     label: text(c.label),
+    skipOwn: c.skipOwn === true ? true : undefined,
+    remind: c.remind === true ? true : undefined,
     query: text(c.query),
     platform: c.platform === "xiaohongshu" || c.platform === "zhihu" ? c.platform : undefined,
     when: s.kind === "timer" ? (c.when as ScheduleWhen | undefined) : undefined,
@@ -332,6 +336,8 @@ const FIELD_KEYS = [
   "command",
   "cwd",
   "label",
+  "skipOwn",
+  "remind",
   "query",
   "platform",
   "when",

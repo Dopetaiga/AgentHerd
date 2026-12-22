@@ -209,7 +209,7 @@ describe("watches that moved into the mailbox (ADR 0100)", () => {
         },
       ]);
     };
-    const letters = await workLetters(gh, {
+    const { letters, reminders } = await workLetters(gh, {
       what: ["assigned", "reviews"],
       repo: "openai/codex",
       label: "bug",
@@ -226,6 +226,8 @@ describe("watches that moved into the mailbox (ADR 0100)", () => {
         link: "https://github.com/openai/codex/pull/8",
       },
     ]);
+    expect(reminders).toBeUndefined();
+    expect(calls.flat()).not.toContain("-author:@me");
     expect(calls[0]).toEqual(expect.arrayContaining(["--assignee=@me", "--repo", "openai/codex"]));
     expect(calls[1]).toEqual(expect.arrayContaining(["--review-requested=@me"]));
     await expect(workLetters(gh, { what: [] })).rejects.toThrow("work needs what");

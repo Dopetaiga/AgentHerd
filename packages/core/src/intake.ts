@@ -5,6 +5,8 @@ import type { GhRun } from "./github-watch.ts";
 
 /** Items read per search. */
 const SEARCH_MAX = 30;
+/** Items read per search when the source also reminds: the newest, so none waiting is missed. */
+const SEARCH_WAITING_MAX = 100;
 const TITLE_MAX = 120;
 
 export type IntakeKind = "issues" | "reviews";
@@ -15,6 +17,10 @@ export interface IntakeSearch {
   /** `owner/name`; every repository when missing. */
   repo?: string;
   label?: string;
+  /** Leave out what the owner opened. */
+  skipOwn?: boolean;
+  /** Read more items, newest first, to follow the ones still waiting. */
+  waiting?: boolean;
 }
 
 /** One issue or pull request as a search found it. */
@@ -24,6 +30,8 @@ export interface IntakeItem {
   number: number;
   title: string;
   url: string;
+  /** When it was opened (ISO). */
+  createdAt?: string;
 }
 
 function tidy(text: string, max: number): string {
@@ -40,7 +48,11 @@ export function searchArgs(search: IntakeSearch): string[] {
   args.push("--state=open");
   if (search.repo !== undefined) args.push("--repo", search.repo);
   if (search.label !== undefined) args.push("--label", search.label);
-  args.push("--json", "number,title,url,repository", "--limit", String(SEARCH_MAX));
+  if (search.waiting === true) args.push("--sort", "created");
+  args.push("--json", "number,title,url,repository,createdAt");
+  args.push("--limit", String(search.waiting === true ? SEARCH_WAITING_MAX : SEARCH_MAX));
+  // After `--`, so gh does not read the leading minus as a flag.
+  if (search.skipOwn === true) args.push("--", "-author:@me");
   return args;
 }
 
@@ -61,6 +73,7 @@ export async function searchItems(run: GhRun, search: IntakeSearch): Promise<Int
           number?: number;
           title?: string;
           url?: string;
+          createdAt?: string;
           repository?: { nameWithOwner?: string };
         },
     )
@@ -71,6 +84,7 @@ export async function searchItems(run: GhRun, search: IntakeSearch): Promise<Int
       number: x.number as number,
       title: tidy(x.title ?? "", TITLE_MAX) || "(no title)",
       url: x.url as string,
+      ...(typeof x.createdAt === "string" ? { createdAt: x.createdAt } : {}),
     }));
 }
 

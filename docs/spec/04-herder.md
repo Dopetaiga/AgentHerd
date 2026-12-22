@@ -495,7 +495,7 @@ the same 信箱 ([ADR 0099](../adr/0099-a-mailbox-for-the-herder.md),
 
 - **Sources.** Kinds `github` (a repository's new issues, pull requests, releases; optional
   words), `work` (issues assigned to the owner and pull requests asking their review, through
-  `gh search`; optional repository and label), `mail` (a Gmail search through Composio, from
+  `gh search`; optional repository and label, `skipOwn` and `remind`, see Follow-up), `mail` (a Gmail search through Composio, from
   when the source was made), `social` (小红书 or 知乎 comments and @; skipped while signed out; the
   notice list is opened only when something is unread), `rss`, `hn` (new stories with words,
   optional points floor), `script` (a command that reads `{"state": …}` and prints
@@ -515,6 +515,16 @@ the same 信箱 ([ADR 0099](../adr/0099-a-mailbox-for-the-herder.md),
   started; after the owner says 「放开」 the Herder calls `mailbox_change` with `trial: false`,
   and each letter goes straight to an intake turn (「按你的规则开工（信箱「x」）：…」). The intake
   turn may start a task; only the repository's name picks a project without asking (ADR 0043).
+- **Follow-up** (`work` only, both off by default, [issue #266](https://github.com/zszz3/AgentHerd/issues/266)).
+  `skipOwn` leaves out what the owner opened. `remind` tells the owner once about an item they
+  have not answered two days after it was opened, or two days after AgentHerd first saw it when
+  it was already older. What is that old on the first look is never told. When an item is due,
+  code reads it from GitHub: a closed one, or one with a comment or submitted review by the
+  owner, is settled without a message, and so is one that no longer waits for them (it left the
+  search). Items due together come in one message. No model is called and no task starts. If
+  GitHub cannot be read, the look fails and the item stays due. 「忽略」 on an offer is not an
+  answer on GitHub, so the reminder still comes. The source keeps due times and settled items
+  in its `state_json`; turning either setting on or off starts the source over.
 - **Timers.** `config.when`: `daily` at `HH:MM` (optional `days`, 1 Monday … 7 Sunday), `every`
   N hours (1–168), or `once` at `YYYY-MM-DD HH:MM`, in the Mac's local time. At its time the
   Herder gets a scheduled turn with the timer's sentence as the owner's words: it may answer,
@@ -526,7 +536,7 @@ the same 信箱 ([ADR 0099](../adr/0099-a-mailbox-for-the-herder.md),
   `mailbox_list`, `mailbox_change`, `mailbox_remove`; adding, changing and removing only in an
   owner turn; the Herder restates a timer in one line so the owner can correct it. The app's
   「信箱」 page does the same (each source has a ✎ button that opens the same form filled in;
-  only what changed is sent, and only a new place to look — repository, feed, words, query —
+  only what changed is sent, and only a new place to look — repository, feed, words, query, Follow-up settings —
   makes a source start over with a first look; a new name, note, interval or time does not),
   shows each letter's fate and reason, a timer's next run, and below
   the pull requests tasks opened (「任务开的 PR」, ADR 0051), which are not sources.

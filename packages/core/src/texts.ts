@@ -145,6 +145,8 @@ export interface CoreTexts {
   mailboxOffer(source: string, title: string, link?: string): string;
   /** A source the owner made start work by itself (ADR 0100). */
   mailboxAuto(source: string, title: string, link?: string): string;
+  /** GitHub work the owner has not answered two days on, told once per item. */
+  mailboxRemind(source: string, items: readonly { title: string; link?: string }[]): string;
   /** Why a letter was handled without the Herder sorting it, shown on the 信箱 page. */
   mailboxWhy(how: "timer" | "offer" | "trial" | "auto" | "no-herder"): string;
   /** Under an offer a source makes on its trial run (ADR 0064). */
@@ -376,6 +378,10 @@ const zh: CoreTexts = {
     `信箱「${source}」来了：${link === undefined ? title : `[${title}](${link})`}\n要开任务吗？`,
   mailboxAuto: (source, title, link) =>
     `按你的规则开工（信箱「${source}」）：${link === undefined ? title : `[${title}](${link})`}`,
+  mailboxRemind: (source, items) =>
+    `信箱「${source}」里有 ${items.length} 件过了两天还在等你回应：\n${items
+      .map((i) => `- ${i.link === undefined ? i.title : `[${i.title}](${i.link})`}`)
+      .join("\n")}`,
   mailboxWhy: (how) =>
     ({
       timer: "到点了，交给主管去做",
@@ -605,6 +611,10 @@ const en: CoreTexts = {
     `New in the mailbox source "${source}": ${link === undefined ? title : `[${title}](${link})`}\nStart a task?`,
   mailboxAuto: (source, title, link) =>
     `Started by your rule (mailbox source "${source}"): ${link === undefined ? title : `[${title}](${link})`}`,
+  mailboxRemind: (source, items) =>
+    `${items.length} item(s) in the mailbox source "${source}" still wait for your answer after two days:\n${items
+      .map((i) => `- ${i.link === undefined ? i.title : `[${i.title}](${i.link})`}`)
+      .join("\n")}`,
   mailboxWhy: (how) =>
     ({
       timer: "Due: handed to the Herder",

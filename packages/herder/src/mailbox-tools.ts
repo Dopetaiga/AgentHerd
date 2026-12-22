@@ -32,7 +32,7 @@ const KIND_HELP = [
   'github: a repository, config {repo: "owner/name", what: ["issues","prs","releases"] (default issues and releases), words?}.',
   "rss: a feed, {url, words?}.",
   'hn: Hacker News stories, {words: "agent memory", points?: 50}.',
-  'work: GitHub work waiting for the owner, {what: ["assigned"] (issues assigned to them) or ["reviews"] (pull requests asking for their review), repo?, label?}.',
+  'work: GitHub work waiting for the owner, {what: ["assigned"] (issues assigned to them) or ["reviews"] (pull requests asking for their review), repo?, label?, skipOwn?, remind?}.',
   'mail: the owner\'s Gmail, {query: a Gmail search such as "from:li@uni.edu"}.',
   "social: comments and @ on the owner's 小红书/知乎 account, {platform: xiaohongshu|zhihu}.",
   'script: {command, cwd?}; the command reads {"state": …} on stdin and prints {"letters":[{"id","title","body?","link?"}],"state":…}; an empty list means nothing new.',
@@ -70,6 +70,13 @@ const configSchema = obj({
   ),
   points: opt(int({ minimum: 0, description: "hn: only stories with at least this many points." })),
   label: opt(str({ description: "work: only items with this label." })),
+  skipOwn: opt(bool({ description: "work: true leaves out what the owner opened themselves." })),
+  remind: opt(
+    bool({
+      description:
+        "work: true reminds the owner once about an item they have not answered two days after it was opened. Code does it; add no timer for it.",
+    }),
+  ),
   query: opt(str({ description: "mail: a Gmail search." })),
   platform: opt(oneOf(["xiaohongshu", "zhihu"] as const)),
   command: opt(str({ description: "script: the command line to run." })),
@@ -124,6 +131,8 @@ const changeSchema = obj({
   note: opt(str()),
   everyMinutes: opt(int({ minimum: 1 })),
   when: opt(whenSchema),
+  skipOwn: opt(bool({ description: "work only: as in mailbox_add's config." })),
+  remind: opt(bool({ description: "work only: as in mailbox_add's config." })),
   act: actSchema,
   trial: trialSchema,
 });
@@ -153,6 +162,8 @@ type ConfigArgs = {
   words?: string;
   points?: number;
   label?: string;
+  skipOwn?: boolean;
+  remind?: boolean;
   query?: string;
   platform?: string;
   command?: string;
@@ -220,6 +231,8 @@ export function sourceConfig(kind: MailboxKind, args: ConfigArgs = {}): Record<s
       what: [...new Set(what)],
       ...(repo === "" ? {} : { repo }),
       ...(label === "" ? {} : { label }),
+      ...(args.skipOwn === true ? { skipOwn: true } : {}),
+      ...(args.remind === true ? { remind: true } : {}),
     };
   }
   if (kind === "mail") {
@@ -416,7 +429,7 @@ export function mailboxTools(host: HerderHost, turn: () => TurnContext): AgentTo
         name: "mailbox_change",
         label: "Change a mailbox source",
         description:
-          "Pauses, resumes or renames a source or timer, or changes its note, how often it is looked at, a timer's time, or what happens to its letters, when the owner asks.",
+          "Pauses, resumes or renames a source or timer, or changes its note, how often it is looked at, a timer's time, what happens to its letters, or whether a work source skips the owner's own items and reminds, when the owner asks.",
         parameters: changeSchema,
         execute: async (
           _id: string,
@@ -427,6 +440,8 @@ export function mailboxTools(host: HerderHost, turn: () => TurnContext): AgentTo
             note?: string;
             everyMinutes?: number;
             when?: WhenArgs;
+            skipOwn?: boolean;
+            remind?: boolean;
             act?: "sort" | "offer" | "auto";
             trial?: boolean;
           },
@@ -435,6 +450,10 @@ export function mailboxTools(host: HerderHost, turn: () => TurnContext): AgentTo
           const s = oneSource(host, args.source);
           if (args.when !== undefined && s.kind !== "timer") {
             throw new Error("only a timer has a time; change everyMinutes for other sources");
+          }
+          const follow = args.skipOwn !== undefined || args.remind !== undefined;
+          if (follow && s.kind !== "work") {
+            throw new Error("only a work source has skipOwn and remind");
           }
           const act =
             args.act === undefined && args.trial === undefined
@@ -450,6 +469,15 @@ export function mailboxTools(host: HerderHost, turn: () => TurnContext): AgentTo
             ...(args.when === undefined
               ? {}
               : { config: { ...s.config, when: whenFrom(args.when) } }),
+            ...(follow
+              ? {
+                  config: sourceConfig("work", {
+                    ...(s.config as ConfigArgs),
+                    ...(args.skipOwn === undefined ? {} : { skipOwn: args.skipOwn }),
+                    ...(args.remind === undefined ? {} : { remind: args.remind }),
+                  }),
+                }
+              : {}),
             ...(act === undefined ? {} : { act }),
           };
           const next = host.changeMailboxSource?.(s.id, patch);

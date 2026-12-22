@@ -6,6 +6,7 @@
 import { spawn } from "node:child_process";
 import {
   type AppTools,
+  type CheckResult,
   fetchMail,
   type GhRun,
   type IntakeKind,
@@ -42,6 +43,7 @@ export interface MailboxSourcesOptions {
   apps?: () => AppTools | undefined;
   /** The owner's 小红书/知乎 accounts, for social sources. */
   socials?: () => readonly SocialSource[];
+  now?: () => Date;
 }
 
 function text(value: unknown): string {
@@ -279,14 +281,84 @@ export async function hnLetters(
 
 const WORK_KINDS: Record<string, IntakeKind> = { assigned: "issues", reviews: "reviews" };
 
-/** Open issues assigned to the owner and pull requests asking for their review; id is the address. */
-export async function workLetters(gh: GhRun, config: Record<string, unknown>): Promise<Letter[]> {
+/** How long an item may wait for the owner before the one reminder. */
+export const REMIND_AFTER_MS = 2 * 24 * 60 * 60_000;
+/** Items whose state is read in one look; the rest wait for the next look. */
+const REMIND_PER_LOOK = 20;
+/** Items a source follows; the oldest ones no longer found are forgotten first. */
+const FOLLOW_KEEP = 400;
+
+/** What a work source that reminds keeps: when each item is due, or null once it is settled. */
+interface WorkState {
+  due: Record<string, string | null>;
+}
+
+const ANSWERED_QUERY =
+  "query($url:URI!,$login:String!,$before:String){resource(url:$url){" +
+  "... on Issue{state comments(last:100,before:$before){nodes{viewerDidAuthor} pageInfo{hasPreviousPage startCursor}}} " +
+  "... on PullRequest{state comments(last:100,before:$before){nodes{viewerDidAuthor} pageInfo{hasPreviousPage startCursor}} " +
+  "reviews(last:1,author:$login,states:[APPROVED,CHANGES_REQUESTED,COMMENTED,DISMISSED]){totalCount}}}}";
+
+interface Answered {
+  data?: {
+    resource?: {
+      state?: string;
+      comments?: {
+        nodes?: { viewerDidAuthor?: boolean }[];
+        pageInfo?: { hasPreviousPage?: boolean; startCursor?: string | null };
+      };
+      reviews?: { totalCount?: number };
+    } | null;
+  };
+}
+
+/** Whether an item is open with no comment or submitted review by the owner, read from GitHub now. */
+async function stillWaits(gh: GhRun, url: string, login: string): Promise<boolean> {
+  let before: string | undefined;
+  for (;;) {
+    const raw = await gh([
+      "api",
+      "graphql",
+      "-f",
+      `query=${ANSWERED_QUERY}`,
+      "-f",
+      `url=${url}`,
+      "-f",
+      `login=${login}`,
+      ...(before === undefined ? [] : ["-f", `before=${before}`]),
+    ]);
+    const item = parseJson<Answered>(raw, "GitHub").data?.resource;
+    if (item?.state === undefined || item.comments?.nodes === undefined) {
+      throw new Error(`GitHub did not say whether ${url} was answered`);
+    }
+    if (item.state !== "OPEN" || (item.reviews?.totalCount ?? 0) > 0) return false;
+    if (item.comments.nodes.some((c) => c.viewerDidAuthor === true)) return false;
+    const page = item.comments.pageInfo;
+    if (page?.hasPreviousPage !== true || typeof page.startCursor !== "string") return true;
+    before = page.startCursor;
+  }
+}
+
+/**
+ * Open issues assigned to the owner and pull requests asking for their review; id is the address.
+ * With `remind`, an item is due two days after it was opened, or after it was first seen when it
+ * was already older. What is that old on the first look is settled: nothing old is told.
+ */
+export async function workLetters(
+  gh: GhRun,
+  config: Record<string, unknown>,
+  state?: unknown,
+  now: Date = new Date(),
+): Promise<CheckResult> {
   const what = (Array.isArray(config.what) ? config.what.map(String) : []).filter(
     (w) => WORK_KINDS[w] !== undefined,
   );
   if (what.length === 0) throw new Error('work needs what: ["assigned"] or ["reviews"]');
   const repo = text(config.repo).trim();
   const label = text(config.label).trim();
+  const remind = config.remind === true;
+  const old = (state as WorkState | undefined)?.due;
+  const found: Record<string, string | null> = {};
   const letters: Letter[] = [];
   for (const w of what) {
     const kind = WORK_KINDS[w] as IntakeKind;
@@ -294,6 +366,8 @@ export async function workLetters(gh: GhRun, config: Record<string, unknown>): P
       kind,
       ...(repo === "" ? {} : { repo }),
       ...(label === "" ? {} : { label }),
+      ...(config.skipOwn === true ? { skipOwn: true } : {}),
+      ...(remind ? { waiting: true } : {}),
     });
     for (const item of items) {
       letters.push({
@@ -301,9 +375,40 @@ export async function workLetters(gh: GhRun, config: Record<string, unknown>): P
         title: `${kind === "issues" ? "派给你的 issue" : "等你评审的 PR"} ${item.repo} #${item.number} ${item.title}`,
         link: item.url,
       });
+      if (!remind) continue;
+      const known = old?.[item.url];
+      if (known !== undefined) {
+        found[item.url] = known;
+        continue;
+      }
+      const due = Date.parse(item.createdAt ?? "") + REMIND_AFTER_MS;
+      if (due > now.getTime()) found[item.url] = new Date(due).toISOString();
+      else {
+        found[item.url] =
+          old === undefined ? null : new Date(now.getTime() + REMIND_AFTER_MS).toISOString();
+      }
     }
   }
-  return letters;
+  if (!remind) return { letters };
+
+  const reminders: Letter[] = [];
+  const dueNow = letters
+    .filter((l) => {
+      const at = found[l.id];
+      return typeof at === "string" && Date.parse(at) <= now.getTime();
+    })
+    .slice(0, REMIND_PER_LOOK);
+  if (dueNow.length > 0) {
+    const login = (await gh(["api", "user", "--jq", ".login"])).trim();
+    for (const letter of dueNow) {
+      if (await stillWaits(gh, letter.id, login)) reminders.push(letter);
+      found[letter.id] = null;
+    }
+  }
+  // An item the search does not show now keeps its entry, so it is not told twice if it comes back.
+  const gone = Object.entries(old ?? {}).filter(([url]) => found[url] === undefined);
+  const due = Object.fromEntries([...Object.entries(found), ...gone].slice(0, FOLLOW_KEEP));
+  return { letters, state: { due }, reminders };
 }
 
 // --- Gmail (ADR 0048, 0100) ---------------------------------------------------------------------
@@ -448,7 +553,7 @@ export function mailboxCheck(opts: MailboxSourcesOptions): MailboxCheck {
       case "hn":
         return { letters: await hnLetters(fetchFn, config) };
       case "work":
-        return { letters: await workLetters(opts.gh, config) };
+        return workLetters(opts.gh, config, state, opts.now?.());
       case "mail":
         return { letters: await mailLetters(opts.apps?.(), source) };
       case "social":

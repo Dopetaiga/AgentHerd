@@ -86,6 +86,8 @@ export interface CheckResult {
   state?: unknown;
   /** Nothing could be read this time (the account is not signed in): not a look, not a failure. */
   skipped?: boolean;
+  /** Items the source brought before that still wait for the owner: told once, in one message. */
+  reminders?: Letter[];
 }
 
 /** Looks at one source. `state` is what the last look kept (undefined on the first). */
@@ -629,6 +631,7 @@ export class Mailbox {
         ...(source.started ? {} : { first: true }),
       });
       await this.actOn(source, kept);
+      await this.remind(source, cleanLetters(result?.reminders ?? []));
       if (kept.length > 0 || !source.started || source.fails > 0) this.opts.changed?.();
       return kept.length;
     } catch (error) {
@@ -648,6 +651,16 @@ export class Mailbox {
     } finally {
       this.busy.delete(source.id);
     }
+  }
+
+  /** Tells the owner, in one message and without a model, what still waits for their answer. */
+  private async remind(source: MailboxSource, items: readonly Letter[]): Promise<void> {
+    if (items.length === 0) return;
+    const text = this.ctx.texts.mailboxRemind(source.name, items);
+    this.ctx.store.audit("mailbox.remind", { id: source.id, items: items.length });
+    // Kept for the owner's next message, so the Herder knows what was told.
+    this.ctx.herder()?.event({ kind: "intake", title: source.name, text });
+    await say(this.ctx, text);
   }
 
   /**

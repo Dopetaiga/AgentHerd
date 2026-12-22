@@ -129,6 +129,14 @@ describe("the 信箱 page (ADR 0099)", () => {
       throw new Error("sample sources missing");
     }
     expect(whatText(work)).toBe("vastsa/PI-Desktop 里派给你的 issue");
+    const followed = { ...work, config: { ...work.config, skipOwn: true, remind: true } };
+    expect(whatText(followed)).toBe(
+      "vastsa/PI-Desktop 里派给你的 issue，不看自己提的，两天没回应提醒一次",
+    );
+    expect(editPatch(followed, draftOf(followed))).toEqual({});
+    expect(
+      editPatch(followed, { ...draftOf(followed), remind: undefined }).fields,
+    ).not.toHaveProperty("remind");
     expect(whatText(timer)).toBe("工作日 09:00");
     expect(whatText(social)).toBe("小红书的新评论和 @");
     expect(whatText({ ...work, kind: "mail", config: { query: "from:li@uni.edu" } })).toBe(

@@ -1081,6 +1081,10 @@ export interface MailboxFields {
   /** script: the command line and the folder it runs in. */
   command?: string;
   cwd?: string;
+  /** work: leave out what the owner opened. */
+  skipOwn?: boolean;
+  /** work: remind once about an item not answered two days after it was opened. */
+  remind?: boolean;
   /** work: only items with this label. */
   label?: string;
   /** mail: a Gmail search. */
