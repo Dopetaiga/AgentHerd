@@ -26,6 +26,8 @@ Tagline: **Herd your coding agents. Only get pinged when it matters.**
   Feishu (or Lark) every day.
 - Later: the same developer with Slack, Telegram or another chat app.
 - Not in scope for v1: teams that share one AgentHerd, or agents that run on remote servers.
+  Several computers of one owner are in scope since M3
+  ([ADR 0130](../adr/0130-each-device-has-its-own-herder.md)).
 
 ## 4. Goals for v1
 

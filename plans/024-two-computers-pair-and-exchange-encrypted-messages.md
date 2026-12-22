@@ -35,6 +35,15 @@ either was off. Shared tasks (P1-c) and memory (P1-e) are sent over this.
 
 ## Keys (proposed; the maintainer confirms before Step 2)
 
+Built 2026-12-23 with these changes; [ADR 0132](../docs/adr/0132-devices-pair-by-link-and-compared-digits.md)
+is the text to review:
+
+- The new device commits to a random number before it sees the other side's, so that nobody can try
+  keys until the six digits agree. Pairing has three messages instead of one.
+- The pages are on the 牧场 (「添加设备」, 「设备」), not in 设置.
+- After a wake-up the connection is back within about a minute, not at once.
+- Not built yet: 「换服务器」, and a guide for Cloudflare.
+
 - **Device key:** an Ed25519 pair per device. It signs in to the server and signs every message. The
   device id is the hash of its public key.
 - **Herd key:** 32 random bytes made by the first device, with a version number. Every device has it.

@@ -67,6 +67,9 @@ Text frames of JSON over one WebSocket at `/v1/herds/<herd id>`.
 | `ack {seq}` | device | It has everything up to `seq`. |
 | `add {device, key}`, `revoke {device}` | device | Only from a signed-in device. |
 | `pair-open {pairing}`, `pair {pairing, body}` | device; a new device | Plan 024: a slot that a signed-in device opens, 10 minutes, one use, body up to 4 KB. |
+| `pair-close {pairing}`, `pair-more {pairing, body}` | either side | Added while building: the owner ends a pairing; the second and third message of it (ADR 0132). |
+| `here {device, on, seen}` | server | Added: a device came or went. `ready` lists them all. |
+| `ping`, `pong` | device, server | Added: finds a dead connection; answered without waking the Cloudflare object. |
 
 - `body` is opaque to the server, at most 256 KB.
 - A message is deleted when every device it is for has acknowledged it, or after 30 days. When `after`

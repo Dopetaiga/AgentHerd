@@ -102,9 +102,10 @@ AgentHerd is installed by each owner, the project does not run owners' Herders, 
 the owner. Which server is the owner's choice (D18).
 
 **D6. End-to-end encryption between the owner's devices.** Task updates, memory, commands and approvals
-are encrypted with keys only paired devices hold. Proposal, not settled (Q9): the first device makes a
-**herd key**; a new device gets it at pairing through a key exchange inside the QR flow (the pattern
-Happy uses for its account key); each device also has its own key pair to sign what it sends.
+are encrypted with keys only paired devices hold
+([ADR 0132](../adr/0132-devices-pair-by-link-and-compared-digits.md), proposed): the first device makes a
+**herd key**; a new device gets it at pairing; each device also has its own key pair to sign what it
+sends. Removing a device gives the others a new herd key by itself; they do not pair again.
 
 **D7. Pairing.** A paired device shows a link, for a phone as a QR code; the new device is given it;
 both show a check code; the owner confirms on the paired device. Each device has its own identity and can be revoked alone.
@@ -337,7 +338,7 @@ and open pull requests before assigning an ADR number.
 
 | Step | Outcome | Needs |
 | --- | --- | --- |
-| P1-a | [023](../../plans/023-one-sync-server-runs-on-node-and-on-cloudflare.md): the sync server, on the owner's server and on Cloudflare. [024](../../plans/024-two-computers-pair-and-exchange-encrypted-messages.md): device keys, herd key, pairing with a check code, revoke, encrypted messages that wait for a device that is off | a baseline change; Q9 for 024 |
+| P1-a | [023](../../plans/023-one-sync-server-runs-on-node-and-on-cloudflare.md): the sync server, on the owner's server and on Cloudflare. [024](../../plans/024-two-computers-pair-and-exchange-encrypted-messages.md): device keys, herd key, pairing with a check code, revoke, encrypted messages that wait for a device that is off | built 2026-12-23 except the Cloudflare installer and changing the server; Q9 |
 | P1-b | Projects have ids (D16), on one computer: memory scopes move from folders to ids | — |
 | P1-c | Shared tasks (D3, D9, D13): each computer sees the other's tasks, starts, prompts and stops them, and answers their approvals | P1-a, P1-b, Q5 |
 | P1-d | Results and ringing (D11) | P1-c, Q7 |
@@ -373,7 +374,7 @@ and open pull requests before assigning an ADR number.
 | Q6 | The change log has no reader now and grows fast (3.3 MB in 30 minutes). Turn it off (`Store` has the option `changeLog: false`), or keep it for something else, such as backup? | — |
 | Q7 | Does opening the chat panel count as input for D11? | P1-d |
 | Q8 | Answered 2026-12-22 (D17): the Feishu connection belongs to the computer where it was bound. | — |
-| Q9 | Encryption design: herd key and device keys as proposed in D6; key change on revoke. Plan 024 §Keys has a full proposal to confirm. | plan 024 |
+| Q9 | Accept [ADR 0132](../adr/0132-devices-pair-by-link-and-compared-digits.md) (keys, pairing, removing). Built as proposed; a second reviewer is still wanted. | a release |
 | Q10 | Two devices change the same memory entry while apart: which one counts, and is the other kept? | P1-e |
 | Q11 | Which computer tidies the shared memory, and what happens when it is off for a long time? | P1-e |
 
@@ -436,8 +437,8 @@ Add to `docs/spec/glossary.md` with the first ADR of this work. **Relay** and "w
 
 - ADRs, one per group of decisions. Written: the app channel (0127); a Herder per device, shared tasks
   and memory, project ids (0130); the sync server (0131), with a baseline change when plan 023 ships
-  it, because frozen default 1 says AgentHerd has no server of its own. To write: keys and pairing
-  (D6, D7); choosing a computer (D13).
+  it, because frozen default 1 says AgentHerd has no server of its own. Keys and pairing
+  (D6, D7): 0132, proposed. To write: choosing a computer (D13).
 - Spec 01 lists "no cloud service", "no remote host" and "no mobile app" as non-goals for v1. Change it
   with the first step that ships one of them.
 - Spec 02 (processes, packages, storage), 05 (channels), 06 (trust boundaries), 07 (E2E scenarios),
@@ -492,5 +493,9 @@ Add to `docs/spec/glossary.md` with the first ADR of this work. **Relay** and "w
   is open. Plan 024 waits for the maintainer's yes to its key design (Q9).
 - 2026-12-22: The owner chose how several devices look together: the 牧场 page (issue #275, spec 08
   §8), one meadow per device, the phone included. The first version shows this computer only.
-  P1-c adds the other computers there, P2-a the phone. 「添加设备」 is on that page and says it is
-  not ready; P1-a (plan 024) gives it the pairing of D7.
+  P1-c adds the other computers there, P2-a the phone. 「添加设备」 will be on that page.
+- 2026-12-23: P1-a built (issue #278, plans 023 and 024): the sync server on Node and on Cloudflare's
+  local runtime, keys, pairing, removing and presence. The 牧场 has a meadow for each other computer
+  with its Herder; their tasks are not shared yet. The maintainer: removing a device must not make the
+  others connect again (ADR 0132, proposed). Baseline 0.4.0. Not done: an installer for Cloudflare,
+  changing the server, a run between two real computers.

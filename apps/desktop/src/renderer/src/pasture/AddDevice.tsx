@@ -10,7 +10,7 @@ import { Button, Field, Group, IconTile, inputClass, Row } from "../components/u
 import { deviceProblem, digitsText, linkText } from "./device-texts";
 import { changeDevices } from "./devices-call";
 
-const GUIDE = "https://github.com/zszz3/AgentHerd/blob/main/docs/sync-server.md";
+const GUIDE = "https://github.com/zszz3/AgentHerd/blob/main/packages/sync-server/README.zh-CN.md";
 
 function Problem({ children }: { children: ReactNode }) {
   return (

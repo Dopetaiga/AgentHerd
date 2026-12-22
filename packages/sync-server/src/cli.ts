@@ -25,6 +25,8 @@ export interface Started {
   server: NodeServer;
   address: string;
   code: string;
+  /** Where the access code is kept. */
+  codeFile: string;
 }
 
 /** Reads a file of the data folder, or makes it, readable by the owner alone. */
@@ -61,7 +63,8 @@ export async function run(args: readonly string[]): Promise<Started> {
   if (!Number.isInteger(port) || port < 0 || port > 65_535) throw new Error("--port is not a port");
 
   mkdirSync(data, { recursive: true, mode: 0o700 });
-  const code = keep(join(data, "access-code"), () => `${randomBytes(18).toString("base64url")}\n`);
+  const codeFile = join(data, "access-code");
+  const code = keep(codeFile, () => `${randomBytes(18).toString("base64url")}\n`);
 
   let tls: { cert: string; key: string } | undefined;
   let pin = "";
@@ -80,7 +83,7 @@ export async function run(args: readonly string[]): Promise<Started> {
   const server = await startServer({ data, code, port, ...(tls === undefined ? {} : { tls }) });
   const host = values.public ?? ownAddress();
   const scheme = tls === undefined ? "http" : "https";
-  return { server, code, address: `${scheme}://${host}:${server.port}/${pin}` };
+  return { server, code, codeFile, address: `${scheme}://${host}:${server.port}/${pin}` };
 }
 
 /** The program itself. */
@@ -97,7 +100,9 @@ export async function main(args: readonly string[]): Promise<void> {
     "AgentHerd sync server is running. Enter these two in AgentHerd (牧场 → 添加设备):\n",
   );
   console.log(`  Address:      ${started.address}`);
-  console.log(`  Access code:  ${started.code}\n`);
+  // Under systemd or Docker this output is a log, and the code does not belong in one.
+  const shown = process.stdout.isTTY ? started.code : `in ${started.codeFile}`;
+  console.log(`  Access code:  ${shown}\n`);
   if (!args.includes("--public"))
     console.log("Behind a router or on a cloud server, start it with --public <public IP>.\n");
   const stop = (): void => {
