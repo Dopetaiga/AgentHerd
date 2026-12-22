@@ -1,5 +1,9 @@
 # Plan 022: The host has a Herder part and a workstation part, with one plain-data interface between them
 
+> **On hold since 2026-12-22. Do not execute.** [ADR 0130](../docs/adr/0130-each-device-has-its-own-herder.md)
+> gives every computer its own Herder, tasks, inbox and store. Devices now meet at task commands and
+> task updates, not between a Herder part and a workstation part. Rewrite this plan or drop it.
+
 > **Executor instructions:** Follow this plan step by step. Run every **Verify** command and
 > compare with the expected result. If a STOP condition happens, stop and report. Do not
 > improvise. When done, set the state of this plan in `plans/README.md`.

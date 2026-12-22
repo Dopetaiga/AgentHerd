@@ -12,7 +12,7 @@ How a change flows:
 
 1. A new need or question goes into `spec/open-questions.md` or straight into a spec draft.
    When work spans several decisions or plans, keep the overall design in `design/`,
-   as in [One Herder on every device](design/2026-12-18-one-herder-many-devices-design.md).
+   as in [A Herder on every device](design/2026-12-18-one-herder-many-devices-design.md).
 2. A choice with real alternatives becomes an ADR.
 3. When the spec is stable, a plan splits the work into verified steps.
 4. An agent (or a human) executes the plan; code, spec, tests and the plan state change together.
