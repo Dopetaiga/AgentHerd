@@ -35,7 +35,7 @@ const KIND_HELP = [
   'work: GitHub work waiting for the owner, {what: ["assigned"] (issues assigned to them) or ["reviews"] (pull requests asking for their review), repo?, label?, skipOwn?, remind?}.',
   'mail: the owner\'s Gmail, {query: a Gmail search such as "from:li@uni.edu"}.',
   "social: comments and @ on the owner's 小红书/知乎 account, {platform: xiaohongshu|zhihu}.",
-  'script: {command, cwd?}; the command reads {"state": …} on stdin and prints {"letters":[{"id","title","body?","link?"}],"state":…}; an empty list means nothing new.',
+  'script: prefer {reader:"page",url,match}, {reader:"disk",cwd,belowGB} or {reader:"files",cwd,match:".pdf"}. Ask before changing what to watch. Only use {command, cwd?} if no reader fits; the command reads {"state": …} on stdin and prints {"letters":[{"id","title","body?","link?"}],"state":…}; an empty list means nothing new.',
   "timer: something you do at set times, {when: kind daily (at HH:MM, days?), every (hours) or once (at YYYY-MM-DD HH:MM)}, and note is the whole job.",
 ].join(" ");
 
@@ -93,15 +93,29 @@ const configSchema = obj({
   ),
   query: opt(str({ description: "mail: a Gmail search." })),
   platform: opt(oneOf(["xiaohongshu", "zhihu"] as const)),
-  command: opt(str({ description: "script: the command line to run." })),
+  reader: opt(
+    oneOf(["page", "disk", "files"] as const, {
+      description:
+        "script: prefer a checked reader. page requires url and a unique line containing match. disk uses absolute cwd and belowGB. files uses absolute cwd and an optional extension in match. Owner approval is required.",
+    }),
+  ),
+  match: opt(
+    str({ description: "page: fixed text within one line. files: extension such as .pdf." }),
+  ),
+  belowGB: opt(
+    int({ minimum: 1, description: "disk: alert when free space falls below this many GB." }),
+  ),
+  command: opt(
+    str({ description: "script: only if no reader fits, needs separate owner approval." }),
+  ),
   cwd: opt(str({ description: "script: the folder to run it in." })),
   when: opt(whenSchema),
 });
 
 const actSchema = opt(
-  oneOf(["sort", "offer", "auto"] as const, {
+  oneOf(["sort", "notify", "offer", "auto"] as const, {
     description:
-      "What happens to a new letter. sort (default; work defaults to offer): you weigh it and tell the owner, keep it for the digest or only note it. offer: the owner gets each one with 「开任务 / 忽略」. auto: you start work on it as the owner said; it starts on a trial run that starts nothing.",
+      "What happens to a new letter. notify: send every matched change immediately without a model, only for explicit requests. sort (default; work defaults to offer): you weigh it and tell the owner, keep it for the digest or only note it. offer: the owner gets each one with 「开任务 / 忽略」. auto: you start work on it as the owner said; it starts on a trial run that starts nothing.",
   }),
 );
 
@@ -139,6 +153,7 @@ const trySchema = obj({
 });
 
 const changeSchema = obj({
+  replacement: opt(configSchema),
   source: str({ description: "Id (or its first characters) or name of the source." }),
   paused: opt(bool()),
   name: opt(str()),
@@ -183,6 +198,9 @@ type ConfigArgs = {
   remind?: boolean;
   query?: string;
   platform?: string;
+  reader?: "page" | "disk" | "files";
+  match?: string;
+  belowGB?: number;
   command?: string;
   cwd?: string;
   when?: WhenArgs;
@@ -280,6 +298,26 @@ export function sourceConfig(kind: MailboxKind, args: ConfigArgs = {}): Record<s
     return { platform: args.platform };
   }
   if (kind === "script") {
+    if (args.reader === "page") {
+      const url = new URL(args.url ?? "");
+      if (
+        !["https:", "http:"].includes(url.protocol) ||
+        url.username ||
+        url.password ||
+        !args.match?.trim()
+      )
+        throw new Error("page needs an http(s) URL and unique text");
+      return { reader: "page", url: url.href, match: args.match.trim() };
+    }
+    if (args.reader === "files" || args.reader === "disk") {
+      if (!args.cwd?.trim()) throw new Error("reader needs an absolute directory");
+      if (args.reader === "disk") {
+        if (!Number.isSafeInteger(args.belowGB) || Number(args.belowGB) < 1)
+          throw new Error("disk needs a positive belowGB");
+        return { reader: "disk", cwd: args.cwd.trim(), belowGB: args.belowGB };
+      }
+      return { reader: "files", cwd: args.cwd.trim(), match: args.match?.trim() ?? "" };
+    }
     const command = (args.command ?? "").trim();
     if (command === "") throw new Error("script needs a command");
     return { command, ...(args.cwd === undefined ? {} : { cwd: args.cwd }) };
@@ -294,7 +332,7 @@ export function sourceConfig(kind: MailboxKind, args: ConfigArgs = {}): Record<s
 /** What a source does with a new letter, from the tool's act and trial. */
 export function actFrom(
   kind: MailboxKind,
-  act: "sort" | "offer" | "auto" | undefined,
+  act: "sort" | "notify" | "offer" | "auto" | undefined,
   trial: boolean | undefined,
   old?: MailboxAct,
 ): MailboxAct | undefined {
@@ -313,6 +351,7 @@ export function actFrom(
 
 const ACT_WORDS: Record<MailboxAct, string> = {
   sort: "you sort its letters",
+  notify: "immediate owner alert, no model",
   offer: "each letter is offered with 「开任务 / 忽略」",
   trial: "auto, on a trial run",
   auto: "auto",
@@ -321,17 +360,23 @@ const ACT_WORDS: Record<MailboxAct, string> = {
 export function sourceLine(s: MailboxSource): string {
   const state = s.paused
     ? "paused"
-    : s.lastError !== undefined
-      ? `failing (${s.lastError})`
-      : s.started
-        ? `ok, last ${s.kind === "timer" ? "run" : "look"} ${s.lastRunAt?.slice(0, 16) ?? "-"}`
-        : "first look pending";
+    : s.health?.needsApproval
+      ? "approval required, not monitoring"
+      : s.lastError !== undefined
+        ? `failing (${s.lastError})`
+        : s.started
+          ? `ok, last ${s.kind === "timer" ? "run" : "look"} ${s.lastRunAt?.slice(0, 16) ?? "-"}`
+          : "first look pending";
   if (s.kind === "timer") {
     const when = s.config.when as ScheduleWhen | undefined;
     return `- ${s.id.slice(0, 8)} "${s.name}" (timer, ${when === undefined ? "?" : describeWhen(when)}, ${state}) — ${s.note.replace(/\s+/g, " ").slice(0, 200)}`;
   }
+  const health = s.health;
+  const evidence = health
+    ? `last verified ${health.verifiedAt ?? "unknown"}, coverage ${health.completeAt ?? "unknown"}, gap ${health.gapSince ?? "-"} to ${health.recoveredAt ?? "-"}, retry ${health.retryAt ?? "-"}, latest ${health.runs[0]?.result ?? "-"}${health.needsApproval ? ", needs approval" : ""}${health.overdue ? ", overdue" : ""}`
+    : "";
   const trials = s.act === "trial" ? `, ${s.trials} item(s) so far` : "";
-  return `- ${s.id.slice(0, 8)} "${s.name}" (${s.kind}, every ${s.everyMinutes} min, ${ACT_WORDS[s.act]}${trials}, ${s.letters} letters, ${state}) ${JSON.stringify(s.config)} — ${s.note}`;
+  return `- ${s.id.slice(0, 8)} "${s.name}" (${s.kind}, every ${s.everyMinutes} min, ${ACT_WORDS[s.act]}${trials}, ${s.letters} letters, ${s.kind === "script" && !s.config.reader && s.started && !health?.needsApproval && !s.paused && !s.lastError ? "command only, content unverified" : state}) ${evidence} ${health?.hint ?? ""} latest reminder ${health?.reminder?.status ?? "-"}, recent decisions and receipts ${JSON.stringify(health?.recent ?? [])} ${JSON.stringify(s.config)} — ${s.note}`;
 }
 
 function oneSource(host: HerderHost, query: string): MailboxSource {
@@ -350,6 +395,18 @@ function oneSource(host: HerderHost, query: string): MailboxSource {
 
 const TOLD = "; tell the owner in one short line what you set up, in their words";
 
+function setupResult(s: MailboxSource, action: "added" | "changed"): string {
+  const line = sourceLine(s);
+  if (s.kind !== "script") return `${action} ${line}${TOLD}`;
+  if (s.paused)
+    return `Paused, no monitoring. Report the pause and any error. Do not retry without the owner asking. ${line}`;
+  if (s.health?.needsApproval)
+    return `Recurring checks are NOT authorized. Do not report an active watch. ${line}`;
+  if (s.lastError || !s.started)
+    return `Monitoring has not been verified. Report the current check status. ${line}`;
+  return `Monitoring active. Report the actual check result and interval. ${line}`;
+}
+
 export function mailboxTools(host: HerderHost, turn: () => TurnContext): AgentTool[] {
   const tools: unknown[] = [];
   if (host.fileLetters !== undefined) {
@@ -367,7 +424,7 @@ export function mailboxTools(host: HerderHost, turn: () => TurnContext): AgentTo
         const t = turn();
         if (t.kind !== "letters")
           throw new Error("letters are filed only in the turn that brought them");
-        const unknown = file(args.letters);
+        const unknown = file(args.letters, t.letterClaim);
         for (const l of args.letters) if (!unknown.includes(l.id)) t.filed?.add(l.id);
         const counts = LETTER_FATES.map(
           (f) =>
@@ -388,7 +445,7 @@ export function mailboxTools(host: HerderHost, turn: () => TurnContext): AgentTo
         name: "mailbox_list",
         label: "List mailbox sources",
         description:
-          "The owner's mailbox sources and timers: what each looks at or does, how often, and whether it works.",
+          "Inspect source health, missed checks and recent filing decisions and channel receipts. Use for missed alerts. Explain gaps and propose a repair. A channel receipt does not mean the owner read it.",
         parameters: obj({}),
         execute: async () => {
           const all = host.mailboxSources?.() ?? [];
@@ -408,7 +465,7 @@ export function mailboxTools(host: HerderHost, turn: () => TurnContext): AgentTo
             note: string;
             config?: ConfigArgs;
             everyMinutes?: number;
-            act?: "sort" | "offer" | "auto";
+            act?: "sort" | "notify" | "offer" | "auto";
             trial?: boolean;
           },
         ) => {
@@ -425,8 +482,7 @@ export function mailboxTools(host: HerderHost, turn: () => TurnContext): AgentTo
               : { everyMinutes: args.everyMinutes }),
             ...(act === undefined ? {} : { act }),
           };
-          const s = add(input);
-          return ok(`added ${sourceLine(s)}${TOLD}`);
+          return ok(setupResult(await add(input), "added"));
         },
       },
       {
@@ -451,6 +507,10 @@ export function mailboxTools(host: HerderHost, turn: () => TurnContext): AgentTo
           if (args.kind === "timer") {
             return ok(`it would run ${letters[0]?.body ?? "?"}`);
           }
+          if (args.kind === "script" && !args.config?.reader)
+            return ok(
+              `command finished, content unverified; ${letters.length} item(s). Preview does not authorize recurring checks.`,
+            );
           if (letters.length === 0) return ok("it works; nothing there right now");
           return ok(
             `it works; it would see ${letters.length} letter(s) now (the first look only remembers them):\n${letters
@@ -464,12 +524,13 @@ export function mailboxTools(host: HerderHost, turn: () => TurnContext): AgentTo
         name: "mailbox_change",
         label: "Change a mailbox source",
         description:
-          "Pauses, resumes or renames a source or timer, or changes its note, how often it is looked at, a timer's time, what happens to its letters, or GitHub author filters and reminder settings, when the owner asks.",
+          "Pauses, resumes or renames a source or timer, or changes its note, how often it is looked at, a timer's time, what happens to its letters, or GitHub author filters and reminder settings, when the owner asks. For a script repair, explain the difference and use replacement with the full new config only when the owner requests it. Changes require renewed approval.",
         parameters: changeSchema,
         execute: async (
           _id: string,
           args: {
             source: string;
+            replacement?: ConfigArgs;
             paused?: boolean;
             name?: string;
             note?: string;
@@ -479,7 +540,7 @@ export function mailboxTools(host: HerderHost, turn: () => TurnContext): AgentTo
             remindHours?: number;
             skipOwn?: boolean;
             remind?: boolean;
-            act?: "sort" | "offer" | "auto";
+            act?: "sort" | "notify" | "offer" | "auto";
             trial?: boolean;
           },
         ) => {
@@ -500,7 +561,10 @@ export function mailboxTools(host: HerderHost, turn: () => TurnContext): AgentTo
             args.act === undefined && args.trial === undefined
               ? undefined
               : actFrom(s.kind, args.act, args.trial, s.act);
+          if (args.replacement && s.kind !== "script")
+            throw new Error("Only script sources accept a replacement reader or command");
           const patch: MailboxPatch = {
+            ...(args.replacement ? { config: sourceConfig("script", args.replacement) } : {}),
             ...(args.paused === undefined ? {} : { paused: args.paused }),
             ...(args.name === undefined ? {} : { name: args.name }),
             ...(args.note === undefined ? {} : { note: args.note }),
@@ -524,9 +588,9 @@ export function mailboxTools(host: HerderHost, turn: () => TurnContext): AgentTo
               : {}),
             ...(act === undefined ? {} : { act }),
           };
-          const next = host.changeMailboxSource?.(s.id, patch);
+          const next = await host.changeMailboxSource?.(s.id, patch);
           if (next === undefined) throw new Error("sources cannot be changed here");
-          return ok(`changed ${sourceLine(next)}${TOLD}`);
+          return ok(setupResult(next, "changed"));
         },
       },
       {

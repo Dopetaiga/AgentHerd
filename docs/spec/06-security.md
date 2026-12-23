@@ -19,6 +19,25 @@ a mistake with the user's shell. This spec lists the rules that keep that power 
 | Agent content → Herder prompt | Agent output (commands, files, transcripts) is untrusted. It is quoted as data in prompts and can never change rules or mode. |
 | Task-copy Git push → remote | The policy applies to detected ACP Git push requests for the entire task-copy session, regardless of the command's directory. The original push is denied. AgentHerd can publish only from inside the copy through this approval, using a clean commit without the owner's uncommitted files, ignored local settings or snapshot history ([ADR 0111](../adr/0111-a-task-push-publishes-a-clean-branch.md)). The policy does not isolate filesystem access. |
 
+### Mailbox scripts and readers
+
+A script preview executes with the owner's privileges. Only an owner turn or the local
+owner's setup flow may request it. Before preview or recurring work, run the guard check
+and ask the owner through an existing decision channel. A guard hit permits only a single
+owner-confirmed execution. A denial, unanswered card or stale decision grants nothing.
+Local cards cannot be approved remotely. A preview never authorizes the recurring job.
+
+The host readers use a fixed URL without redirects or a direct absolute directory.
+Windows may expand a short name or change the case of a path. When the spelling changes,
+check the original directory or script and its parents for symbolic links and junctions.
+Prefer them to arbitrary commands. A command is **not sandboxed**. A recurring approval
+covers the command, directory, platform, interval and action. For recognized literal
+script arguments the file is checked for changes. Shell expressions and transitive
+dependencies cannot be fully inspected. A changed or unreadable pinned file requires a
+new review. Pausing revokes future execution. Results from a superseded revision are
+discarded. Already running commands can still have effects. See
+[ADR 0133](../adr/0133-mailbox-checks-and-receipts.md).
+
 ## 2. Secrets
 
 - App Secret, model keys and the owner's Composio API key (`composio`, 09-agent-tools §3) live in

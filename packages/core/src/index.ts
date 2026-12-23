@@ -129,6 +129,7 @@ export {
   type StoredLetter,
   timerWhen,
 } from "./mailbox.ts";
+export { directMailboxPath } from "./mailbox-health.ts";
 export {
   LETTERS_KEEP,
   type LetterOffer,

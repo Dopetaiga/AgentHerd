@@ -1009,6 +1009,26 @@ export class Host implements HostApi {
     const box = this.needMailbox();
     const source = box.list().find((s) => s.id === id);
     if (source === undefined) throw new Error(`no source ${id}`);
+    if (patch.resend !== undefined) {
+      if (
+        typeof patch.resend === "string"
+          ? source.health?.reminder?.id !== patch.resend
+          : !box.letters(1_000, id).some((l) => l.id === patch.resend)
+      )
+        throw new Error("Unknown letter");
+      await box.resend(patch.resend);
+      return this.mailbox();
+    }
+    if (patch.rollback) {
+      const rev = source.health?.revisions.find((v) => v.at === patch.rollback);
+      if (!rev) throw new Error("Unknown revision");
+      box.set(id, {
+        config: rev.config,
+        everyMinutes: rev.everyMinutes,
+        paused: source.kind === "script" || source.paused,
+      });
+      return this.mailbox();
+    }
     const act =
       patch.act === undefined && patch.trial === undefined
         ? undefined

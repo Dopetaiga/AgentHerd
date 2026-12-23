@@ -17,6 +17,7 @@ import {
   fitMailboxSplit,
   formatDigestHour,
   groupLettersByDay,
+  revisionText,
   searchAndFilterLetters,
   sortMonitorSources,
   sourceLine,
@@ -60,16 +61,57 @@ describe("the 信箱 page (ADR 0099)", () => {
     expect(sourceLine({ ...prices, lastRunAt: undefined }, now)).toBe("每 2 小时 · 还没来过信");
   });
 
+  it("compares mailbox revisions with a full target, interval and command", () => {
+    const url = "https://example.com/registration?q=a&b=c";
+    const page = {
+      ...prices,
+      config: { reader: "page", url, match: "开放报名" },
+      everyMinutes: 10,
+    };
+    expect(revisionText(page)).toBe(`每 10 分钟检查包含「开放报名」的那一行\n${url}`);
+    expect(
+      revisionText({ ...prices, config: { cwd: "/work/scripts", command: "node probe.js" } }),
+    ).toContain("/work/scripts 运行以下命令\nnode probe.js");
+    expect(
+      revisionText({ ...prices, config: { reader: "disk", cwd: "/work", belowGB: 45 } }),
+    ).toContain("低于 45 GB");
+    expect(
+      revisionText({ ...prices, config: { reader: "files", cwd: "/work", match: ".pdf" } }),
+    ).toContain("文件名以「.pdf」结尾");
+  });
+
+  it("separates unverified reads, pending retries and channel acceptance", () => {
+    const page = { ...prices, paused: false, fails: 0, config: { reader: "page" }, started: true };
+    const health = { revision: "new", runs: [], revisions: [], needsApproval: true };
+    expect(sourceState({ ...page, health }).label).toBe("待授权 · 尚未监听");
+    expect(sourceState({ ...page, health, paused: true }).label).toBe("未授权 · 已暂停");
+    expect(sourceState(page).label).toBe("监听中");
+    const l = view.letters[0];
+    if (!l) throw new Error("missing letter");
+    const base = { ...l, fate: "now" as const };
+    expect(fateOf(base).label).toBe("无回执记录");
+    expect(
+      fateOf({ ...base, delivery: { channel: "feishu", at: l.at, status: "retry" } }).label,
+    ).toBe("正在重试");
+    expect(
+      fateOf({ ...base, delivery: { channel: "feishu", at: l.at, status: "accepted" } }).label,
+    ).toBe("飞书已接收");
+    expect(sourceState({ ...prices, started: true, paused: false, fails: 0 }).label).toBe(
+      "命令已执行，内容未核实",
+    );
+    expect(actText({ act: "notify", trials: 0 })).toBe("直接提醒");
+  });
+
   it("shows what became of each letter and filters by it", () => {
     const fates = view.letters.map((l) => fateOf(l).label);
     expect(fates).toEqual([
-      "告诉你了",
-      "告诉你了",
+      "无回执记录",
+      "无回执记录",
       "等主管看",
       "留到汇总",
-      "告诉你了",
+      "无回执记录",
       "留到汇总",
-      "已汇总",
+      "无回执记录",
       "记下了",
       "记下了",
     ]);

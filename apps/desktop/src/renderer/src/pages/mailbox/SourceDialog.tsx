@@ -59,6 +59,7 @@ function initialDraft(kind: MailboxKind): MailboxDraft {
   if (kind === "timer") {
     return { kind, name: "", note: "", when: { kind: "daily", at: "09:00" } };
   }
+  if (kind === "script") return { kind, name: "", note: "", act: "sort", reader: "page" };
   return { kind, name: "", note: "", act: "sort" };
 }
 
@@ -237,10 +238,17 @@ export function SourceDialog({
     setBusy(undefined);
     if (v !== undefined) {
       onView(v);
+      const saved = v.sources.find((s) =>
+        source ? s.id === source.id : !view.sources.some((old) => old.id === s.id),
+      );
       useApp
         .getState()
         .toast(
-          editing ? `已保存「${draft.name.trim()}」` : `已添加「${draft.name.trim()}」`,
+          saved?.health?.needsApproval && !saved.paused
+            ? `「${saved.name}」尚未开始监听，请在桌面宠物或飞书确认授权`
+            : editing
+              ? `已保存「${draft.name.trim()}」`
+              : `已添加「${draft.name.trim()}」`,
           "info",
         );
       onClose();
@@ -269,11 +277,11 @@ export function SourceDialog({
       description={
         editing
           ? over
-            ? "监控目标变了：保存后会重新记一遍现有内容，之后新来的才交给主管"
+            ? "检查目标已更改。保存后先记录现有内容，之后只处理新变化。"
             : "改名字、给主管的话或多久看一次，不会重看旧信"
           : timer
             ? "到点把你写的话交给主管去做"
-            : "代码按时去看，首次只记下已有内容，之后只有新变化才交给主管"
+            : "首次检查会记录现有内容，之后按你选择的方式处理新变化。"
       }
       onClose={onClose}
       wide
@@ -575,50 +583,117 @@ export function SourceDialog({
 
         {draft.kind === "script" && (
           <>
-            <Field
-              label="命令"
-              hint='从标准输入读 {"state": 上次留下的}，打印 {"letters":[{"id","title","body","link"}],"state":…}；没有新东西就打印空列表'
-            >
-              <input
-                className={`${inputClass} font-mono`}
-                placeholder="python3 ~/bin/check-prices.py"
-                value={draft.command ?? ""}
-                onChange={(e) => set({ command: e.target.value })}
-              />
-            </Field>
-            <Field label="在哪个文件夹运行（可以不填）">
-              <input
+            <Field label="检查方式" hint="试跑与长期运行需要分别在桌面宠物或飞书确认。">
+              <select
                 className={inputClass}
-                placeholder="~"
-                value={draft.cwd ?? ""}
-                onChange={(e) => set({ cwd: e.target.value === "" ? undefined : e.target.value })}
-              />
+                value={draft.reader ?? "command"}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  set({
+                    reader: v === "page" || v === "disk" || v === "files" ? v : undefined,
+                    match: undefined,
+                    belowGB: undefined,
+                    command: undefined,
+                    cwd: undefined,
+                    url: undefined,
+                  });
+                }}
+              >
+                <option value="page">网页中的一行文字</option>
+                <option value="files">目录新增文件</option>
+                <option value="disk">磁盘可用空间</option>
+                <option value="command">自定义命令（当前用户权限）</option>
+              </select>
             </Field>
+            {draft.reader === "page" && (
+              <Field label="网页地址" hint="只能读取静态网页，跳转或需要登录时会停止本次检查。">
+                <input
+                  className={inputClass}
+                  value={draft.url ?? ""}
+                  placeholder="https://example.com/"
+                  onChange={(e) => set({ url: e.target.value })}
+                />
+              </Field>
+            )}
+            {draft.reader === "disk" && (
+              <Field label="可用空间降到多少 GB 以下时提醒">
+                <input
+                  type="number"
+                  min={1}
+                  className={inputClass}
+                  value={draft.belowGB ?? ""}
+                  onChange={(e) => set({ belowGB: Number(e.target.value) })}
+                />
+              </Field>
+            )}
+            {(draft.reader === "page" || draft.reader === "files") && (
+              <Field
+                label={
+                  draft.reader === "page" ? "这行文字里始终包含的词" : "文件后缀（留空表示全部）"
+                }
+              >
+                <input
+                  className={inputClass}
+                  value={draft.match ?? ""}
+                  placeholder={draft.reader === "page" ? "开放报名" : ".pdf"}
+                  onChange={(e) => set({ match: e.target.value })}
+                />
+              </Field>
+            )}
+            {!draft.reader && (
+              <Field
+                label="命令"
+                hint='从标准输入读 {"state": 上次留下的}，打印 {"letters":[{"id","title","body","link"}],"state":…}；没有新东西就打印空列表'
+              >
+                <input
+                  className={`${inputClass} font-mono`}
+                  placeholder="python3 ~/bin/check-prices.py"
+                  value={draft.command ?? ""}
+                  onChange={(e) => set({ command: e.target.value })}
+                />
+              </Field>
+            )}
+            {draft.reader !== "page" && (
+              <Field
+                label={draft.reader ? "检查的目录（绝对路径）" : "在哪个文件夹运行（可以不填）"}
+              >
+                <input
+                  className={inputClass}
+                  placeholder={draft.reader ? "C:\\Users" : "~"}
+                  value={draft.cwd ?? ""}
+                  onChange={(e) => set({ cwd: e.target.value === "" ? undefined : e.target.value })}
+                />
+              </Field>
+            )}
           </>
         )}
 
-        <Field
-          label={timer ? "到点要主管做什么" : "给主管的话（判断规则）"}
-          hint={
-            timer
-              ? "主管每次都会照这句话去做，每次都会用一次模型"
-              : "你在意这里的什么，主管每封信都会拿这句话来判断"
-          }
-        >
-          <textarea
-            className={`${inputClass} ${timer ? "min-h-24" : "min-h-16"} py-2 leading-relaxed`}
-            placeholder={
-              timer ? "看看昨晚的任务有没有卡住的" : "macOS 上崩溃的问题马上告诉我，其他的早上汇总"
+        {chosenAct !== "notify" && (
+          <Field
+            label={timer ? "到点要主管做什么" : "给主管的话（判断规则）"}
+            hint={
+              timer
+                ? "主管每次都会照这句话去做，每次都会用一次模型"
+                : "你在意这里的什么，主管每封信都会拿这句话来判断"
             }
-            value={draft.note ?? ""}
-            onChange={(e) => set({ note: e.target.value })}
-          />
-        </Field>
+          >
+            <textarea
+              className={`${inputClass} ${timer ? "min-h-24" : "min-h-16"} py-2 leading-relaxed`}
+              placeholder={
+                timer
+                  ? "看看昨晚的任务有没有卡住的"
+                  : "macOS 上崩溃的问题马上告诉我，其他的早上汇总"
+              }
+              value={draft.note ?? ""}
+              onChange={(e) => set({ note: e.target.value })}
+            />
+          </Field>
+        )}
 
         {!timer && (
           <div className="space-y-1.5">
             <div className="font-medium text-ink text-sm">来了新信怎么处理</div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               {ACT_CHOICES.map((a) => {
                 const active = chosenAct === a.value;
                 return (
@@ -682,6 +757,8 @@ export function SourceDialog({
           <div className="rounded-xl bg-success-soft px-3.5 py-2.5 text-xs">
             {timer ? (
               <span className="text-success-text">{firstRunText(tried[0])}</span>
+            ) : draft.kind === "script" && !draft.reader ? (
+              <span>命令已执行，返回 {tried.length} 条。无法核实目标内容。</span>
             ) : tried.length === 0 ? (
               <span className="text-success-text">能看到，现在没有东西。</span>
             ) : (
@@ -689,13 +766,14 @@ export function SourceDialog({
                 <div className="mb-1 font-medium text-success-text">
                   能看到，现在有 {tried.length} 条。
                   {editing && !over
-                    ? "保存不会重看，以后新来的才交给主管："
-                    : "保存以后第一次只记下这些，之后来的才会交给主管："}
+                    ? "保存后只处理新变化。"
+                    : "首次检查会记录这些内容，之后只处理新变化。"}
                 </div>
                 <ul className="flex flex-col gap-0.5 text-ink-2">
                   {tried.slice(0, 6).map((l) => (
                     <li key={l.id} className="truncate">
                       · {l.title}
+                      {draft.reader === "page" && l.body ? ` · ${l.body}` : ""}
                     </li>
                   ))}
                 </ul>

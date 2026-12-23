@@ -183,13 +183,15 @@ export interface HerderHost {
   apps?(): string[];
   /** The owner's mailbox sources (ADR 0099). */
   mailboxSources?(): MailboxSource[];
-  addMailboxSource?(input: MailboxSourceInput): MailboxSource;
-  changeMailboxSource?(id: string, patch: MailboxPatch): MailboxSource;
+  addMailboxSource?(input: MailboxSourceInput): MailboxSource | Promise<MailboxSource>;
+  changeMailboxSource?(id: string, patch: MailboxPatch): MailboxSource | Promise<MailboxSource>;
   removeMailboxSource?(id: string): boolean;
   /** One look without keeping anything. */
   tryMailboxSource?(input: MailboxSourceInput): Promise<Letter[]>;
+  /** True when the mailbox queued the reply or the claim is already settled. */
+  finishLetters?(delivery: LetterDelivery, reply?: string): Promise<boolean>;
   /** What the Herder made of letters; returns ids that are not letters. */
-  fileLetters?(items: { id: number; fate: LetterFate; why: string }[]): number[];
+  fileLetters?(items: { id: number; fate: LetterFate; why: string }[], claim?: string): number[];
   /**
    * Turned-on 小红书 / 知乎 accounts (ADR 0058): whether each is signed in, and whether a mailbox
    * source tells the owner about its comments and mentions (ADR 0100).

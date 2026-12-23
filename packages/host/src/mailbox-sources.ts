@@ -4,9 +4,13 @@
 // at; the mailbox runs them itself.
 
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { opendir, statfs } from "node:fs/promises";
+import { killTree } from "@agentherd/acp-client";
 import {
   type AppTools,
   type CheckResult,
+  directMailboxPath,
   fetchMail,
   type GhRun,
   type IntakeKind,
@@ -116,7 +120,10 @@ interface RepositoryState {
 /** Read past the latest page after a burst. Process the oldest unseen items first. */
 async function repositoryIssues(gh: GhRun, repo: string, through?: number): Promise<GhIssue[]> {
   const items = new Map<number, GhIssue>();
+  const start = Date.now();
   for (let page = 1; ; page++) {
+    if (page > 50 || Date.now() - start > 60000)
+      throw new Error("GitHub scan exceeds the page or time limit. Narrow the source.");
     const path = `repos/${repo}/issues?state=all&sort=created&direction=desc&per_page=30`;
     const raw = await gh(["api", page === 1 ? path : `${path}&page=${page}`]);
     const batch = parseJson<GhIssue[]>(raw, "GitHub");
@@ -163,6 +170,7 @@ async function repositoryLook(
   const words = wordsOf(config);
   const follow = config.remind === true || config.skipOwn === true || config.skipBots === true;
   const old = previous as RepositoryState | undefined;
+  let partial = false;
   const state: RepositoryState = { through: old?.through ?? 0, due: { ...old?.due } };
   if (what.includes("issues") || what.includes("prs")) {
     if (config.skipOwn === true || config.remind === true) {
@@ -175,7 +183,10 @@ async function repositoryLook(
     if (old) items.sort((a, b) => Number(a.number) - Number(b.number));
     const limit = LETTERS_PER_LOOK - (what.includes("releases") ? 10 : 0);
     for (const i of items) {
-      if (old && letters.length >= limit) break;
+      if (old && letters.length >= limit) {
+        partial = true;
+        break;
+      }
       if (typeof i.number !== "number") continue;
       state.through = Math.max(state.through, i.number);
       const pr = i.pull_request !== undefined;
@@ -244,7 +255,7 @@ async function repositoryLook(
       delete state.due[id];
     }
   }
-  return { letters, state, reminders };
+  return { letters, state, reminders, ...(partial ? { partial: true } : {}) };
 }
 
 // --- RSS and Atom ------------------------------------------------------------------------------
@@ -319,16 +330,41 @@ export function feedLetters(xml: string): Letter[] {
   return letters;
 }
 
-async function fetchText(fetchFn: typeof fetch, url: string, accept: string): Promise<string> {
+async function fetchText(
+  fetchFn: typeof fetch,
+  url: string,
+  accept: string,
+  strict = false,
+): Promise<string> {
   const res = await fetchFn(url, {
     headers: { "user-agent": UA, accept },
     signal: AbortSignal.timeout(MAILBOX_FETCH_MS),
-    redirect: "follow",
+    redirect: strict ? "error" : "follow",
   });
-  if (!res.ok) throw new Error(`${new URL(url).host} answered ${res.status}`);
-  const body = await res.text();
-  if (body.length > MAILBOX_FETCH_MAX) return body.slice(0, MAILBOX_FETCH_MAX);
-  return body;
+  if (!res.ok) {
+    const retry = Number(res.headers.get("retry-after"));
+    const error = new Error(`${new URL(url).host} answered ${res.status}`);
+    if (Number.isFinite(retry) && retry > 0)
+      Object.assign(error, { retryMs: Math.min(86400, retry) * 1000 });
+    throw error;
+  }
+  if (strict && (res.redirected || res.status !== 200)) throw new Error("Unexpected page response");
+  const reader = res.body?.getReader();
+  if (!reader) throw new Error("Empty response");
+  const decoder = new TextDecoder();
+  let body = "",
+    size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAILBOX_FETCH_MAX) {
+      await reader.cancel();
+      throw new Error("Mailbox response exceeds 2 MB");
+    }
+    body += decoder.decode(value, { stream: true });
+  }
+  return body + decoder.decode();
 }
 
 // --- Hacker News -------------------------------------------------------------------------------
@@ -578,10 +614,23 @@ export const runScript: ScriptRun = (command, input, opts) =>
       cwd: opts.cwd,
       env: opts.env,
       shell: true,
+      detached: process.platform !== "win32",
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
     let out = "";
+    let bytes = 0;
+    const terminate = () => {
+      if (process.platform === "win32" || !child.pid) {
+        killTree(child, "SIGKILL");
+        return;
+      }
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        child.kill("SIGKILL");
+      }
+    };
     let err = "";
     let done = false;
     const finish = (fn: () => void) => {
@@ -591,18 +640,23 @@ export const runScript: ScriptRun = (command, input, opts) =>
       fn();
     };
     const timer = setTimeout(() => {
-      child.kill("SIGKILL");
+      terminate();
       finish(() => reject(new Error(`the script ran longer than ${opts.timeoutMs / 1000} s`)));
     }, opts.timeoutMs);
-    child.stdout.on("data", (d: Buffer) => {
-      out += d.toString("utf8");
-      if (out.length > SCRIPT_OUTPUT_MAX) {
-        child.kill("SIGKILL");
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (d: string) => {
+      if (done) return;
+      bytes += Buffer.byteLength(d);
+      if (bytes > SCRIPT_OUTPUT_MAX) {
+        terminate();
         finish(() => reject(new Error("the script printed more than 1 MB")));
+        return;
       }
+      out += d;
     });
-    child.stderr.on("data", (d: Buffer) => {
-      err = (err + d.toString("utf8")).slice(-2000);
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (d: string) => {
+      err = (err + d).slice(-2000);
     });
     child.on("error", (e) => finish(() => reject(e)));
     child.on("close", (code) =>
@@ -643,6 +697,89 @@ export function scriptAnswer(out: string): { letters: Letter[]; state?: unknown 
 
 // --- All of them -------------------------------------------------------------------------------
 
+/** The host reads one approved target. Each transition gets a new stable occurrence. */
+async function readTarget(
+  fetchFn: typeof fetch,
+  source: MailboxSource,
+  state: unknown,
+): Promise<CheckResult> {
+  const cfg = source.config;
+  const previous = state as { value?: string; low?: boolean; files?: string[] } | undefined;
+  if (cfg.reader === "page") {
+    const url = new URL(String(cfg.url));
+    const match = text(cfg.match).trim();
+    if (!match || !["http:", "https:"].includes(url.protocol) || url.username || url.password)
+      throw new Error("Invalid page target");
+    const html = await fetchText(fetchFn, url.href, "text/html, text/plain", true);
+    if (/<input\b[^>]*\btype\s*=\s*["']?password/i.test(html))
+      throw new Error("Sign in again to read this page");
+    const lines = plain(
+      html
+        .replace(/<(script|style|head)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+        .replace(/<\/(div|section|main)>/gi, "\n"),
+    )
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter((s) => s.includes(match));
+    const value = lines[0];
+    if (lines.length !== 1 || !value || value.length > 250)
+      throw new Error(
+        `Expected one short line containing the selected text, found ${lines.length}. Check the match.`,
+      );
+    const changed = previous?.value !== value;
+    return {
+      state: { value },
+      letters: changed
+        ? [
+            {
+              id: randomUUID(),
+              title: source.name,
+              body: previous?.value ? `${previous.value} → ${value}` : value,
+              link: url.href,
+            },
+          ]
+        : [],
+    };
+  }
+  const dir = await directMailboxPath(text(cfg.cwd));
+  if (!dir) throw new Error("Choose an absolute directory without a symbolic link");
+  if (cfg.reader === "disk") {
+    const limit = Number(cfg.belowGB);
+    if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("Invalid disk threshold");
+    const fs = await statfs(dir);
+    const gb = (fs.bavail * fs.bsize) / 1e9;
+    const low = gb < limit;
+    return {
+      state: { low },
+      letters:
+        source.id === "try" || (low && !previous?.low)
+          ? [
+              {
+                id: randomUUID(),
+                title: `${dir} · ${gb.toFixed(2)} GB`,
+                body: `${gb.toFixed(2)} GB ${low ? "<" : "≥"} ${limit} GB`,
+              },
+            ]
+          : [],
+    };
+  }
+  if (cfg.reader !== "files") throw new Error("Unknown mailbox reader");
+  const files: string[] = [];
+  const before = new Set(previous?.files);
+  const suffix = text(cfg.match).toLowerCase();
+  let count = 0;
+  for await (const entry of await opendir(dir)) {
+    if (++count > 10000) throw new Error("Directory exceeds 10000 entries");
+    if (entry.isFile() && entry.name.toLowerCase().endsWith(suffix)) files.push(entry.name);
+  }
+  return {
+    state: { files },
+    letters: files
+      .filter((name) => !before.has(name))
+      .map((title) => ({ id: randomUUID(), title })),
+  };
+}
+
 export function mailboxCheck(opts: MailboxSourcesOptions): MailboxCheck {
   const fetchFn = opts.fetchFn ?? fetch;
   const script = opts.script ?? runScript;
@@ -659,6 +796,7 @@ export function mailboxCheck(opts: MailboxSourcesOptions): MailboxCheck {
           url,
           "application/rss+xml, application/atom+xml, application/xml, text/xml",
         );
+        if (!/<(?:rss|feed|rdf:RDF)\b/i.test(xml)) throw new Error("Expected an RSS or Atom feed");
         return { letters: withWords(feedLetters(xml), wordsOf(config)) };
       }
       case "hn":
@@ -670,6 +808,7 @@ export function mailboxCheck(opts: MailboxSourcesOptions): MailboxCheck {
       case "social":
         return socialLetters(opts.socials?.() ?? [], source);
       case "script": {
+        if (config.reader) return readTarget(fetchFn, source, state);
         const command = text(config.command).trim();
         if (command === "") throw new Error("script needs a command");
         const out = await script(command, `${JSON.stringify({ state: state ?? null })}\n`, {

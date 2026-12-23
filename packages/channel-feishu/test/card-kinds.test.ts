@@ -21,6 +21,22 @@ describe("message cards by kind", () => {
     expect(h).toMatchObject({ template: "purple", title: { content: "主管问你" } });
   });
 
+  it("shows a mailbox permission outcome once and leaves the URL on its own line", () => {
+    const url = "http://127.0.0.1:53372/registration?area=west&lang=zh";
+    const view = {
+      kind: "ask" as const,
+      askId: "mailbox:permission:test",
+      text: `实测报名页\n只检查包含「开放报名」的那一行。\n${url}`,
+      options: [{ action: "approve", label: "同意" }],
+      final: "已同意",
+    };
+    const card = renderCard(view, "zh-CN");
+    expect(header(card).title.content).toBe("已同意");
+    expect(JSON.stringify(card)).not.toMatch(/你选了|callback/);
+    expect(JSON.stringify(card)).toContain(url);
+    expect(JSON.stringify(renderCard({ ...view, askId: "other" }, "zh-CN"))).toContain("你选了");
+  });
+
   it("a long answer or a path is a full-width box with the whole text; a short one stays a button", () => {
     const path = "/Users/jyxc-dz-0101263/learnspace/PI-Desktop";
     const card = renderCard(

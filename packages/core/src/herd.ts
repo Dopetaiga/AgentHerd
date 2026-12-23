@@ -42,7 +42,13 @@ import {
   type OwnerImage,
 } from "./herder-port.ts";
 import { Inbox, type OwnerAnswer, type OwnerInputSource } from "./inbox.ts";
-import { type LetterFate, Mailbox, type MailboxPatch, type MailboxSourceInput } from "./mailbox.ts";
+import {
+  type LetterDelivery,
+  type LetterFate,
+  Mailbox,
+  type MailboxPatch,
+  type MailboxSourceInput,
+} from "./mailbox.ts";
 import { type JsonRpcMessage, McpGateway } from "./mcp-gateway.ts";
 import { noticeLevels, setNoticeLevel } from "./notices.ts";
 import { Outbox } from "./outbox.ts";
@@ -343,13 +349,20 @@ export class Herd {
         ? {}
         : {
             mailboxSources: () => this.mailbox?.list() ?? [],
-            addMailboxSource: (input: MailboxSourceInput) => this.needMailbox().add(input),
-            changeMailboxSource: (id: string, patch: MailboxPatch) =>
-              this.needMailbox().set(id, patch),
+            addMailboxSource: (input: MailboxSourceInput) => {
+              const box = this.needMailbox();
+              return box.afterSetup(box.add(input));
+            },
+            changeMailboxSource: (id: string, patch: MailboxPatch) => {
+              const box = this.needMailbox();
+              return box.afterSetup(box.set(id, patch));
+            },
             removeMailboxSource: (id: string) => this.mailbox?.remove(id) ?? false,
             tryMailboxSource: (input: MailboxSourceInput) => this.needMailbox().tryOut(input),
-            fileLetters: (items: { id: number; fate: LetterFate; why: string }[]) =>
-              this.needMailbox().file(items),
+            finishLetters: (delivery: LetterDelivery, reply?: string) =>
+              this.needMailbox().finish(delivery, reply),
+            fileLetters: (items: { id: number; fate: LetterFate; why: string }[], claim?: string) =>
+              this.needMailbox().file(items, claim),
           }),
       sources: () => this.ctx.sources.list(),
       checkModel: async (ref) => this.opts.agentModels?.check?.(ref) ?? { ok: true },
@@ -787,6 +800,8 @@ export class Herd {
 
   async stop(): Promise<void> {
     this.runner.stopDispatch();
+    // Release any mailbox permission wait before joining the Herder's current turn.
+    this.mailbox?.stop();
     await this.herder?.stop();
     this.board.stop();
     this.ctx.watchdog.stop();
@@ -808,7 +823,6 @@ export class Herd {
     await this.ctx.inbox.stop();
     this.ctx.outbox.stop();
     this.github?.stop();
-    this.mailbox?.stop();
     this.waits.stop();
     if (this.started) await this.opts.channel.stop();
     this.store.audit("herd.stopped", {});

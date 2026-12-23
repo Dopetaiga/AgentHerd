@@ -52,6 +52,7 @@ import {
   LATEST_SCHEMA_VERSION,
   LEGACY_HERDER_STATE_KEY,
   MAIL_WATCHES_TABLE_SQL,
+  MAILBOX_PROGRESS_SQL,
   MAILBOX_TABLES_SQL,
   MAILBOX_V19_COLUMNS,
   MESSAGE_TASKS_TABLE_SQL,
@@ -615,6 +616,10 @@ export class Store {
       .run(messageId, taskId, at.toISOString());
   }
 
+  redactMailbox(text: string): string {
+    return redact(text, this.secrets);
+  }
+
   /** Keeps a message for the owner until the channel took it. */
   addOutbox(row: OutboxRow): void {
     // Older hosts and the standalone CLI must never drain private messages into a bot.
@@ -913,6 +918,12 @@ export class Store {
       if (version < 25) {
         this.raw.exec(OPEN_ITEMS_INDEX_SQL);
         this.raw.prepare("UPDATE schema_version SET version = ?").run(25);
+      }
+      if (version < 26) {
+        // An earlier build of #296 used 25 for the mailbox tables without the inbox index.
+        if (version === 25) this.raw.exec(OPEN_ITEMS_INDEX_SQL);
+        this.raw.exec(MAILBOX_PROGRESS_SQL);
+        this.raw.prepare("UPDATE schema_version SET version = ?").run(26);
       }
     }
     return versionRow === undefined || Number(versionRow.version) < LATEST_SCHEMA_VERSION;

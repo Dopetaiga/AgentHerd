@@ -148,7 +148,7 @@ All state is under `~/.agentherd/` (overridable by `AGENTHERD_HOME`):
 | `config.json` | Settings and agent profiles, without secrets |
 | `plugins/` | Installed plugins, one folder each, and the official library cache (ADR 0094) |
 | `docs/` | Documents the owner reads: Markdown articles agents write, a Git repository the host commits to (ADR 0108) |
-| `herd.db` | SQLite: sessions, tasks, items, decisions, rules, memory, the Herder's whole conversation (`herder_messages` with `herder_rounds`, ADR 0095), the cards sent to the owner (`owner_cards`, ADR 0072), each Herder request's token use (`herder_requests`), its folds (`herder_folds`), events and system prompts (ADR 0095), the mailbox's sources and letters (`mailbox_sources`, `mailbox_letters`, ADR 0099), the change log of all of it (`change_log`, `change_log_bases`, ADR 0129), and the owner's other devices with the messages that wait for them (`device_link`, `devices`, `device_out`, `device_in`, §8) |
+| `herd.db` | SQLite: sessions, tasks, items, decisions, rules, memory, the Herder's whole conversation (`herder_messages` with `herder_rounds`, ADR 0095), the cards sent to the owner (`owner_cards`, ADR 0072), each Herder request's token use (`herder_requests`), its folds (`herder_folds`), events and system prompts (ADR 0095), the mailbox's sources and letters (`mailbox_sources`, `mailbox_letters`), pending work and channel receipts (`mailbox_actions`, `mailbox_deliveries`, [ADR 0133](../adr/0133-mailbox-checks-and-receipts.md)), the change log of all of it (`change_log`, `change_log_bases`, ADR 0129), and the owner's other devices with the messages that wait for them (`device_link`, `devices`, `device_out`, `device_in`, §8) |
 | `log/base-<seq>.db` | Base snapshots of `herd.db` for the change log: a page image written for a new home and after each schema upgrade; `<seq>` is the last changeset it holds (ADR 0129) |
 | `run/herd.sock` | Local API socket (not on Windows, see §4) |
 | `logs/` | Rotated logs. Secrets redacted. |
@@ -165,6 +165,9 @@ normal use.
 
 Schema 25 indexes open inbox items by creation time. SQLite uses the row ID to order ties.
 Deciding or expiring an item removes it from the index and keeps the row in history.
+
+Schema 26 adds the mailbox action and delivery tables. It also keeps the open items index
+when upgrading a database created by the mailbox preview.
 
 Secrets (Feishu App Secret, model API keys) are stored in `<home>/secrets.json` (mode 600, in
 the mode 700 home), keyed `feishu:<appId>`, `model:<serviceId>` and, for a service signed in with

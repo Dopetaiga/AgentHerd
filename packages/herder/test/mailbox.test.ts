@@ -123,6 +123,57 @@ describe("letters in the Herder (ADR 0099)", () => {
     await herder.stop();
   });
 
+  it("returns a claimed mailbox reply to core exactly once without a separate chat send", async () => {
+    const { host, herder, rec, faux: f } = setup();
+    const sent: string[] = [];
+    host.finishLetters = async (d, text) => {
+      sent.push(`${d.claim} ${text}`);
+      return true;
+    };
+    f.setResponses([
+      fauxAssistantMessage(
+        [fauxToolCall("letters_file", { letters: [{ id: 11, fate: "now", why: "urgent" }] })],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("urgent alert"),
+    ]);
+    herder.letters({ ...delivery, claim: "batch" });
+    await herder.idle();
+    expect(sent).toEqual(["batch urgent alert"]);
+    expect(rec.said).toEqual([]);
+    await herder.stop();
+  });
+
+  it.each([true, false])(
+    "only suppresses the generic model error if core handled the alert (%s)",
+    async (handled) => {
+      const { host, herder, rec, faux: f } = setup();
+      const finished: string[] = [];
+      host.finishLetters = async (d) => {
+        finished.push(d.claim ?? "");
+        return handled;
+      };
+      f.setResponses([
+        fauxAssistantMessage(
+          [
+            fauxToolCall("letters_file", {
+              letters: [{ id: 11, fate: handled ? "now" : "digest", why: "test" }],
+            }),
+          ],
+          { stopReason: "toolUse" },
+        ),
+        fauxAssistantMessage("", { stopReason: "error", errorMessage: "Connection error." }),
+      ]);
+      herder.letters({ ...delivery, claim: "batch" });
+      await herder.idle();
+      expect(finished).toEqual(["batch"]);
+      expect(rec.alerts).toHaveLength(handled ? 0 : 1);
+      expect(rec.said).toEqual([]);
+      expect(rec.audits.map((a) => a.type)).toContain("herder.error");
+      await herder.stop();
+    },
+  );
+
   it("says nothing when no letter needs the owner now", async () => {
     const { herder, rec, faux: f, filed } = setup();
     f.setResponses([

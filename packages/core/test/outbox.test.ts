@@ -19,6 +19,29 @@ function failing(channel: FakeChannel) {
 }
 
 describe("Outbox", () => {
+  it("stops on a missing receipt without channel deduplication and persists retry expiry", async () => {
+    const clock = new FakeClock();
+    const store = Store.open(":memory:");
+    const channel = new FakeChannel();
+    const outbox = new Outbox(channel, store, clock);
+    const row = outbox.enqueueMailbox(text("unknown"), { members: [] });
+    const delivery = store.mailbox.progress.get(row.id);
+    if (!delivery) throw new Error("missing delivery");
+    store.mailbox.progress.save({ ...delivery, status: "sending" });
+    await outbox.sendMailbox(row);
+    expect(channel.messages).toEqual([]);
+    expect(store.mailbox.progress.get(row.id)?.status).toBe("uncertain");
+    const failed = outbox.enqueueMailbox(text("fail"), { members: [] });
+    failing(channel);
+    await clock.advance(86400001);
+    await outbox.sendMailbox(failed);
+    expect(store.mailbox.progress.get(failed.id)).toMatchObject({
+      status: "failed",
+      saved: text("fail"),
+    });
+    expect(store.outbox()).toEqual([]);
+    store.close();
+  });
   it("keeps an app retry local across binding, even when a CLI shares the store", async () => {
     const clock = new FakeClock();
     const store = Store.open(":memory:");

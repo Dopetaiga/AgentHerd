@@ -594,6 +594,7 @@ export class Herder implements HerderPort {
         notified: false,
         pickedDirs: [],
         filed: new Set<number>(),
+        ...(job.delivery.claim ? { letterClaim: job.delivery.claim } : {}),
       };
       if (!job.recorded) this.host.recordTurn("event", lettersLine(job.delivery));
       prompt = lettersPrompt(job.delivery);
@@ -710,6 +711,14 @@ export class Herder implements HerderPort {
       );
       return;
     }
+    if (job.kind === "letters" && job.delivery.claim && this.host.finishLetters) {
+      if (said === raw) this.fileTheRest(job.delivery);
+      const reply = said === raw && !quietReply(text) && text !== "" ? text : undefined;
+      await this.host.finishLetters(job.delivery, reply);
+      if (reply) this.host.recordTurn("herder", reply);
+      this.save();
+      return;
+    }
     if (job.resumedAt !== undefined && quietReply(text)) {
       this.host.audit("herder.pending.quiet", { kind: job.kind });
       this.save();
@@ -762,7 +771,10 @@ export class Herder implements HerderPort {
       .filter((id) => !filed.has(id));
     if (rest.length === 0) return;
     try {
-      this.host.fileLetters(rest.map((id) => ({ id, fate: "noted", why: "主管没有分拣" })));
+      this.host.fileLetters(
+        rest.map((id) => ({ id, fate: "noted", why: "主管没有分拣" })),
+        delivery.claim,
+      );
     } catch (error) {
       this.host.audit("mailbox.file.error", { message: (error as Error).message });
     }
@@ -949,8 +961,13 @@ export class Herder implements HerderPort {
     if (result.ok) return true;
     this.host.audit("herder.error", { kind: job.kind, message: result.message });
     // A task result goes out without the Herder's words; the owner is not told the Herder failed.
-    if (this.stopped || job.kind === "voice") return false;
+    if (this.stopped || job.kind === "voice") {
+      if (job.kind === "letters") await this.host.finishLetters?.(job.delivery);
+      return false;
+    }
     if (result.acted || errorKind(result.message) === "fatal") {
+      // A filed immediate alert carries its own summary failure notice, even during a retry.
+      if (job.kind === "letters" && (await this.host.finishLetters?.(job.delivery))) return false;
       await this.host.alert(this.host.texts.herderFailed(shortError(result.message)), false);
       return false;
     }

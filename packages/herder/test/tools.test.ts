@@ -918,7 +918,7 @@ describe("mail, GitHub work and 小红书 through the mailbox (ADR 0100)", () =>
     }
     for (const kind of ["owner", "answer"] as const) {
       expect(await tools({ kind }, { mailbox: [] }).call("mailbox_try", script)).toContain(
-        "it works",
+        "command finished, content unverified",
       );
     }
   });

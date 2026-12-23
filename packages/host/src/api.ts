@@ -1079,6 +1079,9 @@ export interface PluginPatch {
 
 /** What the owner fills in for a source; the host turns it into the source's config. */
 export interface MailboxFields {
+  reader?: "page" | "files" | "disk";
+  match?: string;
+  belowGB?: number;
   /** github and work: owner/name or the repository's address. */
   repo?: string;
   /** github: what to look at (default issues and releases); work: assigned and/or reviews. */
@@ -1111,7 +1114,7 @@ export interface MailboxFields {
 }
 
 /** What a source does with a new letter: the Herder sorts it, it is offered, or work starts. */
-export type MailboxActChoice = "sort" | "offer" | "auto";
+export type MailboxActChoice = "sort" | "notify" | "offer" | "auto";
 
 export interface MailboxDraft extends MailboxFields {
   kind: MailboxKind;
@@ -1123,6 +1126,8 @@ export interface MailboxDraft extends MailboxFields {
 }
 
 export interface MailboxSourcePatch {
+  rollback?: string;
+  resend?: number | string;
   name?: string;
   note?: string;
   everyMinutes?: number;
@@ -1136,6 +1141,8 @@ export interface MailboxSourcePatch {
 
 /** A letter as the 信箱 page shows it: where it came from and what the Herder made of it. */
 export interface MailboxLetterView {
+  delivery?: import("@agentherd/core").StoredLetter["delivery"];
+  processing?: string;
   id: number;
   sourceId: string;
   /** The source's own id for it (issue:901, a feed's guid…): the same id never comes twice. */

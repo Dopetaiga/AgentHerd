@@ -5,6 +5,7 @@
 
 import type { DatabaseSync } from "node:sqlite";
 import { type HerdDb, herdDb } from "./change-log.ts";
+import { type DeliveryInfo, MailboxProgress } from "./mailbox-progress.ts";
 
 /** Kinds of source AgentHerd knows how to check. */
 export const MAILBOX_KINDS = [
@@ -24,7 +25,7 @@ export type MailboxKind = (typeof MAILBOX_KINDS)[number];
  * `offer`: the owner gets 「开任务 / 忽略」 for each. `trial`: the same, and the Herder says what
  * it would have started (ADR 0064). `auto`: the Herder starts work at once (the owner said so).
  */
-export const MAILBOX_ACTS = ["sort", "offer", "trial", "auto"] as const;
+export const MAILBOX_ACTS = ["sort", "offer", "trial", "auto", "notify"] as const;
 export type MailboxAct = (typeof MAILBOX_ACTS)[number];
 
 /** What the Herder made of a letter: tell the owner now, keep for the daily digest, or only note it. */
@@ -45,6 +46,7 @@ export interface Letter {
 }
 
 export interface MailboxSource {
+  health?: import("./mailbox-health.ts").SourceHealthInfo;
   id: string;
   kind: MailboxKind;
   /** A short name the owner sees. */
@@ -84,6 +86,8 @@ export interface StoredLetter {
   link?: string;
   /** When it went to the Herder. */
   sentAt?: string;
+  delivery?: DeliveryInfo;
+  processing?: string;
   fate?: LetterFate;
   why?: string;
   filedAt?: string;
@@ -131,11 +135,27 @@ function toSource(r: Row): MailboxSource {
   };
 }
 
+const LETTER_SELECT = `SELECT l.*, a.status AS processing,d.info_json AS delivery FROM mailbox_letters l
+LEFT JOIN mailbox_actions a ON l.id=a.letter_id LEFT JOIN mailbox_deliveries d ON a.delivery_id=d.id`;
+
 function toLetter(r: Row): StoredLetter {
+  const info = r.delivery ? (JSON.parse(String(r.delivery)) as DeliveryInfo) : undefined;
   const fate = opt(r.fate);
   return {
     id: Number(r.id),
     sourceId: String(r.source_id),
+    ...(r.processing ? { processing: String(r.processing) } : {}),
+    ...(info
+      ? {
+          delivery: {
+            channel: info.channel,
+            status: info.status,
+            at: info.at,
+            ...(info.nextAt ? { nextAt: info.nextAt } : {}),
+            ...(info.attempts ? { attempts: info.attempts } : {}),
+          },
+        }
+      : {}),
     letterId: String(r.letter_id),
     at: String(r.at),
     title: String(r.title),
@@ -159,8 +179,10 @@ FROM mailbox_sources s`;
 export class MailboxStore {
   private readonly db: HerdDb;
 
+  readonly progress: MailboxProgress;
   constructor(db: DatabaseSync | HerdDb) {
     this.db = herdDb(db);
+    this.progress = new MailboxProgress(this.db);
   }
 
   sources(): MailboxSource[] {
@@ -249,6 +271,7 @@ export class MailboxStore {
 
   removeSource(id: string): boolean {
     this.db.prepare("DELETE FROM mailbox_letters WHERE source_id = ?").run(id);
+    this.progress.prune();
     return Number(this.db.prepare("DELETE FROM mailbox_sources WHERE id = ?").run(id).changes) > 0;
   }
 
@@ -321,9 +344,16 @@ export class MailboxStore {
   unsent(limit: number): StoredLetter[] {
     return (
       this.db
-        .prepare("SELECT * FROM mailbox_letters WHERE sent_at IS NULL ORDER BY id LIMIT ?")
+        .prepare(
+          `${LETTER_SELECT} WHERE l.sent_at IS NULL AND (a.act IS NULL OR (a.act='sort' AND a.status='pending')) ORDER BY l.id LIMIT ?`,
+        )
         .all(limit) as Row[]
     ).map(toLetter);
+  }
+
+  retryFiling(id: number): void {
+    this.db.prepare("UPDATE mailbox_letters SET sent_at=NULL WHERE id=? AND fate IS NULL").run(id);
+    this.progress.release([id], "pending");
   }
 
   markSent(ids: readonly number[], at: string): void {
@@ -340,9 +370,7 @@ export class MailboxStore {
   }
 
   letter(id: number): StoredLetter | undefined {
-    const r = this.db.prepare("SELECT * FROM mailbox_letters WHERE id = ?").get(id) as
-      | Row
-      | undefined;
+    const r = this.db.prepare(`${LETTER_SELECT} WHERE l.id = ?`).get(id) as Row | undefined;
     return r === undefined ? undefined : toLetter(r);
   }
 
@@ -351,7 +379,7 @@ export class MailboxStore {
     return (
       this.db
         .prepare(
-          "SELECT * FROM mailbox_letters WHERE fate = 'digest' AND digested_at IS NULL ORDER BY id LIMIT ?",
+          `${LETTER_SELECT} WHERE l.fate = 'digest' AND l.digested_at IS NULL AND a.delivery_id IS NULL AND a.claim IS NULL ORDER BY l.id LIMIT ?`,
         )
         .all(limit) as Row[]
     ).map(toLetter);
@@ -366,9 +394,9 @@ export class MailboxStore {
   letters(limit: number, sourceId?: string): StoredLetter[] {
     const rows =
       sourceId === undefined
-        ? this.db.prepare("SELECT * FROM mailbox_letters ORDER BY id DESC LIMIT ?").all(limit)
+        ? this.db.prepare(`${LETTER_SELECT} ORDER BY l.id DESC LIMIT ?`).all(limit)
         : this.db
-            .prepare("SELECT * FROM mailbox_letters WHERE source_id = ? ORDER BY id DESC LIMIT ?")
+            .prepare(`${LETTER_SELECT} WHERE l.source_id = ? ORDER BY l.id DESC LIMIT ?`)
             .all(sourceId, limit);
     return (rows as Row[]).map(toLetter);
   }
@@ -377,9 +405,10 @@ export class MailboxStore {
     this.db
       .prepare(
         `DELETE FROM mailbox_letters WHERE id <= (SELECT id FROM mailbox_letters ORDER BY id DESC
-          LIMIT 1 OFFSET ?)`,
+          LIMIT 1 OFFSET ?) AND sent_at IS NOT NULL AND (fate IS NOT 'digest' OR digested_at IS NOT NULL) AND (ref_json IS NULL OR answer IS NOT NULL) AND id NOT IN (SELECT letter_id FROM mailbox_actions WHERE status NOT IN ('accepted','noted','cancelled'))`,
       )
       .run(LETTERS_KEEP);
+    this.progress.prune();
   }
 }
 

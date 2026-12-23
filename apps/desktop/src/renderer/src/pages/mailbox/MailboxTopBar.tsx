@@ -45,7 +45,9 @@ export function MailboxTopBar({
     };
   }, [popoverOpen]);
 
-  const activeCount = view.sources.filter((s) => !s.paused).length;
+  const activeCount = view.sources.filter(
+    (s) => !s.paused && !s.health?.needsApproval && (s.kind !== "script" || s.started),
+  ).length;
   const errorSource = view.sources.find(
     (s) => !s.paused && s.fails > 0 && s.lastError !== undefined,
   );
@@ -71,8 +73,10 @@ export function MailboxTopBar({
       <div className="app-no-drag flex min-w-0 items-center gap-2.5">
         <h1 className="shrink-0 font-semibold text-[15px] text-ink tracking-[-0.2px]">信箱</h1>
         {view.on && (
-          <span className="hidden items-center gap-1.5 rounded-full bg-success-soft px-2.5 py-0.5 text-success-text text-xs sm:inline-flex">
-            <Dot tone="green" />
+          <span
+            className={`hidden items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs sm:inline-flex ${activeCount ? "bg-success-soft text-success-text" : "bg-inset text-ink-muted"}`}
+          >
+            <Dot tone={activeCount ? "green" : "gray"} />
             <span className="tabular-nums">
               {activeCount} / {view.sources.length} 项运行中
             </span>

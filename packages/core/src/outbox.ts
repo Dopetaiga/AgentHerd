@@ -5,6 +5,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Channel, MessageRef, View } from "@agentherd/protocol";
 import type { Clock, Timer } from "./clock.ts";
+import type { DeliveryRecord, MailboxMessage } from "./mailbox-progress.ts";
 import type { OutboxRow, Store } from "./store.ts";
 
 /** First retry delay; it doubles up to OUTBOX_MAX_DELAY_MS. */
@@ -81,6 +82,58 @@ export class Outbox {
     return this.attempt(row);
   }
 
+  /** Record the message in the caller's transaction. Only send after it commits. */
+  enqueueMailbox(view: View, message: MailboxMessage): OutboxRow {
+    const now = this.clock.now().toISOString();
+    const row: OutboxRow = {
+      id: randomUUID(),
+      ...(this.channel.id === "app" ? { localId: randomBytes(8).toString("hex") } : {}),
+      view,
+      createdAt: now,
+      nextAt: now,
+      attempts: 0,
+    };
+    this.store.mailbox.progress.attach({
+      ...message,
+      id: row.id,
+      channel: this.channel.id,
+      status: "queued",
+      at: now,
+    });
+    this.store.addOutbox(row);
+    return row;
+  }
+
+  async sendMailbox(row: OutboxRow): Promise<MessageRef | undefined> {
+    return this.attempt(row);
+  }
+
+  recheckReminder?: (message: NonNullable<MailboxMessage["reminder"]>) => Promise<View | undefined>;
+  mailboxChanged?: () => void;
+
+  private settle(
+    row: OutboxRow,
+    delivery: DeliveryRecord | undefined,
+    status: "accepted" | "failed" | "uncertain" | "cancelled",
+    ref?: MessageRef,
+  ): void {
+    if (!delivery) {
+      this.remove(row);
+      return;
+    }
+    const at = this.clock.now().toISOString();
+    this.store.transaction(() => {
+      this.store.mailbox.progress.settle({
+        ...delivery,
+        status,
+        at,
+        ...(ref ? { ref } : {}),
+        ...(status === "uncertain" || status === "failed" ? { saved: row.view } : {}),
+      });
+      this.remove(row);
+    });
+  }
+
   /** Messages still waiting for the channel. */
   pending(): number {
     return this.rows().length;
@@ -106,7 +159,7 @@ export class Outbox {
     let dropped = 0;
     for (const row of this.rows()) {
       if (this.sending.has(row.id) || !match(row.view)) continue;
-      this.remove(row);
+      this.settle(row, this.store.mailbox.progress.get(row.id), "cancelled");
       dropped++;
     }
     return dropped;
@@ -115,15 +168,47 @@ export class Outbox {
   private async attempt(row: OutboxRow): Promise<MessageRef | undefined> {
     if (row.localId && !this.sendLocal && this.channel.id !== "app") return undefined;
     if (this.sending.has(row.id)) return undefined;
+    const delivery = this.store.mailbox.progress.get(row.id);
     this.sending.add(row.id);
+    let accepted = false;
     try {
+      if (delivery) {
+        const now = this.clock.now();
+        if (delivery.channel !== (row.localId ? "app" : this.channel.id)) {
+          this.settle(row, delivery, "uncertain");
+          return undefined;
+        }
+        if (
+          delivery.status === "sending" &&
+          !(delivery.channel === "feishu" && now.getTime() - Date.parse(row.createdAt) < 3600000)
+        ) {
+          this.settle(row, delivery, "uncertain");
+          return undefined;
+        }
+        if (
+          delivery.reminder &&
+          (row.attempts > 0 ||
+            delivery.status === "sending" ||
+            now.getTime() - Date.parse(row.createdAt) > 60000)
+        ) {
+          if (!this.recheckReminder) throw new Error("mailbox unavailable");
+          const view = await this.recheckReminder(delivery.reminder);
+          if (!view) {
+            this.settle(row, delivery, "cancelled");
+            return undefined;
+          }
+          row = { ...row, view };
+        }
+        this.store.mailbox.progress.save({ ...delivery, status: "sending", at: now.toISOString() });
+      }
       // The row's id is the message's key: a crash after the channel took it, or a send that
       // failed after it arrived, does not send it twice (ADR 0115).
       const ref =
         row.localId !== undefined && this.sendLocal
           ? await this.sendLocal(row.view, row.localId)
           : await this.channel.send(row.view, { key: row.id });
-      this.remove(row);
+      accepted = true;
+      this.settle(row, delivery, "accepted", ref);
       if (row.localId === undefined && row.taskId !== undefined && typeof ref?.id === "string") {
         this.store.linkMessage(ref.id, row.taskId);
       }
@@ -139,30 +224,51 @@ export class Outbox {
       }
       return ref;
     } catch (error) {
-      this.failed(row, (error as Error).message);
+      if (accepted) {
+        this.store.audit("send.error", {
+          kind: row.view.kind,
+          message: "channel accepted message, bookkeeping failed",
+        });
+        return undefined;
+      }
+      this.failed(row, this.store.redactMailbox((error as Error).message), delivery);
       return undefined;
     } finally {
       this.sending.delete(row.id);
+      if (delivery) this.mailboxChanged?.();
     }
   }
 
-  private failed(row: OutboxRow, message: string): void {
+  private failed(row: OutboxRow, message: string, delivery?: DeliveryRecord): void {
     const now = this.clock.now().getTime();
     const attempts = row.attempts + 1;
     this.store.audit("send.error", { kind: row.view.kind, attempts, message });
     if (now - Date.parse(row.createdAt) >= OUTBOX_GIVE_UP_MS) {
-      this.remove(row);
+      this.settle(row, delivery, "failed");
       this.store.audit("send.dropped", { kind: row.view.kind, attempts, message });
       return;
     }
     const nextAt = now + retryDelay(attempts);
     try {
-      this.store.addOutbox({
-        ...row,
-        attempts,
-        nextAt: new Date(nextAt).toISOString(),
-        error: message,
-      });
+      const retry = () =>
+        this.store.addOutbox({
+          ...row,
+          attempts,
+          nextAt: new Date(nextAt).toISOString(),
+          error: message,
+        });
+      if (delivery)
+        this.store.transaction(() => {
+          retry();
+          this.store.mailbox.progress.save({
+            ...delivery,
+            status: "retry",
+            at: new Date(now).toISOString(),
+            attempts,
+            nextAt: new Date(nextAt).toISOString(),
+          });
+        });
+      else retry();
     } catch {
       return;
     }

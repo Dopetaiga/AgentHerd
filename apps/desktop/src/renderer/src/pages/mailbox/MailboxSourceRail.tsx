@@ -94,19 +94,21 @@ export function MailboxSourceRail({
                 const count = letterCountBySource.get(s.id) ?? 0;
                 const active = scope.type === "source" && scope.id === s.id;
                 const failing = !s.paused && s.fails > 0 && s.lastError !== undefined;
-                const subline = s.paused
-                  ? "已暂停"
-                  : failing
-                    ? st.label
-                    : s.act === "trial"
-                      ? s.trials === 0
-                        ? "试跑中"
-                        : `试跑中 · 已 ${s.trials} 件`
-                      : s.act === "auto"
-                        ? `${everyText(s.everyMinutes)} · 直接开任务`
-                        : s.act === "offer"
-                          ? `${everyText(s.everyMinutes)} · 每封都问我`
-                          : `${everyText(s.everyMinutes)} · ${st.label}`;
+                const subline = s.health?.needsApproval
+                  ? st.label
+                  : s.paused
+                    ? "已暂停"
+                    : failing
+                      ? st.label
+                      : s.act === "trial"
+                        ? s.trials === 0
+                          ? "试跑中"
+                          : `试跑中 · 已 ${s.trials} 件`
+                        : s.act === "auto"
+                          ? `${everyText(s.everyMinutes)} · 直接开任务`
+                          : s.act === "offer"
+                            ? `${everyText(s.everyMinutes)} · 每封都问我`
+                            : `${everyText(s.everyMinutes)} · ${st.label}`;
                 const subCls = failing
                   ? "text-danger-text"
                   : s.act === "trial" && !s.paused

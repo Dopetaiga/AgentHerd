@@ -39,6 +39,7 @@ import {
   whenText,
 } from "../../mailbox";
 import { plainText } from "../../markdown";
+import { call } from "../../store";
 import { copyToClipboard, KIND_ICONS } from "./types";
 
 function readSplit(): number {
@@ -78,7 +79,7 @@ function LetterReaderModal({
   const fate = fateOf(letter);
   const Icon = KIND_ICONS[letter.kind];
   const digestNote =
-    letter.fate === "digest" && letter.digestedAt === undefined
+    !letter.delivery && letter.fate === "digest" && letter.digestedAt === undefined
       ? `待 ${formatDigestHour(digestHour)} 汇总`
       : fate.label;
 
@@ -139,7 +140,7 @@ function LetterReaderModal({
     >
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
         <div className="rounded-xl border border-line bg-inset p-3.5 text-xs">
-          <div className="font-medium text-ink">主管的处理与理由</div>
+          <div className="font-medium text-ink">处理方式与理由</div>
           <p className="mt-1 text-ink-2 leading-relaxed">
             {letter.why !== undefined && letter.why !== ""
               ? letter.why
@@ -191,24 +192,30 @@ function LetterDetailPane({
   const steps: { label: string; time: string; done: boolean }[] = [
     { label: "代码抓到", time: whenText(letter.at), done: true },
     {
-      label: "交给主管",
+      label: "开始处理",
       time: letter.sentAt !== undefined ? whenText(letter.sentAt) : "排队中",
       done: letter.sentAt !== undefined,
     },
     {
-      label: "主管归档",
+      label: "记录处理方式",
       time: letter.filedAt !== undefined ? whenText(letter.filedAt) : "待判断",
       done: letter.filedAt !== undefined,
     },
   ];
-  if (letter.fate === "digest") {
+  if (letter.delivery) {
     steps.push({
-      label: letter.digestedAt !== undefined ? "已发汇总" : "待发汇总",
+      label: fate.label,
+      time: whenText(letter.delivery.at),
+      done: letter.delivery.status === "accepted",
+    });
+  } else if (letter.fate === "digest") {
+    steps.push({
+      label: letter.digestedAt !== undefined ? "无回执记录" : "待发汇总",
       time:
         letter.digestedAt !== undefined
           ? whenText(letter.digestedAt)
           : `每天 ${formatDigestHour(digestHour)}`,
-      done: letter.digestedAt !== undefined,
+      done: false,
     });
   }
 
@@ -296,6 +303,28 @@ function LetterDetailPane({
               </span>
             )}
           </p>
+          {letter.delivery && (
+            <div className="text-ink-muted text-xs">
+              {fate.label} · {whenText(letter.delivery.at)}
+              {letter.delivery.status === "retry" &&
+                letter.delivery.nextAt &&
+                ` · 下次重试 ${whenText(letter.delivery.nextAt)}`}
+              {(letter.delivery.status === "failed" || letter.delivery.status === "uncertain") && (
+                <details>
+                  <summary className="cursor-pointer text-accent-text">重发提醒</summary>
+                  <p>同一条消息可能包含多封信。原渠道可能已收到，重发可能重复，不会重新开任务。</p>
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      void call((h) => h.mailboxSet(letter.sourceId, { resend: letter.id }))
+                    }
+                  >
+                    确认重发
+                  </Button>
+                </details>
+              )}
+            </div>
+          )}
           {source !== undefined && source.note !== "" && (
             <div className="rounded-lg border border-line bg-inset px-3 py-2 text-ink-muted text-xs leading-relaxed">
               <span className="font-medium text-ink-2">当时参考的规则：</span>

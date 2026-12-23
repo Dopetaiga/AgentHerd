@@ -1,6 +1,6 @@
 # 04. Herder and approvals
 
-Applied ADRs: [0003](../adr/0003-herder-on-pi-agent-core.md), [0007](../adr/0007-tiered-decisions-fail-open-to-human.md),
+Applied ADRs: [0133](../adr/0133-mailbox-checks-and-receipts.md), [0003](../adr/0003-herder-on-pi-agent-core.md), [0007](../adr/0007-tiered-decisions-fail-open-to-human.md),
 [0008](../adr/0008-observe-first-rollout.md), [0012](../adr/0012-channel-is-the-only-decision-surface.md),
 [0018](../adr/0018-one-herder-as-secretary-separate-approvals.md), [0019](../adr/0019-relay-verbatim-board-and-reports.md),
 [0076](../adr/0076-westock-market-quotes-and-research-cli.md),
@@ -565,8 +565,60 @@ the same 信箱 ([ADR 0099](../adr/0099-a-mailbox-for-the-herder.md),
   shows each letter's fate and reason, a timer's next run, and below
   the pull requests tasks opened (「任务开的 PR」, ADR 0051), which are not sources.
 - **Keeping.** Tables `mailbox_sources`, `mailbox_letters` (schema 18; `act`, `trials`, offers in
-  schema 19), last 2,000 letters. Schema 19 moved the old `schedules`, `intake_watches`,
+  schema 19), last 2,000 letters plus pending items. Schema 19 moved the old `schedules`, `intake_watches`,
   `mail_watches` and `social.watch` into sources and dropped them.
+
+### Mailbox reliability
+
+[Example of a direct alert on a page change](assets/mailbox-page-alert.png)
+(desktop renderer with sample data).
+
+- **Checks.** Run up to three scheduled source reads at once and only one per source.
+  Timers have their own due check. The source details show 15 recent checks and up to five
+  previous configurations. Track attempts, verified reads, full scans and gaps separately.
+  A partial GitHub scan keeps its cursor. A skipped account does not advance coverage.
+  An overdue source has missed two intervals outside its retry window. For transient failures
+  back off up to eight intervals and respect server retry delays. Keep the last good state.
+- **Readers.** A `script` source can use a checked `reader`. A `page` takes an HTTP(S)
+  `url` and literal `match` on one short line of static content. Show the full old and new
+  line. A `disk` reader checks free space under an absolute `cwd` and alerts on a downward
+  crossing of `belowGB` (decimal GB). A `files` reader checks direct children of `cwd`
+  by file name, optionally with a case-insensitive suffix in `match`. The first check
+  records the baseline. An arbitrary command is labeled unverified, even on exit zero.
+- **Review.** Preview and recurring execution have separate [owner checks](06-security.md#mailbox-scripts-and-readers).
+  The preview card grants a single read. A recurring permission card says the source is
+  waiting for approval and pauses after two minutes without a decision. The mailbox keeps
+  pending sources out of its running count. On setup or resume, the Herder waits for the
+  scheduled check to finish before reporting the outcome. A saved source can still be
+  paused or waiting for its first successful read.
+  Describe the read in the owner's language on both the request and the receipt. Put a
+  page URL on a separate line from the matching text. Name the directory and file filter
+  or disk threshold. For a command show its full text, shell, working directory and risk.
+  Include the interval and handling rule for recurring checks. Show the old and new
+  targets and intervals in the revision history without showing configuration JSON.
+  Existing scripts without a grant pause on upgrade. The owner can compare and restore
+  earlier configurations. Restoring a script pauses it for review. A new page match on
+  the same URL can revert on its first failure if the owner explicitly enabled that choice
+  and the last verified read and grant remain available. The Herder can inspect recent
+  decisions, receipts and gaps with `mailbox_list`. Use `mailbox_change` with a full
+  `replacement` for an owner-requested script repair.
+- **Capture.** After the baseline, save all new events in batches of 20 with the cursor
+  and pending work in one transaction. A failed write cannot advance the seen IDs.
+  Schema 26 adds `mailbox_actions` and `mailbox_deliveries`. Keep old filings without
+  inventing receipts or resending them. Retain unfinished items when pruning history.
+- **Delivery.** With `act: notify`, each match goes straight to the owner without a model
+  or task. Use this only on explicit request. In `sort`, a filing claim lasts 15 minutes.
+  Keep unfiled letters pending after a failed turn. If `now` was saved but the reply
+  failed, send the redacted content and a short note about the missing summary together.
+  Once that alert is queued, keep the model error in the audit log and omit the separate
+  model troubleshooting message. Errors without a replacement alert still reach the owner.
+  A late reply cannot claim an already queued
+  letter. Track digest membership until channel acceptance. File a reminder with its
+  progress and recheck delayed reminders before retrying.
+- **Receipts.** The desktop distinguishes filing, queued sends, retries, acceptance and
+  failed or uncertain delivery. Preserve the original destination. Expired retries and
+  uncertain replies can be resent manually with a duplicate warning. Resending a message
+  cannot start a second task. Never treat acceptance as proof the owner read it.
 
 ### Source health
 
