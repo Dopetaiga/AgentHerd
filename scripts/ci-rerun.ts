@@ -6,8 +6,8 @@
 import { execFileSync } from "node:child_process";
 import { isEntry } from "./entry.ts";
 
-/** The first run and two reruns. */
-export const MAX_ATTEMPTS = 3;
+/** The first run and four reruns: about 75 minutes, as a shortage often outlasts one rerun. */
+export const MAX_ATTEMPTS = 5;
 
 const NO_RUNNER = "was not acquired by Runner";
 
