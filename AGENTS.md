@@ -4,7 +4,7 @@ Instructions for coding agents (and humans) who change this repo. This file is t
 `CLAUDE.md` is a short mirror; both carry the same `Policy-Sync` line. Change both in the
 same commit.
 
-Policy-Sync: 2026-12-23.1
+Policy-Sync: 2026-12-23.2
 
 ## 1. Non-negotiable
 
@@ -83,6 +83,8 @@ English speakers can file and review. This is the one exception to "English ever
 
 - **Issues** use a form: `bug.yml` or `feature.yml`. Blank issues are off. Security problems go
   to a private advisory, never a public issue.
+- **One issue, one change:** one feature or one bug. Several go into separate issues that link to
+  each other. A maintainer may close an issue that mixes them and ask for a split.
 - **Issue title:** `[Bug] <symptom>` or `[Feature] <need>`. A bug names the version or commit,
   the OS, the steps, the result and the expected result. Say what you did not verify.
 - **PR title:** English Conventional Commits, `type(scope): what the owner sees`. A `fix` names the

@@ -1,5 +1,10 @@
 # Contributing to AgentHerd
 
+## Issues
+
+One issue covers one change: one feature or one bug. For several, open an issue for each and link
+them. We close an issue that mixes changes and ask you to split it.
+
 ## New features (`feat`)
 
 1. Open a [Feature Issue](https://github.com/zszz3/AgentHerd/issues/new?template=feature.yml)

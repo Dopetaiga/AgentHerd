@@ -8,10 +8,14 @@ body:
       value: |
         新增功能（`feat`）必须先提 Issue，等维护者或项目协作者在 Issue 中明确同意后，才能开始开发或提交 PR。未经事先同意的功能 PR 可能会被直接关闭。
 
+        **一个 issue 只写一个改动。** 想要几个功能就分开提几个，互相附上链接。写在一起的 issue 会被关闭，请分开重新提。
+
         中文或英文都可以，一屏写完最好。
         AgentHerd 不是 Coding Agent 本身，也不替代 Agent 的界面，范围见 [产品说明](https://github.com/zszz3/AgentHerd/blob/main/docs/spec/01-product.md)。
 
         For a new feature (`feat`), open an issue first. Wait for a maintainer or project collaborator to explicitly approve it here before you start development or open a PR. We may close a feature PR if development began before approval.
+
+        **One issue, one change.** For several features, open one issue for each and link them. We close an issue that mixes them and ask you to split it.
 
         Chinese or English; one screen is enough.
         AgentHerd is not a coding agent and does not replace the agents' own UIs; see the [product spec](https://github.com/zszz3/AgentHerd/blob/main/docs/spec/01-product.md) for scope.
