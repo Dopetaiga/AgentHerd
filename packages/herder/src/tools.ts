@@ -518,7 +518,7 @@ const sessionStartSchema = obj({
       }),
       {
         description:
-          'Steps leaving the Mac that the owner\'s request itself asks for, e.g. "做完推上去开个 PR" → ["push", "pull-request"]. They run without asking, for this task only. Never add a step the owner did not ask for; "merge" only when they said merge. Every other such step asks the owner.',
+          'Steps leaving the computer that the owner\'s request itself asks for, e.g. "做完推上去开个 PR" → ["push", "pull-request"]. They run without asking, for this task only. Never add a step the owner did not ask for; "merge" only when they said merge. Every other such step asks the owner.',
       },
     ),
   ),
@@ -857,7 +857,7 @@ export function herderTools(
         const free =
           allowed.length === 0
             ? "\nPushes, pull requests, merges, comments, publishing, deploys and messages will ask the owner."
-            : `\nAllowed without asking: ${allowed.join(", ")}; other steps leaving the Mac ask the owner.`;
+            : `\nAllowed without asking: ${allowed.join(", ")}; other steps leaving the computer ask the owner.`;
         return ok(
           `started task ${taskId.slice(0, 8)} in ${where} with ${profile}, ${modelText}${switched}${gave}${free}${notAllowed}`,
         );
