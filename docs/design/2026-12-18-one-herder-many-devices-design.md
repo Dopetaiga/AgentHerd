@@ -501,3 +501,4 @@ Add to `docs/spec/glossary.md` with the first ADR of this work. **Relay** and "w
   others connect again. He then chose who manages devices: whoever has the server's password, which
   the owner sets on the server (ADR 0132, accepted). Baseline 0.4.0. Not done: an installer for Cloudflare,
   changing the server, a run between two real computers.
+- 2026-12-23: The owner renamed the 牧场 page to 营地 (camp). The picture and the code names stay.

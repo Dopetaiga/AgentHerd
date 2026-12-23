@@ -1409,7 +1409,7 @@ export interface HostApi {
   petPress(target: string, action: string): Promise<PetView>;
   /** The owner stopped a task (the pet's task card): its agent stops, the task stays (ADR 0072). */
   stopTask(taskId: string): Promise<void>;
-  /** The owner wrote to one task on the 牧场: its agent gets the words unchanged (ADR 0043). */
+  /** The owner wrote to one task on the 营地: its agent gets the words unchanged (ADR 0043). */
   tellTask(taskId: string, text: string): Promise<TaskTold>;
   /** The official Claude Code plugin library (ADR 0094). */
   pluginCatalog(): Promise<PluginCatalogEntry[]>;

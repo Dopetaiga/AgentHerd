@@ -1,4 +1,4 @@
-// Who stands on the 牧场, where, and what the words next to them say. Pure functions.
+// Who stands on the 营地, where, and what the words next to them say. Pure functions.
 
 import type { ItemSummary, Task } from "../store";
 import { partitionTasks } from "../tasks";

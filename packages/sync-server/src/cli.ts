@@ -133,7 +133,7 @@ export async function main(args: readonly string[]): Promise<void> {
     console.error(`${(error as Error).message}\n\n${USAGE}`);
     process.exit(1);
   }
-  console.log("AgentHerd sync server is running. Enter this in AgentHerd (牧场 → 添加设备):\n");
+  console.log("AgentHerd sync server is running. Enter this in AgentHerd (营地 → 添加设备):\n");
   console.log(`  Address:   ${started.address}`);
   console.log(
     hasPassword(started.data)

@@ -15,13 +15,13 @@
 //   add-custom       the 添加服务 form of an OpenAI-compatible address
 //   edit-<id>        the edit dialog of the service <id> (deepseek, gateway)
 //   task-<id>        the conversation of the task <id> (s2 has one)
-//   pasture-<id>     the 牧场 (#pasture) with the task <id> or the "herder" chosen
+//   pasture-<id>     the 营地 (#pasture) with the task <id> or the "herder" chosen
 //   subscription     the 用订阅登录 vendor list (ADR 0068)
 //   chat             the expanded pet with the conversation (/pet.html)
 // The pet window (/pet.html, ADR 0070) uses the same bridge; `?pet=` picks what it shows:
 //   waiting          an approval waits for the owner
 //   done             a task just finished
-// `?devices=` picks what the 牧场 knows of other devices (see dev-devices.ts).
+// `?devices=` picks what the 营地 knows of other devices (see dev-devices.ts).
 // `&arm=1` with `?pet=waiting` shows the approve shortcut's first press (ADR 0080).
 
 import type {

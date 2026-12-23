@@ -1,4 +1,4 @@
-// 牧场: who is at work, seen at a glance (issue #275). The Herder and one animal for each task
+// 营地: who is at work, seen at a glance (issue #275). The Herder and one animal for each task
 // stand on this computer's meadow, the owner's other devices have their own (issue #278); the box
 // below says what happened, or talks for the chosen one.
 
@@ -94,7 +94,7 @@ export function PasturePage() {
     <div className="flex h-full min-h-0 flex-col gap-3 bg-canvas px-7 pt-5 pb-6">
       <header className="flex shrink-0 items-center justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="font-semibold text-ink text-xl tracking-[-0.2px]">牧场</h1>
+          <h1 className="font-semibold text-ink text-xl tracking-[-0.2px]">营地</h1>
           <p className="mt-0.5 text-ink-muted text-md">
             {summary.filter((part) => part !== "").join(" · ")}
           </p>

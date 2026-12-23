@@ -33,7 +33,7 @@ own that is always on and that all your computers can reach, for example a small
 
    It asks you to set a password, at least 10 characters, and prints an address.
 
-3. In AgentHerd, on your first computer: 牧场 → 添加设备 → 这是第一台. Enter the address and the
+3. In AgentHerd, on your first computer: 营地 → 添加设备 → 这是第一台. Enter the address and the
    password.
 4. Add the other computers with the link AgentHerd shows. They need neither.
 

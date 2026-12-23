@@ -1,4 +1,4 @@
-// 「设备」 on the 牧场: this computer's name, the other devices, removing one and leaving.
+// 「设备」 on the 营地: this computer's name, the other devices, removing one and leaving.
 
 import type { DevicesView, RemoteHost } from "@agentherd/host/api";
 import { Monitor } from "lucide-react";

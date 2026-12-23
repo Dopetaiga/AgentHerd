@@ -1,4 +1,4 @@
-// What the owner does to a task from the app, shared by 任务 and 牧场.
+// What the owner does to a task from the app, shared by 任务 and 营地.
 
 import { call, host, useApp } from "./store";
 

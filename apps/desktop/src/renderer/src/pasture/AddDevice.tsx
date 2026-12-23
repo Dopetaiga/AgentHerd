@@ -1,4 +1,4 @@
-// 「添加设备」 on the 牧场 (ADR 0132): the first computer names a sync server; the server's password
+// 「添加设备」 on the 营地 (ADR 0132): the first computer names a sync server; the server's password
 // makes a link; the other computer is given the link; both show six digits and the owner says on the
 // first whether they are the same.
 
@@ -43,7 +43,7 @@ function LinkToCopy({ link, until }: { link: string; until: number | undefined }
       <ol className="list-decimal space-y-1 pl-5 text-ink text-md">
         <li>复制这个链接，发到另一台设备</li>
         <li>
-          在那台设备上粘贴。电脑：牧场的「添加设备」→「加入已有的设备」；手机：PokeBuddy
+          在那台设备上粘贴。电脑：营地的「添加设备」→「加入已有的设备」；手机：PokeBuddy
           的「设置」→「设备」
         </li>
         <li>回到这里核对数字</li>
@@ -169,7 +169,7 @@ export function AddDevice({ view, onClose }: { view: DevicesView; onClose: () =>
     return wrap(
       <p className="flex items-center gap-2 text-ink text-md">
         <Check size={16} className="shrink-0 text-success-text" />
-        已经和「{done}」连上，牧场里多了一块草地。
+        已经和「{done}」连上，营地里多了一块草地。
       </p>,
       <>
         <Button onClick={() => void again()}>再加一台</Button>
@@ -293,7 +293,7 @@ export function AddDevice({ view, onClose }: { view: DevicesView; onClose: () =>
           if (link.trim() !== "" && !busy) void change((h) => h.joinPairing(link));
         }}
       >
-        <Field label="链接" hint="在已经连上的那台电脑上，点牧场的「添加设备」就能拿到。">
+        <Field label="链接" hint="在已经连上的那台电脑上，点营地的「添加设备」就能拿到。">
           <input
             value={link}
             onChange={(e) => setLink(e.target.value)}

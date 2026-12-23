@@ -1,4 +1,4 @@
-// The animals of the 牧场, drawn as pixels: one letter is one pixel. Each stands for one coding
+// The animals of the 营地, drawn as pixels: one letter is one pixel. Each stands for one coding
 // agent. The drawings are ours; the characters and marks they follow belong to their makers
 // (see NOTICE.md next to this file). Pure data and functions, so they are easy to test.
 

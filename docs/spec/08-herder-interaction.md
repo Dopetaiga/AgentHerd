@@ -283,7 +283,7 @@ closing. The tray menu still opens the conversation without toggling it. If the 
 the shortcut opens the main window
 ([ADR 0080](../adr/0080-pet-shortcuts-and-where-it-floats.md)).
 
-## 8. The 牧场 page
+## 8. The 营地 page
 
 Agreed with the owner on 2026-12-22 (issue #275). It shows at a glance who is at work. It adds a
 view; 任务 stays the place for everything about a task.

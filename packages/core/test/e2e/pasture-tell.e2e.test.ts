@@ -1,4 +1,4 @@
-// E2E-PASTURE-TELL (docs/spec/07-delivery.md): the owner writes to one task from the 牧场. The
+// E2E-PASTURE-TELL (docs/spec/07-delivery.md): the owner writes to one task from the 营地. The
 // agent gets the words unchanged, without the Herder and never as an answer to an approval.
 
 import { mkdtempSync, writeFileSync } from "node:fs";

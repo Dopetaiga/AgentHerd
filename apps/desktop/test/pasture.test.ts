@@ -1,4 +1,4 @@
-// 牧场: which animal stands for which agent, who is shown, where they stand and what they say.
+// 营地: which animal stands for which agent, who is shown, where they stand and what they say.
 
 import { describe, expect, it } from "vitest";
 import {

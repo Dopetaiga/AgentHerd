@@ -4,7 +4,6 @@ import {
   Bot,
   Boxes,
   Brain,
-  Fence,
   FileText,
   Inbox,
   ListTodo,
@@ -13,6 +12,7 @@ import {
   Plug,
   Settings,
   SquareTerminal,
+  Tent,
   WifiOff,
 } from "lucide-react";
 import { lazy, Suspense, useEffect } from "react";
@@ -36,7 +36,7 @@ import { type Page, startStore, useApp } from "./store";
 const DocsPage = lazy(() => import("./pages/DocsPage").then((m) => ({ default: m.DocsPage })));
 
 const NAV: { page: Page; label: string; icon: LucideIcon }[] = [
-  { page: "pasture", label: "牧场", icon: Fence },
+  { page: "pasture", label: "营地", icon: Tent },
   { page: "tasks", label: "任务", icon: ListTodo },
   { page: "herders", label: "主管", icon: Bot },
   { page: "memory", label: "记忆", icon: Brain },
@@ -49,7 +49,7 @@ const NAV: { page: Page; label: string; icon: LucideIcon }[] = [
 ];
 
 const HEADERS: Record<Page, { title: string; hint: string }> = {
-  pasture: { title: "牧场", hint: "主管和 Agent 都在这里，点一只就能说话" },
+  pasture: { title: "营地", hint: "主管和 Agent 都在这里，点一只就能说话" },
   tasks: { title: "任务", hint: "Agent 在做什么，哪些在等你" },
   herders: {
     title: "主管",
@@ -213,7 +213,7 @@ export function App() {
             page === "pasture" ||
             page === "tasks" ||
             page === "connections" ? (
-              // 文档 (ADR 0108), 主管, 信箱, 牧场, 任务, and 应用连接 use the whole card for wide workspaces.
+              // 文档 (ADR 0108), 主管, 信箱, 营地, 任务, and 应用连接 use the whole card for wide workspaces.
               <>
                 <ConnectionBanner />
                 <div className="app-no-drag min-h-0 flex-1">
