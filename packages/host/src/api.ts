@@ -176,6 +176,14 @@ export interface TranscriptView {
   entries: TranscriptEntry[];
   /** Reply text the agent is still writing. */
   live: string;
+  /** A matching key means append the entries and keep only the newest `limit` lines. */
+  cursor?: TranscriptCursor;
+}
+
+export interface TranscriptCursor {
+  key: string;
+  after: number;
+  limit: number;
 }
 
 /**
@@ -1239,7 +1247,7 @@ export interface HostApi {
   status(): HostStatus;
   tasks(): TasksView;
   /** The conversation of one task: prompts, replies and tool calls. */
-  transcript(taskId: string): TranscriptView;
+  transcript(taskId: string, known?: TranscriptCursor): TranscriptView;
   /** The task's outside actions, oldest first (ADR 0115). */
   taskActions(taskId: string): OutsideActionView[];
   /** What the Herder did, newest turn first: at most `limit` turns (default 200). */

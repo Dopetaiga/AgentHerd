@@ -5,7 +5,7 @@
 import { ArrowDown, Check, ChevronRight, Copy, Loader2, Search, Terminal, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { host, type Task, type TranscriptView, useApp } from "../store";
-import { isRealProject } from "../tasks";
+import { isRealProject, mergeTranscript } from "../tasks";
 import { hhmm, STAGE_LABEL } from "./labels";
 import { Markdown } from "./Markdown";
 import { Modal } from "./Modal";
@@ -375,15 +375,22 @@ export function TaskTranscriptBody({
     setShowJumpBottom(false);
 
     let stopped = false;
+    let loading = false;
+    let current: TranscriptView | undefined;
     const load = async () => {
+      if (loading) return;
+      loading = true;
       try {
-        const next = await host().transcript(task.id);
+        const next = await host().transcript(task.id, current?.cursor);
         if (!stopped) {
-          setView(next);
+          current = mergeTranscript(current, next);
+          setView(current);
           setFailed(false);
         }
       } catch {
         if (!stopped) setFailed(true);
+      } finally {
+        loading = false;
       }
     };
     void load();

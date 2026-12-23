@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -105,6 +105,8 @@ export class Store {
   private readonly db: HerdDb;
   private readonly log: ChangeLog | undefined;
   private readonly secrets: Record<string, string> | undefined;
+  private readonly transcriptEpoch = randomUUID();
+  private readonly toolRevisions = new Map<string, number>();
   /** The Herder's long-term memory (ADR 0038). */
   readonly memory: MemoryStore;
   /** The Herder's conversation and context (ADR 0095). */
@@ -402,18 +404,27 @@ export class Store {
 
   /** Sets the status of a tool call already in the conversation. */
   setToolStatus(taskId: string, toolCallId: string, status: string): void {
-    this.db
-      .prepare("UPDATE transcript SET status = ? WHERE task_id = ? AND tool_call_id = ?")
-      .run(status, taskId, toolCallId);
+    const result = this.db
+      .prepare(
+        "UPDATE transcript SET status = ? WHERE task_id = ? AND tool_call_id = ? AND status IS NOT ?",
+      )
+      .run(status, taskId, toolCallId, status);
+    if (result.changes) this.toolRevisions.set(taskId, (this.toolRevisions.get(taskId) ?? 0) + 1);
   }
 
-  /** The last {@link TRANSCRIPT_MAX_ENTRIES} lines of a task's conversation, oldest first. */
-  transcript(taskId: string): TranscriptEntry[] {
+  /** Appends keep the key. In-place edits, other database writers and reopening invalidate it. */
+  transcriptKey(taskId: string): string {
+    const version = this.db.prepare("PRAGMA data_version").get()?.data_version;
+    return `${this.transcriptEpoch}:${version}:${this.toolRevisions.get(taskId) ?? 0}:${taskId}`;
+  }
+
+  /** Up to the last {@link TRANSCRIPT_MAX_ENTRIES} lines after an entry, oldest first. */
+  transcript(taskId: string, after = 0): TranscriptEntry[] {
     const rows = this.db
       .prepare(
-        "SELECT id, at, role, text, status FROM transcript WHERE task_id = ? ORDER BY id DESC LIMIT ?",
+        "SELECT id, at, role, text, status FROM transcript WHERE task_id = ? AND id > ? ORDER BY id DESC LIMIT ?",
       )
-      .all(taskId, TRANSCRIPT_MAX_ENTRIES);
+      .all(taskId, after, TRANSCRIPT_MAX_ENTRIES);
     return rows.reverse().map((r) => {
       const e: TranscriptEntry = {
         id: Number(r.id),

@@ -38,6 +38,7 @@ import {
   type SecretStore,
   Store,
   ToolCatalog,
+  TRANSCRIPT_MAX_ENTRIES,
   UnknownTokenError,
   writeActionChoice,
 } from "@agentherd/core";
@@ -144,6 +145,7 @@ import type {
   SubscriptionView,
   TasksView,
   Tier,
+  TranscriptCursor,
   TranscriptView,
   WatchView,
   WecomView,
@@ -1751,8 +1753,16 @@ export class Host implements HostApi {
     return { tasks, items };
   }
 
-  transcript(taskId: string): TranscriptView {
-    return this.herd?.transcript(taskId) ?? { entries: [], live: "" };
+  transcript(taskId: string, known?: TranscriptCursor): TranscriptView {
+    if (!this.herd) return { entries: [], live: "" };
+    const key = this.herd.store.transcriptKey(taskId);
+    const after =
+      known?.key === key && Number.isSafeInteger(known.after) && known.after >= 0 ? known.after : 0;
+    const view = this.herd.transcript(taskId, after);
+    return {
+      ...view,
+      cursor: { key, after: view.entries.at(-1)?.id ?? after, limit: TRANSCRIPT_MAX_ENTRIES },
+    };
   }
 
   taskActions(taskId: string): OutsideActionView[] {

@@ -387,6 +387,21 @@ describe("Store (transcript)", () => {
     ]);
   });
 
+  it("invalidates a cursor when another connection updates a tool in place", () => {
+    const dbPath = join(mkdtempSync(join(tmpdir(), "agentherd-core-")), "herd.db");
+    const reader = Store.open(dbPath);
+    const writer = Store.open(dbPath);
+    try {
+      writer.addTranscript("t", "tool", "build", { id: "tool" });
+      const key = reader.transcriptKey("t");
+      writer.setToolStatus("t", "tool", "failed");
+      expect(reader.transcriptKey("t")).not.toBe(key);
+    } finally {
+      writer.close();
+      reader.close();
+    }
+  });
+
   it("adds the transcript table to a version-2 database", () => {
     const dir = mkdtempSync(join(tmpdir(), "agentherd-core-"));
     const dbPath = join(dir, "herd.db");
