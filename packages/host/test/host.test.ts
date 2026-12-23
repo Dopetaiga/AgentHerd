@@ -1320,6 +1320,50 @@ describe("Host", () => {
     expect(newest.total).toBe(2);
   });
 
+  it("reads the last complete turns at their original positions after a rewrite", async () => {
+    const t = makeHost(true);
+    await t.host.start();
+    const { store } = (t.host as unknown as { herd: Herd }).herd;
+    const opening = {
+      role: "user",
+      content: [
+        { type: "text", text: "[Start of " },
+        { type: "text", text: "the conversation with the owner.]" },
+      ],
+    };
+    store.writeHerderLog(0, [
+      opening,
+      // The round title alone would mistake this real prompt for a marker.
+      { role: "user", content: "[Now: x]\n[Start of the conversation]?" },
+      { role: "assistant", content: "done" },
+      { role: "user", content: "latest", timestamp: 10_000 },
+      { role: "assistant", content: [{ type: "toolCall", id: "a", name: "session_list" }] },
+      { role: "toolResult", toolCallId: "a", isError: true, content: "failed" },
+      { role: "assistant", content: "retry" },
+    ]);
+    store.audit("herder.error", { message: "earlier" }, new Date(1_000).toISOString());
+    const log = vi.spyOn(store.herder, "log");
+    const latest = t.host.herderActivity(1);
+    expect(log).toHaveBeenCalledWith(3);
+    expect(latest).toMatchObject({
+      total: 2,
+      incidents: [],
+      turns: [
+        {
+          seq: 3,
+          text: "latest",
+          reply: "retry",
+          steps: [{ tool: "session_list", result: "failed", error: true }],
+        },
+      ],
+    });
+    store.writeHerderLog(3, [opening]);
+    expect(t.host.herderActivity(1)).toMatchObject({
+      total: 1,
+      turns: [{ seq: 1, text: "[Start of the conversation]?", reply: "done" }],
+    });
+  });
+
   it("builds the 上下文 tab from herd.db and answers 'unchanged' until something is written (ADR 0095)", async () => {
     const t = makeHost(true);
     expect(() => t.host.herderContext()).toThrow(/not running/);

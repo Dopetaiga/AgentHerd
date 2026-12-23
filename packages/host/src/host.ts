@@ -1769,8 +1769,8 @@ export class Host implements HostApi {
   herderActivity(limit = HERDER_ACTIVITY_TURNS): HerderActivityView {
     const store = this.herd?.store;
     if (store === undefined) return { turns: [], incidents: [], total: 0 };
-    const all = activityTurns(store.herderLog());
-    const turns = all.slice(-Math.max(1, limit)).reverse();
+    const { messages, from, total } = store.herder.activityLog(limit);
+    const turns = activityTurns(messages, from).reverse();
     // Incidents since the oldest turn shown; tool calls are already in the turns.
     const since = turns.at(-1)?.at ?? "";
     const incidents = store
@@ -1778,7 +1778,7 @@ export class Host implements HostApi {
       .filter((r) => !HERDER_ROUTINE.has(r.kind) && r.at >= since)
       .reverse()
       .map((r) => ({ at: r.at, kind: r.kind, data: r.data }));
-    return { turns, incidents, total: all.length };
+    return { turns, incidents, total };
   }
 
   herderContext(known?: string): HerderContextView | HerderContextSame {

@@ -59,11 +59,18 @@ function pieces(content: unknown): Piece[] {
   return Array.isArray(content) ? (content as Piece[]) : [];
 }
 
-function textOf(content: unknown): string {
+function textOf(content: unknown, separator = "\n"): string {
   return pieces(content)
     .filter((p) => p.type === "text")
     .map((p) => p.text ?? "")
-    .join("\n");
+    .join(separator);
+}
+
+export const HERDER_OPENING_PREFIX = "[Start of the conversation";
+
+/** The action trail reads adjacent text blocks as one prompt. */
+export function isHerderOpening(content: unknown): boolean {
+  return textOf(content, "").startsWith(HERDER_OPENING_PREFIX);
 }
 
 function oneLine(text: string): string {

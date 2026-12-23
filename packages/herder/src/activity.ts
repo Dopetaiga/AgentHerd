@@ -2,6 +2,7 @@
 // ADR 0045) read back as turns, each with what started it, every tool it called and what it said.
 // Nothing new is recorded for this; the conversation already holds all of it.
 
+import { isHerderOpening } from "@agentherd/core";
 import { withoutContextMarks } from "./context.ts";
 import { OWNER_LABEL, quietReply } from "./prompt.ts";
 
@@ -181,14 +182,14 @@ function readPrompt(raw: string): Omit<ActivityTurn, "at" | "steps" | "reply" | 
  * summaries are only in what the model is shown, not in the log.
  */
 function startsTurn(m: LogMessage): boolean {
-  return m.role === "user" && !textOf(m.content).startsWith("[Start of the conversation");
+  return m.role === "user" && !isHerderOpening(m.content);
 }
 
 /**
  * The Herder's turns, oldest first, read from its saved conversation. Tool calls are matched to
  * their answers; context tools (fold, search) are steps like any other.
  */
-export function activityTurns(log: readonly unknown[]): ActivityTurn[] {
+export function activityTurns(log: readonly unknown[], from = 0): ActivityTurn[] {
   const turns: ActivityTurn[] = [];
   let turn: ActivityTurn | undefined;
   const pending = new Map<string, ActivityStep>();
@@ -198,7 +199,7 @@ export function activityTurns(log: readonly unknown[]): ActivityTurn[] {
     if (startsTurn(m)) {
       turn = {
         ...readPrompt(textOf(m.content)),
-        seq,
+        seq: from + seq,
         at: iso(m.timestamp),
         steps: [],
         reply: "",
