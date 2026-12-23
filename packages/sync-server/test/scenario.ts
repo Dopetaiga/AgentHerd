@@ -343,6 +343,36 @@ export function scenario(name: string, start: () => Promise<TestHost>): void {
         expect((await c.next("message")).body).toBe("d2VsY29tZQ");
       });
 
+      it("ends when the new device goes, and the opener is told", async () => {
+        const { herd, connections } = await makeHerd(1);
+        const [a] = connections as [Connection];
+        const pairing = await a.open(PASSWORD);
+        const device = await TestDevice.make();
+        const c = await Connection.open(host.address(), herd);
+        c.send({ t: "pair", pairing, body: "YQ" });
+        await a.next("pair");
+        await c.close();
+        expect(await a.next("refused")).toMatchObject({ why: "pairing-over", id: pairing });
+        // Its owner said yes at the same moment.
+        a.send({ t: "add", device: device.id, key: device.key, pairing });
+        expect(await a.next("refused")).toMatchObject({ why: "pairing-over", id: device.id });
+        expect(await a.left("added")).toEqual([]);
+      });
+
+      it("adds nobody who was cut off by a restart of the server", async () => {
+        const { herd, devices, connections, back } = await makeHerd(1);
+        const [a] = connections as [Connection];
+        const pairing = await a.open(PASSWORD);
+        const c = await Connection.open(host.address(), herd);
+        c.send({ t: "pair", pairing, body: "YQ" });
+        await a.next("pair");
+        await host.restart();
+        const { connection: again } = await back(devices[0] as TestDevice);
+        const device = await TestDevice.make();
+        again.send({ t: "add", device: device.id, key: device.key, pairing });
+        expect((await again.next("refused")).why).toBe("pairing-over");
+      });
+
       it("ends when the owner says no, after 10 minutes, or when the opener is gone", async () => {
         const { herd, devices, connections, back } = await makeHerd(1);
         const [a] = connections as [Connection];

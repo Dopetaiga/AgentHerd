@@ -92,6 +92,8 @@ export type PairingProblem =
   | "disconnected"
   | "over"
   | "opener-off"
+  /** The new device cancelled or lost its connection before it was let in. */
+  | "other-left"
   | "bad-answer"
   | "too-many-devices"
   | "too-late"
@@ -746,6 +748,10 @@ export class Devices {
       return;
     }
     const p = this.#pairing;
+    if (p?.role === "first" && p.view.step !== "failed" && p.side.link.pairing === f.id) {
+      this.#failPairing("other-left");
+      return;
+    }
     if (p?.role === "first" && p.view.step === "joining" && p.device === f.id) {
       this.#failPairing(f.why === "too-many-devices" ? "too-many-devices" : "over");
       return;
