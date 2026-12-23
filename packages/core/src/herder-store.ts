@@ -4,7 +4,7 @@
 
 import type { DatabaseSync } from "node:sqlite";
 import { type HerdDb, herdDb } from "./change-log.ts";
-import { herderMessageFacts } from "./herder-log.ts";
+import { HERDER_OPENING_PREFIX, herderMessageFacts, isHerderOpening } from "./herder-log.ts";
 import type {
   HerderContextParts,
   HerderEventRecord,
@@ -66,12 +66,39 @@ export class HerderStore {
     this.now = now;
   }
 
-  /** The whole conversation as the model saw it, oldest first. */
-  log(): unknown[] {
+  /** The conversation from a message on, oldest first. */
+  log(from = 0): unknown[] {
     return this.db
-      .prepare("SELECT message_json FROM herder_messages ORDER BY seq")
-      .all()
+      .prepare("SELECT message_json FROM herder_messages WHERE seq >= ? ORDER BY seq")
+      .all(from)
       .map((row) => JSON.parse(row.message_json as string) as unknown);
+  }
+
+  /** Locate the newest turns from the round metadata before reading their messages. */
+  activityLog(limit: number) {
+    const count = this.db.prepare("SELECT COUNT(*) AS n FROM herder_rounds").get();
+    // A saved opening marker is a user round but not a turn. Check its original content:
+    // a title can be trimmed, or cut short when the marker spans text blocks.
+    const candidates = this.db
+      .prepare(
+        `SELECT r.seq, m.message_json FROM herder_rounds r JOIN herder_messages m ON m.seq = r.seq
+         WHERE r.kind = 'other' AND (instr(r.title, ?) = 1 OR instr(?, r.title) = 1)`,
+      )
+      .all(HERDER_OPENING_PREFIX, HERDER_OPENING_PREFIX);
+    const skipped = new Set<number>();
+    for (const row of candidates) {
+      const prompt = JSON.parse(String(row.message_json)) as { content?: unknown };
+      if (isHerderOpening(prompt.content)) skipped.add(Number(row.seq));
+    }
+    const total = Number(count?.n) - skipped.size;
+    if (total === 0) return { total, from: 0, messages: [] };
+    const size = Math.min(total, Math.max(1, Math.trunc(limit)));
+    const rounds = this.db
+      .prepare("SELECT seq FROM herder_rounds ORDER BY seq DESC LIMIT ?")
+      .all(size + skipped.size)
+      .filter((r) => !skipped.has(Number(r.seq)));
+    const from = Number(rounds[size - 1]?.seq);
+    return { total, from, messages: this.log(from) };
   }
 
   /**

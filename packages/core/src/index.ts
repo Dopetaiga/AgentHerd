@@ -46,6 +46,7 @@ export {
   type HerderMessageKind,
   type HerderRoundKind,
   herderMessageFacts,
+  isHerderOpening,
   roundOf,
 } from "./herder-log.ts";
 export type {
