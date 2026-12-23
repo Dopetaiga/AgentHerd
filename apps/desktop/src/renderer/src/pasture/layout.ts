@@ -103,10 +103,20 @@ export function shownTasks(
   };
 }
 
-/** Gives each task a place. One that has a place keeps it; a new one takes the first free place. */
+/** Whether an animal at a place would cover one at `spot` (in parts of the meadow's radii). */
+const covers = (at: { x: number; y: number }, spot: { x: number; y: number }): boolean =>
+  Math.abs(at.x - LAND.x - spot.x * LAND.rx) < 90 &&
+  Math.abs(at.y - LAND.y - spot.y * LAND.ry) < 70;
+
+/**
+ * Gives each task a place. One that has a place keeps it; a new one takes the first free place,
+ * if possible one where nobody was dragged to.
+ * @param dragged Where the dragged animals stand, in parts of the meadow's radii.
+ */
 export function keepSlots(
   before: ReadonlyMap<string, number>,
   ids: readonly string[],
+  dragged: readonly { x: number; y: number }[] = [],
 ): Map<string, number> {
   const kept = new Map<string, number>();
   for (const id of ids) {
@@ -116,7 +126,8 @@ export function keepSlots(
   const taken = new Set(kept.values());
   for (const id of ids) {
     if (kept.has(id)) continue;
-    const free = SLOTS.findIndex((_, i) => !taken.has(i));
+    const clear = SLOTS.findIndex((at, i) => !taken.has(i) && !dragged.some((d) => covers(at, d)));
+    const free = clear === -1 ? SLOTS.findIndex((_, i) => !taken.has(i)) : clear;
     if (free === -1) break;
     taken.add(free);
     kept.set(id, free);

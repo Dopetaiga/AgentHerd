@@ -10,6 +10,7 @@ import { AddDevice } from "../pasture/AddDevice";
 import { DevicesDialog } from "../pasture/DevicesDialog";
 import { keepSlots, recentRows, shownTasks } from "../pasture/layout";
 import { deviceKey, HERDER, PastureMap } from "../pasture/PastureMap";
+import { readSpots, SPOTS_KEY, type Spot, withSpot, writeSpots } from "../pasture/spots";
 import { DeviceTalk, HerderTalk, RecentList, TaskTalk } from "../pasture/TalkBox";
 import "../pasture/pasture.css";
 import { thinkingOf } from "../pet/sprite";
@@ -55,14 +56,23 @@ export function PasturePage() {
   const { shown, hidden } = useMemo(() => shownTasks(tasks, items), [tasks, items]);
   const rows = useMemo(() => recentRows(tasks, items, RECENT_MAX), [tasks, items]);
 
+  // Where the owner dragged them; only on this computer.
+  const [spots, setSpots] = useState(() => readSpots(localStorage.getItem(SPOTS_KEY)));
+  const move = (id: string, spot: Spot): void => {
+    const next = withSpot(spots, id, spot);
+    setSpots(next);
+    localStorage.setItem(SPOTS_KEY, writeSpots(next));
+  };
+
   const places = useRef<ReadonlyMap<string, number>>(new Map());
   const slots = useMemo(
     () =>
       keepSlots(
         places.current,
         shown.map((t) => t.id),
+        [HERDER, ...shown.map((t) => t.id)].flatMap((id) => spots.get(id) ?? []),
       ),
-    [shown],
+    [shown, spots],
   );
   useEffect(() => {
     places.current = slots;
@@ -130,6 +140,8 @@ export function PasturePage() {
           reached={link?.state === "online"}
           chosen={talking}
           onChoose={setChosen}
+          spots={spots}
+          onMove={move}
         />
       </div>
       <section aria-label="对话框" className="pasture-box mx-1 h-[224px] shrink-0">

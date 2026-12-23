@@ -310,6 +310,10 @@ view; 任务 stays the place for everything about a task.
 - Up to nine tasks stand there: those that wait for the owner, the working, the stuck, then those
   ended in the last 12 hours. The line under the title counts the live tasks without a place and
   the requests that belong to no task. An animal keeps its place while it is there.
+- The owner can drag the Herder and every animal to another place on its own meadow (issue #305).
+  It stays there, also after a restart; beside the meadow it stops at the edge. A new task does not
+  take a place where one was dragged to while another place is free. The places are kept on this
+  computer only and change nothing about the tasks.
 - A working animal jumps, one that waits has a yellow bubble, a stuck or failed one is dim and
   still. With `prefers-reduced-motion` nothing moves.
 - Nobody chosen: the box lists the latest tasks, the waiting ones first. A request can be answered
