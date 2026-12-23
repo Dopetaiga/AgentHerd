@@ -27,6 +27,7 @@ export function MailboxSourceBanner({
   const Icon = KIND_ICONS[source.kind];
   const st = sourceState(source);
   const act = actText(source);
+  const reminder = source.health?.reminder;
   const failing = !source.paused && source.fails > 0 && source.lastError !== undefined;
   const longNote = source.note.length > 84;
 
@@ -71,7 +72,9 @@ export function MailboxSourceBanner({
         <div className="flex shrink-0 items-center gap-1.5">
           {confirmDelete ? (
             <>
-              <span className="text-ink-muted text-xs">连同信件一起删？</span>
+              <span className="text-ink-muted text-xs">
+                将删除信件和待处理事项，已发送的提醒无法撤回。
+              </span>
               <Button
                 variant="danger"
                 size="sm"
@@ -132,6 +135,98 @@ export function MailboxSourceBanner({
         </div>
       </div>
 
+      {reminder && (
+        <div className="mt-2 text-sm text-ink-muted">
+          最近催办 · {whenText(reminder.at)} ·{" "}
+          {
+            {
+              queued: "等待发送",
+              sending: "发送中",
+              retry: "正在重试",
+              accepted: "渠道已接收",
+              uncertain: "结果未知",
+              failed: "未送达",
+              cancelled: "已取消",
+            }[reminder.status]
+          }
+          {(reminder.status === "failed" || reminder.status === "uncertain") && (
+            <details>
+              <summary className="cursor-pointer text-accent-text">重发催办</summary>
+              <p>将重新检查是否仍需回复。渠道可能已收到原消息。</p>
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() =>
+                  void run(() => call((h) => h.mailboxSet(source.id, { resend: reminder.id })))
+                }
+              >
+                确认重发
+              </Button>
+            </details>
+          )}
+        </div>
+      )}
+      {source.health && (
+        <details className="mt-2 text-xs text-ink-muted">
+          <summary className="cursor-pointer">
+            检查记录与版本 ·{" "}
+            {source.health.verifiedAt
+              ? `最近核实 ${whenText(source.health.verifiedAt)}`
+              : "暂无核实记录"}
+            {source.health.retryAt ? ` · 下次重试 ${whenText(source.health.retryAt)}` : ""}
+          </summary>
+          <div className="mt-2 max-h-48 space-y-1 overflow-y-auto rounded-lg bg-inset p-3">
+            {source.health.needsApproval && (
+              <p>启用后请在桌面宠物或飞书确认访问范围。暂停会撤销执行授权。</p>
+            )}
+            {source.health.completeAt && <p>上次完整检查 {whenText(source.health.completeAt)}</p>}
+            {source.health.gapSince && (
+              <p>
+                可能漏看 {whenText(source.health.gapSince)} 至{" "}
+                {source.health.recoveredAt ? whenText(source.health.recoveredAt) : "现在"}
+              </p>
+            )}
+            {source.health.runs.map((r, i) => (
+              <div key={r.at + String(i)}>
+                {whenText(r.at)} ·{" "}
+                {
+                  {
+                    skipped: "跳过",
+                    verified: "已核实",
+                    partial: "部分完成",
+                    failed: "失败",
+                    unverified: "内容未核实",
+                  }[r.result]
+                }{" "}
+                · {r.durationMs} ms · 新增 {r.count} 封 {r.error}
+              </div>
+            ))}
+            {source.health.revisions.map((v) => (
+              <details key={v.at}>
+                <summary className="cursor-pointer">变更前 · {whenText(v.at)}</summary>
+                <p className="break-all">
+                  当前 · {JSON.stringify(source.config)} · {source.everyMinutes} 分钟
+                </p>
+                <p className="break-all">
+                  之前 · {JSON.stringify(v.config)} · {v.everyMinutes} 分钟
+                </p>
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(
+                      () => call((h) => h.mailboxSet(source.id, { rollback: v.at })),
+                      "已恢复之前的配置",
+                    )
+                  }
+                >
+                  {source.kind === "script" ? "恢复并暂停，重新授权" : "恢复这个配置"}
+                </Button>
+              </details>
+            ))}
+          </div>
+        </details>
+      )}
       {source.note !== "" && (
         <div className="mt-2.5 rounded-lg border border-line bg-inset px-3 py-2 text-ink text-xs leading-relaxed">
           <span className="font-medium text-ink-muted">给主管的话：</span>
@@ -154,7 +249,9 @@ export function MailboxSourceBanner({
         <div className="mt-2 flex items-start justify-between gap-3 rounded-lg bg-danger-soft px-3 py-2 text-danger-text text-xs">
           <div className="flex min-w-0 items-start gap-2">
             <AlertTriangle size={13} className="mt-0.5 shrink-0" />
-            <span className="selectable min-w-0 break-all">{source.lastError}</span>
+            <span className="selectable min-w-0 break-all">
+              {source.lastError} {source.health?.hint}
+            </span>
           </div>
           <Button
             size="sm"

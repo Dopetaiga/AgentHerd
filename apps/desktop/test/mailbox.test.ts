@@ -60,16 +60,33 @@ describe("the 信箱 page (ADR 0099)", () => {
     expect(sourceLine({ ...prices, lastRunAt: undefined }, now)).toBe("每 2 小时 · 还没来过信");
   });
 
+  it("separates unverified reads, pending retries and channel acceptance", () => {
+    const l = view.letters[0];
+    if (!l) throw new Error("missing letter");
+    const base = { ...l, fate: "now" as const };
+    expect(fateOf(base).label).toBe("无回执记录");
+    expect(
+      fateOf({ ...base, delivery: { channel: "feishu", at: l.at, status: "retry" } }).label,
+    ).toBe("正在重试");
+    expect(
+      fateOf({ ...base, delivery: { channel: "feishu", at: l.at, status: "accepted" } }).label,
+    ).toBe("飞书已接收");
+    expect(sourceState({ ...prices, started: true, paused: false, fails: 0 }).label).toBe(
+      "命令已执行，内容未核实",
+    );
+    expect(actText({ act: "notify", trials: 0 })).toBe("直接提醒");
+  });
+
   it("shows what became of each letter and filters by it", () => {
     const fates = view.letters.map((l) => fateOf(l).label);
     expect(fates).toEqual([
-      "告诉你了",
-      "告诉你了",
+      "无回执记录",
+      "无回执记录",
       "等主管看",
       "留到汇总",
-      "告诉你了",
+      "无回执记录",
       "留到汇总",
-      "已汇总",
+      "无回执记录",
       "记下了",
       "记下了",
     ]);

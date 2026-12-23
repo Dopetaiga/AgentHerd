@@ -1,6 +1,7 @@
 // How the host looks at mailbox sources, and the 信箱 page through the host (ADR 0099).
 
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FakeChannel } from "@agentherd/channel-fake";
@@ -21,6 +22,84 @@ import {
   withWords,
   workLetters,
 } from "../src/mailbox-sources.ts";
+
+describe("host-verified mailbox readers (#282)", () => {
+  const source: MailboxSource = {
+    id: "id",
+    kind: "script",
+    config: {},
+    note: "",
+    name: "registration",
+    by: "owner",
+    act: "notify",
+    paused: false,
+    createdAt: "",
+    started: true,
+    trials: 0,
+    letters: 0,
+    fails: 0,
+    everyMinutes: 10,
+  };
+  const check = mailboxCheck({ gh: fakeGh(), home: tmpdir() });
+  it("reports an outage, login page, missing field and ambiguous match instead of accepting old data", async () => {
+    let status = 200;
+    let html = "<main>周五上午九点开放报名</main>";
+    const server = createServer((_req, res) => {
+      res.writeHead(status, { "content-type": "text/html", "retry-after": "120" });
+      res.end(html);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const addr = server.address();
+      if (!addr || typeof addr === "string") throw new Error("missing address");
+      const page = {
+        ...source,
+        config: { reader: "page", url: `http://127.0.0.1:${addr.port}/`, match: "开放报名" },
+      };
+      const first = await check(page, undefined);
+      expect(first.state).toEqual({ value: "周五上午九点开放报名" });
+      status = 503;
+      await expect(check(page, first.state)).rejects.toMatchObject({ retryMs: 120000 });
+      status = 200;
+      html = "<input type=password>开放报名";
+      await expect(check(page, first.state)).rejects.toThrow(/Sign in/);
+      html = "<p>Closed</p>";
+      await expect(check(page, first.state)).rejects.toThrow(/found 0/);
+      html = "<p>A开放报名</p><p>B开放报名</p>";
+      await expect(check(page, first.state)).rejects.toThrow(/found 2/);
+      html = "<main>周五下午三点开放报名</main>";
+      const next = await check(page, first.state);
+      expect(next.letters[0]?.body).toBe("周五上午九点开放报名 → 周五下午三点开放报名");
+      expect((await check(page, next.state)).letters).toEqual([]);
+    } finally {
+      server.close();
+    }
+  });
+  it("reads free space and file names without invoking a command", async () => {
+    const cwd = realpathSync(mkdtempSync(join(tmpdir(), "mailbox-files-")));
+    const disk = { ...source, config: { reader: "disk", cwd, belowGB: 999999999 } };
+    const low = await check(disk, { low: false });
+    expect(low.letters).toHaveLength(1);
+    expect((await check(disk, low.state)).letters).toEqual([]);
+    const files = { ...source, config: { reader: "files", cwd, match: ".pdf" } };
+    writeFileSync(join(cwd, "old.pdf"), "");
+    const first = await check(files, undefined);
+    writeFileSync(join(cwd, "new.txt"), "");
+    writeFileSync(join(cwd, "新增 文件.PDF"), "");
+    const next = await check(files, first.state);
+    expect(next.letters.map((l) => l.title)).toEqual(["新增 文件.PDF"]);
+    expect((await check(files, next.state)).letters).toEqual([]);
+  });
+  it("caps process output and time", async () => {
+    const opts = { cwd: tmpdir(), timeoutMs: 5000, env: process.env };
+    await expect(
+      runScript('node -e "process.stdout.write(String(1).repeat(1100000))"', "", opts),
+    ).rejects.toThrow(/more than 1 MB/);
+    await expect(
+      runScript('node -e "setTimeout(()=>{},5000)"', "", { ...opts, timeoutMs: 250 }),
+    ).rejects.toThrow(/ran longer/);
+  });
+});
 
 const issues = [
   {
@@ -599,6 +678,67 @@ afterEach(async () => {
 });
 
 describe("the 信箱 page through the host (ADR 0099)", () => {
+  it("requires separate owner taps for preview and recurring checks, then sends a change without a model", async () => {
+    const home = mkdtempSync(join(tmpdir(), "mailbox-owner-"));
+    writeConfig(home, { channel: { channelId: "fake", ownerId: "owner", data: {} } });
+    const channel = new FakeChannel();
+    let page = "周五上午九点开放报名";
+    let reads = 0;
+    const host = new Host({
+      home,
+      userHome: home,
+      secrets: memorySecrets(),
+      env: {},
+      profiles: () => [],
+      createChannel: () => channel,
+      fetch: async () => {
+        reads++;
+        return new Response(`<main>${page}</main>`);
+      },
+    });
+    cleanups.push(() => host.stop());
+    await host.start();
+    const draft = {
+      kind: "script" as const,
+      reader: "page" as const,
+      url: "https://example.org/",
+      match: "开放报名",
+      name: "registration",
+      act: "notify" as const,
+    };
+    const preview = host.mailboxTry(draft);
+    await new Promise((r) => setImmediate(r));
+    const once = channel.messages.at(-1)?.view;
+    if (once?.kind !== "ask") throw new Error("expected preview consent");
+    await channel.tap(once.askId, "approve", "not-owner");
+    expect(reads).toBe(0);
+    await channel.tap(once.askId, "approve");
+    expect((await preview)[0]?.body).toEqual(page);
+    expect(host.mailbox().sources).toEqual([]);
+    const added = await host.mailboxAdd(draft);
+    const s = added.sources[0];
+    if (!s) throw new Error("source missing");
+    await new Promise((r) => setImmediate(r));
+    const recurring = channel.messages.at(-1)?.view;
+    if (recurring?.kind !== "ask") throw new Error("expected recurring consent");
+    expect(recurring.askId).not.toBe(once.askId);
+    expect(reads).toBe(1);
+    await channel.tap(recurring.askId, "approve");
+    await host.mailboxRun(s.id);
+    expect(host.mailbox().letters).toEqual([]);
+    page = "周五下午三点开放报名";
+    const result = await host.mailboxRun(s.id);
+    expect(result.letters).toMatchObject([
+      { fate: "now", delivery: { channel: "fake", status: "accepted" } },
+    ]);
+    expect(channel.messages.at(-1)?.view).toMatchObject({
+      kind: "text",
+      text: expect.stringContaining("周五上午九点开放报名 → 周五下午三点开放报名"),
+    });
+    const count = channel.messages.length;
+    await host.mailboxRun(s.id);
+    expect(channel.messages).toHaveLength(count);
+  });
   it("adds a source, remembers what is there, and shows only what came later", async () => {
     const home = mkdtempSync(join(tmpdir(), "ah-"));
     writeConfig(home, { channel: { channelId: "fake", ownerId: "owner", data: {} } });

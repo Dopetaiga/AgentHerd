@@ -23,7 +23,7 @@ export const KIND_LABELS: Record<MailboxKind, string> = {
   social: "小红书/知乎",
   rss: "RSS 订阅",
   hn: "Hacker News",
-  script: "自己的脚本",
+  script: "自定义检查",
   timer: "定时",
 };
 
@@ -34,7 +34,7 @@ export const KIND_HINTS: Record<MailboxKind, string> = {
   social: "你账号下的新评论和 @；要先在「应用连接」里登录",
   rss: "博客、新闻站的 RSS 或 Atom 订阅",
   hn: "Hacker News 上带这些词的新帖子",
-  script: "任何语言的命令：读进上次留下的状态，打印新信件和新状态",
+  script: "检查网页、目录、磁盘空间，或执行自定义命令",
   timer: "到点主管照你写的话去做，比如每天早上看看有没有新 issue",
 };
 
@@ -54,6 +54,7 @@ export const PLATFORM_LABELS: Record<string, string> = { xiaohongshu: "小红书
 /** What happens to a new letter, as the owner picks it. */
 export const ACT_CHOICES: readonly { value: MailboxActChoice; label: string; hint: string }[] = [
   { value: "sort", label: "主管看着办", hint: "要紧的马上告诉你，别的留到早上汇总或只记下" },
+  { value: "notify", label: "直接提醒", hint: "每次命中都按原文提醒。无需模型，不开任务" },
   { value: "offer", label: "每封都问我", hint: "每件新的都发给你，点「开任务」才开" },
   { value: "auto", label: "直接开任务", hint: "先试跑：前几件只问你、主管说它本来会怎么做" },
 ];
@@ -65,6 +66,7 @@ export function actChoice(act: MailboxAct): MailboxActChoice {
 
 /** 「每封都问你」「试跑中 · 已经 2 件」「直接开任务」; nothing for the default. */
 export function actText(s: Pick<MailboxSource, "act" | "trials">): string | undefined {
+  if (s.act === "notify") return "直接提醒";
   if (s.act === "offer") return "每封都问你";
   if (s.act === "trial") return s.trials === 0 ? "试跑中" : `试跑中 · 已经 ${s.trials} 件`;
   if (s.act === "auto") return "直接开任务";
@@ -139,6 +141,9 @@ export function whatText(s: MailboxSource): string {
     const points = typeof c.points === "number" && c.points > 0 ? `，${c.points} 分以上` : "";
     return `「${String(c.words ?? "")}」${points}`;
   }
+  if (s.kind === "script" && c.reader === "page") return `${c.url} · ${c.match}`;
+  if (s.kind === "script" && c.reader === "files") return `${c.cwd} · ${c.match || "全部文件"}`;
+  if (s.kind === "script" && c.reader === "disk") return `${c.cwd} · 低于 ${c.belowGB} GB`;
   if (s.kind === "script") return String(c.command ?? "");
   return s.note;
 }
@@ -149,10 +154,18 @@ export interface SourceState {
 }
 
 export function sourceState(s: MailboxSource): SourceState {
+  if (s.health?.needsApproval)
+    return { label: s.paused ? "待授权 · 已暂停" : "等待确认", tone: "amber" };
   if (s.paused) return { label: "停着", tone: "gray" };
   if (s.lastError !== undefined && s.fails > 0) {
     return { label: s.fails >= 3 ? `连着 ${s.fails} 次没取到` : "上次没取到", tone: "red" };
   }
+  if (s.health?.overdue) return { label: "检查逾期", tone: "amber" };
+  const result = s.health?.runs[0]?.result;
+  if (result === "skipped") return { label: "已跳过", tone: "gray" };
+  if (result === "partial") return { label: "补查中", tone: "amber" };
+  if (result === "unverified" || (s.started && s.kind === "script" && !s.config.reader))
+    return { label: "命令已执行，内容未核实", tone: "amber" };
   if (!s.started) return { label: "第一次还没看", tone: "amber" };
   return { label: "正常", tone: "green" };
 }
@@ -176,7 +189,7 @@ export type LetterFilter = "all" | "now" | "digest" | "noted" | "waiting";
 
 export const LETTER_FILTERS: readonly { value: LetterFilter; label: string }[] = [
   { value: "all", label: "全部" },
-  { value: "now", label: "告诉你了" },
+  { value: "now", label: "立即提醒" },
   { value: "digest", label: "留到汇总" },
   { value: "noted", label: "记下了" },
   { value: "waiting", label: "等主管看" },
@@ -189,11 +202,24 @@ export interface FateView {
 
 /** What became of a letter: told now, kept for the morning digest, only noted, or still waiting. */
 export function fateOf(l: MailboxLetterView): FateView {
-  if (l.fate === "now") return { label: "告诉你了", tone: "blue" };
+  if (l.delivery) {
+    const { status, channel } = l.delivery;
+    if (status === "accepted")
+      return {
+        label: `${channel === "app" ? "本机" : channel === "feishu" ? "飞书" : channel}已接收`,
+        tone: "green",
+      };
+    if (status === "failed") return { label: "未送达", tone: "red" };
+    if (status === "uncertain") return { label: "送达结果未知", tone: "amber" };
+    if (status === "cancelled") return { label: "已取消", tone: "gray" };
+    return { label: status === "retry" ? "正在重试" : "发送中", tone: "amber" };
+  }
+  if (l.processing === "review") return { label: "需确认", tone: "amber" };
+  if (l.fate === "now") return { label: l.processing ? "等待发送" : "无回执记录", tone: "gray" };
   if (l.fate === "digest") {
     return l.digestedAt === undefined
       ? { label: "留到汇总", tone: "amber" }
-      : { label: "已汇总", tone: "green" };
+      : { label: "无回执记录", tone: "gray" };
   }
   if (l.fate === "noted") return { label: "记下了", tone: "gray" };
   if (l.sentAt !== undefined) return { label: "主管在看", tone: "amber" };
@@ -255,7 +281,14 @@ export function draftProblem(d: MailboxDraft, view?: MailboxView): string | unde
   if (d.kind === "rss" && !/^https?:\/\/\S+$/.test((d.url ?? "").trim()))
     return "填订阅的地址（http 开头）";
   if (d.kind === "hn" && (d.words ?? "").trim() === "") return "填要搜的词";
-  if (d.kind === "script" && (d.command ?? "").trim() === "") return "填要运行的命令";
+  if (d.kind === "script") {
+    if (d.reader === "page" && (!d.url?.trim() || !d.match?.trim()))
+      return "填网址和能定位到一行的文字";
+    if ((d.reader === "files" || d.reader === "disk") && !d.cwd?.trim()) return "填绝对目录路径";
+    if (d.reader === "disk" && (!Number.isSafeInteger(d.belowGB) || Number(d.belowGB) < 1))
+      return "填正整数 GB";
+    if (!d.reader && !(d.command ?? "").trim()) return "填要运行的命令";
+  }
   if (d.kind === "timer" && (d.note ?? "").trim() === "") return "写下到点要主管做什么";
   const every = view?.every[d.kind];
   if (d.everyMinutes !== undefined && every !== undefined && d.everyMinutes < every.min) {
@@ -266,6 +299,8 @@ export function draftProblem(d: MailboxDraft, view?: MailboxView): string | unde
 
 /** The name a new source starts with, from what was filled in. */
 export function suggestedName(d: MailboxDraft): string {
+  if (d.kind === "script" && d.reader)
+    return d.reader === "disk" ? "磁盘空间" : d.reader === "files" ? "新增文件" : "网页变化";
   if (d.kind === "github") {
     const repo = (d.repo ?? "")
       .trim()
@@ -328,6 +363,10 @@ export function draftOf(s: MailboxSource): MailboxDraft {
     url: text(c.url),
     words,
     points: typeof c.points === "number" ? c.points : undefined,
+    reader:
+      c.reader === "files" || c.reader === "disk" || c.reader === "page" ? c.reader : undefined,
+    belowGB: typeof c.belowGB === "number" ? c.belowGB : undefined,
+    match: text(c.match),
     command: text(c.command),
     cwd: text(c.cwd),
     label: text(c.label),
@@ -352,6 +391,9 @@ const FIELD_KEYS = [
   "words",
   "points",
   "command",
+  "reader",
+  "match",
+  "belowGB",
   "cwd",
   "label",
   "skipBots",
@@ -422,9 +464,9 @@ export type ExtendedLetterFilter =
 
 export const EXTENDED_LETTER_FILTERS: readonly { value: ExtendedLetterFilter; label: string }[] = [
   { value: "all", label: "全部" },
-  { value: "now", label: "告诉你了" },
+  { value: "now", label: "立即提醒" },
   { value: "digest-pending", label: "待汇总" },
-  { value: "digest-done", label: "已汇总" },
+  { value: "digest-done", label: "归入汇总" },
   { value: "noted", label: "记下了" },
   { value: "waiting", label: "等主管看" },
 ];

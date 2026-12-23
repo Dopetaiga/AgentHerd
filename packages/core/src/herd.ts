@@ -42,7 +42,13 @@ import {
   type OwnerImage,
 } from "./herder-port.ts";
 import { Inbox, type OwnerAnswer, type OwnerInputSource } from "./inbox.ts";
-import { type LetterFate, Mailbox, type MailboxPatch, type MailboxSourceInput } from "./mailbox.ts";
+import {
+  type LetterDelivery,
+  type LetterFate,
+  Mailbox,
+  type MailboxPatch,
+  type MailboxSourceInput,
+} from "./mailbox.ts";
 import { type JsonRpcMessage, McpGateway } from "./mcp-gateway.ts";
 import { noticeLevels, setNoticeLevel } from "./notices.ts";
 import { Outbox } from "./outbox.ts";
@@ -348,8 +354,10 @@ export class Herd {
               this.needMailbox().set(id, patch),
             removeMailboxSource: (id: string) => this.mailbox?.remove(id) ?? false,
             tryMailboxSource: (input: MailboxSourceInput) => this.needMailbox().tryOut(input),
-            fileLetters: (items: { id: number; fate: LetterFate; why: string }[]) =>
-              this.needMailbox().file(items),
+            finishLetters: (delivery: LetterDelivery, reply?: string) =>
+              this.needMailbox().finish(delivery, reply),
+            fileLetters: (items: { id: number; fate: LetterFate; why: string }[], claim?: string) =>
+              this.needMailbox().file(items, claim),
           }),
       sources: () => this.ctx.sources.list(),
       checkModel: async (ref) => this.opts.agentModels?.check?.(ref) ?? { ok: true },

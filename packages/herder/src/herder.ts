@@ -594,6 +594,7 @@ export class Herder implements HerderPort {
         notified: false,
         pickedDirs: [],
         filed: new Set<number>(),
+        ...(job.delivery.claim ? { letterClaim: job.delivery.claim } : {}),
       };
       if (!job.recorded) this.host.recordTurn("event", lettersLine(job.delivery));
       prompt = lettersPrompt(job.delivery);
@@ -673,6 +674,8 @@ export class Herder implements HerderPort {
     }
     this.countForReview(prompt, done ? this.lastReply() : "");
     if (!done) {
+      if (job.kind === "letters" && this.held !== job)
+        await this.host.finishLetters?.(job.delivery);
       if (job.kind === "voice") job.done(undefined);
       return;
     }
@@ -708,6 +711,14 @@ export class Herder implements HerderPort {
         this.host.texts.herderFailed("the model wrote broken tool calls"),
         false,
       );
+      return;
+    }
+    if (job.kind === "letters" && job.delivery.claim && this.host.finishLetters) {
+      if (said === raw) this.fileTheRest(job.delivery);
+      const reply = said === raw && !quietReply(text) && text !== "" ? text : undefined;
+      await this.host.finishLetters(job.delivery, reply);
+      if (reply) this.host.recordTurn("herder", reply);
+      this.save();
       return;
     }
     if (job.resumedAt !== undefined && quietReply(text)) {
@@ -762,7 +773,10 @@ export class Herder implements HerderPort {
       .filter((id) => !filed.has(id));
     if (rest.length === 0) return;
     try {
-      this.host.fileLetters(rest.map((id) => ({ id, fate: "noted", why: "主管没有分拣" })));
+      this.host.fileLetters(
+        rest.map((id) => ({ id, fate: "noted", why: "主管没有分拣" })),
+        delivery.claim,
+      );
     } catch (error) {
       this.host.audit("mailbox.file.error", { message: (error as Error).message });
     }

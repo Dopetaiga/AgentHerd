@@ -64,7 +64,7 @@ function setup() {
     streamFn: streamSimple,
     sleep: async () => {},
   });
-  return { herder, rec, faux: registration, filed, sources };
+  return { host, herder, rec, faux: registration, filed, sources };
 }
 
 describe("letters in the Herder (ADR 0099)", () => {
@@ -120,6 +120,26 @@ describe("letters in the Herder (ADR 0099)", () => {
     ]);
     expect(rec.started).toEqual([]);
     expect(rec.turns[0]).toEqual({ role: "event", text: "信箱：codex 2 封" });
+    await herder.stop();
+  });
+
+  it("returns a claimed mailbox reply to core exactly once without a separate chat send", async () => {
+    const { host, herder, rec, faux: f } = setup();
+    const sent: string[] = [];
+    host.finishLetters = async (d, text) => {
+      sent.push(`${d.claim} ${text}`);
+    };
+    f.setResponses([
+      fauxAssistantMessage(
+        [fauxToolCall("letters_file", { letters: [{ id: 11, fate: "now", why: "urgent" }] })],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("urgent alert"),
+    ]);
+    herder.letters({ ...delivery, claim: "batch" });
+    await herder.idle();
+    expect(sent).toEqual(["batch urgent alert"]);
+    expect(rec.said).toEqual([]);
     await herder.stop();
   });
 

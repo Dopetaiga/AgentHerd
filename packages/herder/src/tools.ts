@@ -69,6 +69,7 @@ export interface TurnContext {
   trial?: boolean;
   /** Letters this turn filed (ADR 0099). */
   filed?: Set<number>;
+  letterClaim?: string;
   agentRequest?: AgentRequest;
   /** Set before calling the host, even when the host may fail to start or promptly return. */
   agentDispatched?: boolean;

@@ -5,12 +5,14 @@
 // work, mail and 小红书/知乎 notices are sources too: a timer hands its words to the Herder at its
 // time; a source can offer each letter to the owner or start work itself.
 
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { FakeChannel } from "@agentherd/channel-fake";
 import type { AskView, TextView } from "@agentherd/protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { compareWithLog } from "../../src/change-log.ts";
 import { FakeClock } from "../../src/clock.ts";
 import { Herd } from "../../src/herd.ts";
 import type { HerderHost } from "../../src/herder-port.ts";
@@ -50,10 +52,10 @@ function localStamp(date: Date): string {
   return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())} ${p(date.getHours())}:${p(date.getMinutes())}`;
 }
 
-async function setup(opts: { herder?: boolean } = {}) {
+async function setup(opts: { herder?: boolean; path?: string } = {}) {
   const channel = new FakeChannel("owner");
   const clock = new FakeClock("2026-11-04T00:00:00.000Z");
-  const store = Store.open(":memory:");
+  const store = Store.open(opts.path ?? ":memory:");
   const source = new FakeSource();
   const deliveries: LetterDelivery[] = [];
   const scheduled: Schedule[] = [];
@@ -103,6 +105,229 @@ const issue = (n: number, title: string): Letter => ({
 
 const titles = (d: LetterDelivery | undefined) =>
   d?.groups.flatMap((g) => g.letters.map((l) => l.title)) ?? [];
+
+describe("E2E-MAILBOX-RELIABILITY (#282)", () => {
+  it("upgrades schema 24 without inferring historical receipts or running legacy commands", async () => {
+    const home = mkdtempSync(join(tmpdir(), "mailbox-v24-"));
+    const path = join(home, "herd.db");
+    const db = Store.open(path);
+    const at = new Date().toISOString();
+    db.mailbox.addSource({
+      kind: "script",
+      id: "old",
+      name: "old",
+      config: { command: "echo []" },
+      act: "sort",
+      note: "",
+      createdAt: at,
+      paused: false,
+      everyMinutes: 60,
+      trials: 0,
+      by: "owner",
+      started: true,
+      fails: 0,
+      letters: 0,
+    });
+    const [old] = db.mailbox.addLetters("old", [issue(1, "already sent")], at);
+    if (!old) throw new Error("missing");
+    db.mailbox.file(old.id, "now", "old", at);
+    db.mailbox.markSent([old.id], at);
+    db.close();
+    const raw = new DatabaseSync(path);
+    raw.exec(
+      "DROP TABLE mailbox_actions; DROP TABLE mailbox_deliveries; UPDATE schema_version SET version=24",
+    );
+    raw.close();
+    const t = await setup({ path });
+    await t.herd.checkMailbox();
+    expect(t.herd.mailbox?.list()[0]).toMatchObject({
+      paused: true,
+      health: { needsApproval: true },
+    });
+    expect(t.source.looks).toHaveLength(0);
+    expect(t.deliveries).toHaveLength(0);
+    expect(t.herd.mailbox?.letters()[0]?.delivery).toBeUndefined();
+    await t.herd.stop();
+    herds = herds.filter((h) => h !== t.herd);
+    t.store.close();
+    expect(compareWithLog(home).differences).toEqual([]);
+  });
+
+  it("stops an approved local command when the script file changes", async () => {
+    const { herd, source, channel } = await setup();
+    const box = herd.mailbox;
+    if (!box) throw new Error("no mailbox");
+    const cwd = realpathSync(mkdtempSync(join(tmpdir(), "mailbox-script-")));
+    const path = join(cwd, "probe.js");
+    writeFileSync(path, "console.log('[]')");
+    const s = box.add({ kind: "script", name: "files", config: { command: "node probe.js", cwd } });
+    await new Promise((r) => setImmediate(r));
+    const card = channel.messages.at(-1)?.view;
+    if (card?.kind !== "ask") throw new Error("approval missing");
+    await box.answer(card.askId, "approve");
+    await herd.checkMailbox();
+    expect(source.looks).toHaveLength(1);
+    writeFileSync(path, "console.log('changed')");
+    await box.runNow(s.id);
+    expect(source.looks).toHaveLength(1);
+    expect(box.list()[0]?.paused).toBe(true);
+    expect(box.list()[0]?.lastError).toMatch(/Script file changed/);
+  });
+
+  it("restores the authorized page baseline only when the owner chose rollback", async () => {
+    const { herd, source, channel, store } = await setup();
+    const box = herd.mailbox;
+    if (!box) throw new Error("no mailbox");
+    const config = { reader: "page", url: "https://example.org/", match: "registration" };
+    const s = box.add({ kind: "script", name: "page", config });
+    await new Promise((r) => setImmediate(r));
+    const firstCard = channel.messages.at(-1)?.view;
+    if (firstCard?.kind !== "ask") throw new Error("approval missing");
+    await box.answer(firstCard.askId, "approve");
+    await herd.checkMailbox();
+    const memory = store.mailbox.memory(s.id);
+    expect(memory.state).toBeDefined();
+    source.fail = "Expected one short line";
+    box.set(s.id, { config: { ...config, match: "time" } });
+    await new Promise((r) => setImmediate(r));
+    const card = channel.messages.at(-1)?.view as AskView;
+    expect(card.options.map((o) => o.action)).toContain("approve-rollback");
+    await box.answer(card.askId, "approve-rollback");
+    await herd.checkMailbox();
+    expect(box.list()[0]?.config).toEqual(config);
+    expect(store.mailbox.memory(s.id)).toEqual(memory);
+    expect(box.list()[0]?.health?.runs[0]?.result).toBe("failed");
+    source.fail = undefined;
+    await box.runNow(s.id);
+    expect(box.list()[0]?.health?.recoveredAt).toBeDefined();
+  });
+
+  it("persists the whole burst before advancing the cursor, including across restart", async () => {
+    const home = mkdtempSync(join(tmpdir(), "mailbox-restart-"));
+    const path = join(home, "herd.db");
+    const t = await setup({ herder: false, path });
+    const box = t.herd.mailbox;
+    if (!box) throw new Error("no mailbox");
+    const s = box.add({ kind: "github", name: "repo", config: { repo: "example/project" } });
+    await t.herd.checkMailbox();
+    t.source.letters = Array.from({ length: 35 }, (_, i) => issue(i, "burst"));
+    const save = vi.spyOn(t.store.mailbox, "ranOk").mockImplementationOnce(() => {
+      throw new Error("disk full");
+    });
+    await box.runNow(s.id);
+    expect(box.letters()).toHaveLength(0);
+    expect(t.store.mailbox.memory(s.id).seen).toEqual([]);
+    save.mockRestore();
+    expect(await box.runNow(s.id)).toBe(35);
+    await t.herd.stop();
+    herds = herds.filter((h) => h !== t.herd);
+    t.store.close();
+    expect(compareWithLog(home).differences).toEqual([]);
+    const restarted = await setup({ path });
+    restarted.source.letters = t.source.letters;
+    await restarted.herd.checkMailbox();
+    await restarted.herd.mailbox?.runNow(s.id);
+    expect(restarted.herd.mailbox?.letters()).toHaveLength(35);
+    expect(new Set(restarted.deliveries.flatMap((d) => titles(d))).size).toBe(35);
+    expect(restarted.deliveries.flatMap((d) => titles(d))).toHaveLength(35);
+    await restarted.herd.stop();
+    herds = herds.filter((h) => h !== restarted.herd);
+    restarted.store.close();
+    expect(compareWithLog(home).differences).toEqual([]);
+  });
+
+  it("keeps unfiled work pending and sends one safe alert if a reply fails after filing", async () => {
+    const { herd, source, deliveries, host, channel } = await setup();
+    const box = herd.mailbox;
+    if (!box) throw new Error("no mailbox");
+    const s = box.add({ kind: "hn", name: "disk" });
+    await herd.checkMailbox();
+    source.letters = [issue(1, "low disk"), issue(2, "other")];
+    await box.runNow(s.id);
+    const turn = deliveries[0];
+    const id = turn?.groups[0]?.letters[0]?.id;
+    if (!turn || !id) throw new Error("missing letter");
+    host()?.fileLetters?.([{ id, fate: "now", why: "low" }]);
+    expect(box.letters()[1]?.delivery).toBeUndefined();
+    await host()?.finishLetters?.(turn);
+    await host()?.finishLetters?.(turn, "late duplicate");
+    expect(channel.messages.map((m) => m.view)).toEqual([
+      { kind: "text", text: expect.stringContaining("low disk") },
+    ]);
+    expect(box.letters()[1]?.delivery?.status).toBe("accepted");
+    expect(box.letters()[0]?.sentAt).toBeUndefined();
+    await herd.checkMailbox();
+    expect(titles(deliveries[1])).toEqual(["#2 other"]);
+  });
+
+  it("sends an explicit alert without the model and records the actual retry result", async () => {
+    const { herd, clock, source, channel, store } = await setup({ herder: false });
+    const box = herd.mailbox;
+    if (!box) throw new Error("no mailbox");
+    const s = box.add({ kind: "hn", name: "important", act: "notify" });
+    await herd.checkMailbox();
+    vi.spyOn(channel, "send").mockRejectedValueOnce(new Error("offline"));
+    source.letters = [issue(8, "urgent")];
+    await box.runNow(s.id);
+    expect(box.letters()[0]?.delivery).toMatchObject({ status: "retry", attempts: 1 });
+    expect(store.outbox()).toHaveLength(1);
+    await clock.advance(2000);
+    expect(store.outbox()).toHaveLength(0);
+    expect(box.letters()[0]?.delivery).toMatchObject({ channel: "fake", status: "accepted" });
+    expect(channel.messages).toHaveLength(1);
+    await box.runNow(s.id);
+    expect(channel.messages).toHaveLength(1);
+  });
+
+  it("rejects an expired script permission and never presents an empty command result as verified", async () => {
+    const { herd, source, channel } = await setup();
+    const box = herd.mailbox;
+    if (!box) throw new Error("no mailbox");
+    const s = box.add({ kind: "script", name: "probe", config: { command: "echo []" } });
+    await new Promise((r) => setImmediate(r));
+    const first = channel.messages.at(-1)?.view as AskView;
+    expect(first.kind).toBe("ask");
+    expect(source.looks).toHaveLength(0);
+    box.set(s.id, { paused: true });
+    await box.answer(first.askId, "approve");
+    await herd.checkMailbox();
+    expect(source.looks).toHaveLength(0);
+    box.set(s.id, { paused: false });
+    await new Promise((r) => setImmediate(r));
+    const second = channel.messages.at(-1)?.view as AskView;
+    expect(second.askId).not.toBe(first.askId);
+    await box.answer(second.askId, "approve");
+    await herd.checkMailbox();
+    expect(source.looks).toHaveLength(1);
+    expect(box.list()[0]?.health?.runs[0]?.result).toBe("unverified");
+    expect(box.list()[0]?.health?.verifiedAt).toBeUndefined();
+    box.set(s.id, { config: { command: "echo changed" } });
+    await new Promise((r) => setImmediate(r));
+    const changed = channel.messages.at(-1)?.view as AskView;
+    expect(changed.text).toContain("echo changed");
+    await box.answer(changed.askId, "deny");
+    await herd.checkMailbox();
+    expect(box.list()[0]?.paused).toBe(true);
+    expect(box.list()[0]?.health?.revisions[0]?.config.command).toBe("echo []");
+    expect(source.looks).toHaveLength(1);
+  });
+
+  it("checks delayed reminders again and cancels obsolete ones without a second task", async () => {
+    const { herd, clock, source, channel, store, work } = await setup();
+    const box = herd.mailbox;
+    if (!box) throw new Error("no mailbox");
+    const s = box.add({ kind: "work", name: "reviews", config: { remind: true } });
+    await herd.checkMailbox();
+    vi.spyOn(channel, "send").mockRejectedValueOnce(new Error("offline"));
+    source.reminders = [issue(4, "already answered")];
+    await box.runNow(s.id);
+    expect(store.outbox()).toHaveLength(1);
+    await clock.advance(2000);
+    expect(channel.messages).toEqual([]);
+    expect(store.outbox()).toEqual([]);
+    expect(work).toEqual([]);
+  });
+});
 
 describe("E2E-MAILBOX (ADR 0099)", () => {
   it("remembers what is there on the first look and delivers only new letters, together", async () => {
@@ -174,11 +399,18 @@ describe("E2E-MAILBOX (ADR 0099)", () => {
       ["#7 a post", "digest", "worth a look in the morning"],
     ]);
 
+    if (deliveries[0]) await host()?.finishLetters?.(deliveries[0]);
     // The digest went out (empty) on the first tick today; tomorrow the kept one comes back.
-    await clock.advance(24 * 60 * 60_000);
+    const tomorrow = clock.now();
+    tomorrow.setHours(24, 0, 0, 0);
+    await clock.advance(tomorrow.getTime() - clock.now().getTime());
     await herd.checkMailbox();
     const digest = deliveries.find((d) => d.kind === "digest");
     expect(titles(digest)).toEqual(["#7 a post"]);
+    if (!digest) throw new Error("digest missing");
+    expect(mailbox.letters().find((l) => l.id === a.id)?.digestedAt).toBeUndefined();
+    await host()?.finishLetters?.(digest, "daily summary");
+    expect(mailbox.letters().find((l) => l.id === a.id)?.digestedAt).toBeDefined();
     await clock.advance(60 * 60_000);
     await herd.checkMailbox();
     expect(deliveries.filter((d) => d.kind === "digest")).toHaveLength(1);
@@ -201,6 +433,9 @@ describe("E2E-MAILBOX (ADR 0099)", () => {
       .filter((t) => t.includes("agents on HN"));
     expect(said).toHaveLength(1);
     expect(said[0]).toContain("failed 3 looks in a row: Hacker News did not answer");
+    // Backoff delays the fifth look. An explicit check still works.
+    expect(mailbox.list()[0]?.health?.retryAt).toBeDefined();
+    await mailbox.runNow(s.id);
     expect(mailbox.list()[0]).toMatchObject({ fails: 5, lastError: "Hacker News did not answer" });
 
     mailbox.set(s.id, { paused: true });
@@ -211,11 +446,15 @@ describe("E2E-MAILBOX (ADR 0099)", () => {
   });
 
   it("a try keeps nothing; changing the source starts it over; limits hold", async () => {
-    const { herd, source, deliveries } = await setup();
+    const { herd, source, deliveries, channel } = await setup();
     const mailbox = herd.mailbox;
     if (mailbox === undefined) throw new Error("no mailbox");
     source.letters = [issue(1, "one"), { id: "", title: "no id" } as Letter];
-    const tried = await mailbox.tryOut({ kind: "script", name: "mine", config: { command: "x" } });
+    const preview = mailbox.tryOut({ kind: "script", name: "mine", config: { command: "x" } });
+    expect(source.looks).toHaveLength(0);
+    const card = channel.messages.at(-1)?.view as AskView;
+    await mailbox.answer(card.askId, "approve", "channel");
+    const tried = await preview;
     expect(tried.map((l) => l.title)).toEqual(["#1 one"]);
     expect(mailbox.letters()).toHaveLength(0);
 

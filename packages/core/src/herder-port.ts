@@ -188,8 +188,9 @@ export interface HerderHost {
   removeMailboxSource?(id: string): boolean;
   /** One look without keeping anything. */
   tryMailboxSource?(input: MailboxSourceInput): Promise<Letter[]>;
+  finishLetters?(delivery: LetterDelivery, reply?: string): Promise<void>;
   /** What the Herder made of letters; returns ids that are not letters. */
-  fileLetters?(items: { id: number; fate: LetterFate; why: string }[]): number[];
+  fileLetters?(items: { id: number; fate: LetterFate; why: string }[], claim?: string): number[];
   /**
    * Turned-on 小红书 / 知乎 accounts (ADR 0058): whether each is signed in, and whether a mailbox
    * source tells the owner about its comments and mentions (ADR 0100).

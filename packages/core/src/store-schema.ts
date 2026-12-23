@@ -317,7 +317,29 @@ export function decisionsTableSql(name: string): string {
 );`;
 }
 
-export const LATEST_SCHEMA_VERSION = 24;
+/** Schema 25. Keep old letters untouched: a past filing is not proof of delivery. */
+export const MAILBOX_PROGRESS_SQL = `
+CREATE TABLE IF NOT EXISTS mailbox_actions(
+  letter_id INTEGER PRIMARY KEY,
+  act TEXT NOT NULL,
+  status TEXT NOT NULL,
+  delivery_id TEXT,
+  claim TEXT,
+  claimed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS mailbox_pending ON mailbox_actions(status, letter_id);
+CREATE INDEX IF NOT EXISTS mailbox_delivery_members ON mailbox_actions(delivery_id);
+CREATE TABLE IF NOT EXISTS mailbox_deliveries(
+  id TEXT PRIMARY KEY,
+  channel TEXT NOT NULL,
+  status TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  info_json TEXT NOT NULL,
+  source_id TEXT
+);
+CREATE INDEX IF NOT EXISTS mailbox_reminder_status ON mailbox_deliveries(source_id, updated_at);`;
+
+export const LATEST_SCHEMA_VERSION = 25;
 
 export const SCHEMA_SQL = `
 CREATE TABLE sessions(
@@ -370,6 +392,7 @@ ${TASK_ALLOWED_STEPS_SQL}
 ${OWNER_CARDS_TABLE_SQL}
 ${HERDER_TABLES_SQL}
 ${MAILBOX_TABLES_SQL}
+${MAILBOX_PROGRESS_SQL}
 ${MAILBOX_V19_SQL}
 ${ACTIONS_TABLE_SQL}
 ${CHANGE_LOG_TABLES_SQL}
