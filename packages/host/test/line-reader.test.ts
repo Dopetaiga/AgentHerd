@@ -22,4 +22,14 @@ describe("lineReader", () => {
     for (const b of Buffer.from("四\n", "utf8")) read(Buffer.from([b]));
     expect(lines).toEqual(["一", "二", "三四"]);
   });
+
+  it("finishes a partial line and keeps only the next unfinished line", () => {
+    const lines: string[] = [];
+    const read = lineReader((line) => lines.push(line));
+    read(Buffer.from("  fir"));
+    read(Buffer.from("st\r\n \nsecond\nthi"));
+    expect(lines).toEqual(["first", "second"]);
+    read(Buffer.from("rd\n"));
+    expect(lines).toEqual(["first", "second", "third"]);
+  });
 });
