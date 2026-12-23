@@ -36,7 +36,7 @@ export function fakeDevices(
   const all = [
     device("imac", "家里 iMac", "macOS", now, true),
     device("win", "Windows 台式机", "Windows", now - 26 * 3_600_000, false),
-    device("mini", "书房 Mac mini", "macOS", now, true),
+    device("phone", "我的手机", "Android", now, true),
     device("nuc", "机房 NUC", "Linux", now, true),
     device("air", "旧 MacBook Air", "macOS", 0, false),
   ];
