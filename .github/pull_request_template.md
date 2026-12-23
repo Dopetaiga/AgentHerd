@@ -4,8 +4,8 @@ type: feat | fix | docs | refactor | test | chore | build | ci | perf
 fix 写现象和触发条件，不写实现 / For a fix, name the symptom and its trigger, not the code change:
   好 / Good: fix(pet): the pet jumps back after a drag at 150 % scaling
   不好 / Bad:  fix(pet): use getCursorScreenPoint in drag handler
-正文中文或英文都可以；不适用的小节写「无 / None」，不要删。
-Write the body in Chinese or English. Write "无 / None" in a section that does not apply; do not delete it.
+中文用户的正文请用中文写，不要发英文，用 AI 代写的也一样；只有标题用英文。不适用的小节写「无 / None」，不要删。
+If you speak Chinese, write the body in Chinese; otherwise in English. Write "无 / None" in a section that does not apply; do not delete it.
 -->
 
 ## 关联 / Related

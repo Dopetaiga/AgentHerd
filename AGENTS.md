@@ -107,7 +107,8 @@ English speakers can file and review. This is the one exception to "English ever
   Feishu or not). Skipped, failed or not run is written as such.
 - **Risk** is ticked when the change touches the guard list, rules, approvals, `packages/protocol`,
   secrets or agent config export, with one line on why it stays safe.
-- A body is Chinese or English. Agents write it in the maintainer's language.
+- **Language:** people who speak Chinese write issues and PR bodies in Chinese, others in English.
+  Agents use the language of the person they work for. PR titles stay English.
 - One PR, one logical change. A `feat` PR must link the approved issue with `Closes #N` or
   `Refs #N`. We may close a feature PR if development began before approval.
 - For `fix`, `docs` and other changes that add no feature, no prior approval is needed.
