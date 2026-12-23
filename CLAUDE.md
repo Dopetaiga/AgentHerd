@@ -2,7 +2,7 @@
 
 Short mirror of [AGENTS.md](AGENTS.md). AGENTS.md wins if they differ.
 
-Policy-Sync: 2026-12-20.1
+Policy-Sync: 2026-12-23.1
 
 Non-negotiable:
 
@@ -29,3 +29,5 @@ Defaults:
 - `fix`, `docs` and other changes that add no feature need no prior approval or issue.
 - PR title: English `type(scope): what the owner sees`. PR body: keep every section of
   `.github/pull_request_template.md` (`无 / None` when not applicable); Verification lists only checks that ran.
+- PR evidence by change type: frontend look → before and after screenshots; motion → screen recording;
+  AI backend → a run with a real key (a mock does not count, never show the key); other backend → tests.

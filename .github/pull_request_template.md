@@ -31,6 +31,21 @@ Other changes (e.g. fix, docs): No prior approval needed. Link a related issue o
 
 -
 
+## 改动类型和证据 / Change type and evidence
+
+<!--
+这个 PR 涉及哪几类就勾哪几类，可以多选，并附上对应的证据。截图、录屏和日志先遮盖隐私和密钥。
+缺证据就写明「没做」和原因，合并前要补上。
+Tick every type this PR touches and attach its evidence. Hide private data and keys in screenshots, recordings and logs.
+If evidence is missing, write "not done" and why; it must be added before the merge.
+-->
+
+- [ ] 前端界面 / Frontend look（布局、样式、文案 / layout, style, text）：附改前、改后的截图 / before and after screenshots
+- [ ] 动作 / Motion（动画、拖动、切换、交互过程 / animation, drag, transition, interaction flow）：附录屏 / a screen recording
+- [ ] AI 后端 / AI backend（提示词、模型调用、主管、上下文、工具、Agent 接入 / prompts, model calls, Herder, context, tools, agent connection）：用真实的 key 跑过，结果写进「验证」，mock 不算 / run with a real key and reported under Verification; a mock does not count
+- [ ] 其他后端 / Other backend（存储、渠道、同步等 / storage, channels, sync and so on）：测试写进「验证」 / tests under Verification
+- [ ] 只有文档、测试、CI 或构建 / Only docs, tests, CI or build
+
 ## 文档同步 / Docs in sync
 
 <!-- 按 AGENTS.md「Docs stay in sync with code」勾选；不适用的勾「不需要」并写原因。/ Per AGENTS.md; tick "not needed" with a reason when one does not apply. -->
@@ -64,8 +79,7 @@ List only what you actually ran. Write skipped, failed or not run as such; never
 | `pnpm test`（或指定的测试文件 / or named test files） | | |
 | 真实飞书 / Real Feishu | | |
 | 桌面 App 手动 / Desktop app by hand | | |
-
-<!-- 界面改动附截图或录屏，先遮盖隐私。/ For UI changes, attach a screenshot or recording with private data hidden. -->
+| 真实 key / Real key（服务和模型、试了什么、看到什么；不要贴 key / service and model, what you tried, what you saw; never paste the key） | | |
 
 ## AI 参与 / AI use
 
