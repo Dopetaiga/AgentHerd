@@ -18,8 +18,39 @@ env:
   CI: "true"
 
 jobs:
+  # A documents-only change skips the macOS and Windows jobs. If this job fails, they run.
+  scope:
+    name: Scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.scope.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Look for changes outside the documents
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base=""
+          if [ "$EVENT" = pull_request ]; then
+            base="HEAD^1" # The checkout is the PR merged into its base branch.
+          elif [ "$EVENT" = push ] && git fetch --no-tags --depth=1 origin "$BEFORE"; then
+            base="$BEFORE"
+          fi
+          node scripts/ci-scope.ts "$base" | tee -a "$GITHUB_OUTPUT"
+
   dws-windows-write:
     name: DingTalk native write comparison
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.code != 'false' }}
     runs-on: windows-latest
     timeout-minutes: 5
     steps:
@@ -66,6 +97,8 @@ jobs:
 
   test-build:
     name: Test & Build (${{ matrix.os }})
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.code != 'false' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
