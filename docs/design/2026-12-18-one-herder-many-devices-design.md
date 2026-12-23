@@ -107,10 +107,10 @@ are encrypted with keys only paired devices hold
 **herd key**; a new device gets it at pairing; each device also has its own key pair to sign what it
 sends. Removing a device gives the others a new herd key by itself; they do not pair again.
 
-**D7. Pairing.** Adding and removing a device need the password the owner set on the sync server, so a
-stolen device can do neither (2026-12-23). A paired device shows a link, for a phone as a QR code; the new device is given it;
-both show a check code; the owner confirms on the paired device. Each device has its own identity and can be revoked alone.
-The first device set up creates the herd.
+**D7. Pairing.** A paired device shows a link, for a phone as a QR code; the new device is given it;
+both show a check code; the owner confirms on the paired device. Each device has its own identity and
+can be revoked alone. The first device set up creates the herd. Making a link and removing a device
+need the password the owner set on the sync server, so a stolen device can do neither (2026-12-23).
 
 **D8. The app channel.** In phase 0 the pet is the only local chat entry. The owner can turn it
 off and bring it back in the desktop app under Settings → Show desktop pet. The Herd keeps running.
