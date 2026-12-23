@@ -121,6 +121,11 @@ const bridge: Bridge = {
       return () => ipcRenderer.removeListener("app:open-doc", handler);
     },
   },
+  dataFolder: {
+    view: () => ipcRenderer.invoke("data-folder:view"),
+    choose: () => ipcRenderer.invoke("data-folder:choose"),
+    move: () => ipcRenderer.invoke("data-folder:move"),
+  },
   onOpenTask(listener) {
     const handler = (_e: unknown, taskId: string) => listener(taskId);
     ipcRenderer.on("app:open-task", handler);

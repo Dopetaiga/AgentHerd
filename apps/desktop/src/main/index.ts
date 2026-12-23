@@ -15,11 +15,22 @@ import type {
   TasksView,
 } from "@agentherd/host/api";
 import { HOST_METHODS } from "@agentherd/host/api";
+import { missingDisk, recoverHome } from "@agentherd/host/data-folder";
 import { connectHost, type HostClient, socketPath } from "@agentherd/host/server";
-import { app, BrowserWindow, ipcMain, Menu, nativeTheme, powerSaveBlocker, shell } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeTheme,
+  powerSaveBlocker,
+  shell,
+} from "electron";
 import type { Notice, NoticeTab } from "../shared/pet-notify.ts";
 import { ApproveKey, type PetArm, shortcutLabel } from "../shared/pet-shortcuts.ts";
 import { isTheme, type Theme, themeFrom, themeText } from "../shared/theme.ts";
+import { DataFolder } from "./data-folder.ts";
 import { docArticle, docHtml, docPicture, insideDocs } from "./docs-files.ts";
 import { ensureHost, ownsHost, stopOwnedHost } from "./host-process.ts";
 import { MenuBar } from "./menu-bar.ts";
@@ -130,8 +141,71 @@ function onHostEvent(event: HostEvent): void {
   send("host:event", event);
 }
 
+/** Set while the data folder moves: the host must stay stopped. */
+let hostHeld: { until: Promise<void>; release: () => void } | undefined;
+
+const dataFolder = new DataFolder({
+  home,
+  fromEnv: process.env.AGENTHERD_HOME !== undefined,
+  pick: async () => {
+    const options: Electron.OpenDialogOptions = {
+      title: "选择新的数据目录",
+      buttonLabel: "选择",
+      properties: ["openDirectory", "createDirectory"],
+    };
+    const picked = await (win === undefined
+      ? dialog.showOpenDialog(options)
+      : dialog.showOpenDialog(win, options));
+    return picked.canceled ? undefined : picked.filePaths[0];
+  },
+  working: async () => {
+    if (client === undefined) throw new Error("AgentHerd 服务未连接");
+    const { tasks } = await client.host.tasks();
+    return tasks.filter((t) => t.stage === "working" || t.stage === "queued").length;
+  },
+  ownsHost,
+  stopHost: () => {
+    let release = () => {};
+    const until = new Promise<void>((done) => {
+      release = done;
+    });
+    hostHeld = { until, release };
+    return stopOwnedHost();
+  },
+  // connect() already waits: it runs again as soon as the stopped host's connection closes.
+  startHost: () => {
+    hostHeld?.release();
+    hostHeld = undefined;
+  },
+});
+ipcMain.handle("data-folder:view", () => dataFolder.view());
+ipcMain.handle("data-folder:choose", (e) => (fromMain(e) ? dataFolder.choose() : undefined));
+ipcMain.handle("data-folder:move", (e) =>
+  fromMain(e) ? dataFolder.move() : { ok: false, problem: "failed" },
+);
+
+/** The data is on a drive that is not there: ask for it instead of starting with no data. */
+async function waitForDisk(): Promise<void> {
+  for (let gone = missingDisk(home); gone !== undefined && !quitting; gone = missingDisk(home)) {
+    const { response } = await dialog.showMessageBox({
+      type: "warning",
+      message: "找不到数据目录",
+      detail: `AgentHerd 的数据在 ${gone}，现在读不到。\n请接上这个磁盘，再点「重试」。`,
+      buttons: ["重试", "退出"],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (response === 1) {
+      quitting = true;
+      app.quit();
+    }
+  }
+}
+
 async function connect(): Promise<void> {
   while (!quitting) {
+    await hostHeld?.until;
+    if (quitting) return;
     try {
       await ensureHost(home, sock);
       const c = await connectHost(sock);
@@ -458,7 +532,12 @@ app.whenReady().then(() => {
   });
   createWindow();
   createMenuBar();
-  void connect();
+  try {
+    recoverHome(home);
+  } catch (error) {
+    console.error(`[desktop] could not put the data folder back: ${(error as Error).message}`);
+  }
+  void waitForDisk().then(connect);
   // The pet counts as a window; the dock icon brings back the main one.
   app.on("activate", () => showWindow());
 });
@@ -476,6 +555,12 @@ app.on("will-quit", () => shortcuts.dispose());
 
 app.on("before-quit", (event) => {
   quitting = true;
+  // A quit in the middle of a move waits for it; the host does not start again.
+  if (dataFolder.busy !== undefined) {
+    event.preventDefault();
+    void dataFolder.busy.finally(() => app.quit());
+    return;
+  }
   menuBar?.destroy();
   menuBar = undefined;
   client?.close();

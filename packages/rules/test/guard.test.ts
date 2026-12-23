@@ -146,6 +146,14 @@ describe("self-config", () => {
     expect(at("cat /Volumes/Data/AgentHerd-old/secrets.json")).toBe(false);
     expect(at("echo x > ~/.agentherd/rules.json")).toBe(true);
   });
+
+  it("protects a data home and the folder it links to", () => {
+    const linked = { ...ctx, dataHome: ["/opt/herd", "/Volumes/Data/AgentHerd"] };
+    const at = (c: string) => guardCheck(cmd(c), linked).hit;
+    expect(at("cat /opt/herd/secrets.json")).toBe(true);
+    expect(at("cat /Volumes/Data/AgentHerd/secrets.json")).toBe(true);
+    expect(at("cat /Volumes/Data/other.txt")).toBe(false);
+  });
 });
 
 describe("sudo", () => {

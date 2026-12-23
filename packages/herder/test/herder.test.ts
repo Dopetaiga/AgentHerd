@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { VoiceRequest } from "@agentherd/core";
@@ -475,6 +475,29 @@ describe("Herder", () => {
       fauxAssistantMessage("被拦下了"),
     ]);
     herder.ownerMessage("在 /Volumes/Data/AgentHerd 里看看配置");
+    await herder.idle();
+    expect(rec.started).toEqual([]);
+    expect(rec.audits.some((a) => a.type === "herder.guard")).toBe(true);
+  });
+
+  it("the guard list also blocks session_start in the folder a moved data home links to", async () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "ah-moved-")));
+    const real = join(base, "disk");
+    const home = join(base, ".agentherd");
+    mkdirSync(real);
+    symlinkSync(real, home, process.platform === "win32" ? "junction" : "dir");
+    const { herder, rec, faux } = setup({ home });
+    const call = fauxToolCall("session_start", {
+      name: "看配置",
+      project: real,
+      profile: "mock",
+      ownerText: "看看配置",
+    });
+    faux.setResponses([
+      fauxAssistantMessage([call], { stopReason: "toolUse" }),
+      fauxAssistantMessage("被拦下了"),
+    ]);
+    herder.ownerMessage(`在 ${real} 里看看配置`);
     await herder.idle();
     expect(rec.started).toEqual([]);
     expect(rec.audits.some((a) => a.type === "herder.guard")).toBe(true);

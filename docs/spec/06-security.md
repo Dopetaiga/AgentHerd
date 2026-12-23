@@ -47,7 +47,8 @@ discarded. Already running commands can still have effects. See
   Composio: never to an agent, the Herder, a card or the audit log. The guard list keeps the
   Herder from starting a task in the home; agent requests are not checked against the
   built-in guard list (ADR 0029), so the home's file permissions are what keep other accounts
-  out. A home moved with `AGENTHERD_HOME` needs the same permissions (02-architecture §5).
+  out. A home moved with `AGENTHERD_HOME` needs the same permissions (02-architecture §5). 更改 on the
+  settings page sets them on the new folder and refuses a disk that cannot keep them (ADR 0134).
 - This device's keys and the herd key are in `secrets.json` under `devices` (ADR 0132). The sync
   server's password is typed to make the herd, for each new device and for each removal; no computer
   keeps it and the server keeps only a salted hash. Five wrong tries make it wait, up to an hour. A pairing link holds a secret
