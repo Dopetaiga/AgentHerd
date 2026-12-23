@@ -25,8 +25,12 @@ const run = promisify(execFile);
 const RM_OPTS = { recursive: true, force: true, maxRetries: 10, retryDelay: 50 } as const;
 const TRANSIENT_FS_ERRORS = new Set(["EPERM", "EBUSY", "EACCES"]);
 
-/** Retries `renameSync` on Windows when Defender or a closing process briefly locks a file. */
-export async function renameWithRetry(from: string, to: string, attempts = 10): Promise<void> {
+/**
+ * Retries `renameSync` on Windows when Defender or a closing process briefly locks a file.
+ * 30 attempts wait about 22 s in all: Defender can take longer than a few seconds to scan a
+ * fresh agent folder.
+ */
+export async function renameWithRetry(from: string, to: string, attempts = 30): Promise<void> {
   for (let i = 1; ; i++) {
     try {
       renameSync(from, to);
