@@ -119,6 +119,11 @@ Rules:
 - Framing: newline-delimited JSON. Each message has `v` (protocol version), `id`, `type`.
 - Calls are `{v, id, type:"call", method, params}`, answers `{v, id, type:"result", ok,
   result|error}`, pushes `{v, type:"event", event:{topic, data}}` (`packages/host/src/api.ts`).
+- `transcript(taskId)` returns the last 2,000 entries and the current live reply (ADR 0032).
+  A client can pass the returned cursor on the next call. A matching key means append
+  the new entries and keep the newest `cursor.limit`. A tool status edit or a reopened
+  store changes the key and sends the full window again. Replace the entries when the key
+  changes or the cursor is missing. Always replace the live text, even when it clears.
 - Methods now (plan 011): `status`, `tasks` (tasks and open items, read-only; owners decide in
   the channel), `providers`, `models`, `putService`, `removeService`, `setKey`, `chooseModel`,
   `testModel`, `probeModels` (GET `/models` of an OpenAI- or Anthropic-compatible service, so

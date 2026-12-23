@@ -1463,6 +1463,39 @@ describe("local API socket", () => {
     expect(socketPath("C:/Users/me/.agentherd/", "win32")).toBe(pipe);
   });
 
+  it("polls only new task lines until a tool status edit or a restart (ADR 0032)", async () => {
+    const { host, home } = makeHost();
+    await host.start();
+    const path = socketPath(home);
+    const server = await serveApi(host, path);
+    cleanups.unshift(() => server.close());
+    const client = await connectHost(path);
+    cleanups.unshift(async () => client.close());
+    const { store } = (host as unknown as { herd: Herd }).herd;
+    store.addTranscript("task", "tool", "pnpm test", { id: "tool", status: "pending" });
+    const first = await client.host.transcript("task");
+    expect(first.entries).toMatchObject([{ status: "pending" }]);
+    store.setToolStatus("task", "tool", "pending");
+    expect((await client.host.transcript("task", first.cursor)).entries).toEqual([]);
+    store.addTranscript("other", "prompt", "another task");
+    store.addTranscript("task", "agent", "testing");
+    const delta = await client.host.transcript("task", first.cursor);
+    expect(delta.entries).toMatchObject([{ text: "testing" }]);
+    expect(delta.cursor?.key).toBe(first.cursor?.key);
+    const other = await client.host.transcript("other", delta.cursor);
+    expect(other.entries).toMatchObject([{ text: "another task" }]);
+    expect(other.cursor?.key).not.toBe(first.cursor?.key);
+    store.setToolStatus("task", "tool", "completed");
+    const updated = await client.host.transcript("task", delta.cursor);
+    expect(updated.cursor?.key).not.toBe(delta.cursor?.key);
+    expect(updated.entries).toMatchObject([{ status: "completed" }, { text: "testing" }]);
+    expect((await client.host.transcript("task")).entries).toEqual(updated.entries);
+    await host.reconnect();
+    const restarted = await client.host.transcript("task", updated.cursor);
+    expect(restarted.cursor?.key).not.toBe(updated.cursor?.key);
+    expect(restarted.entries).toEqual(updated.entries);
+  });
+
   it("answers calls, forwards events and refuses a second host", async () => {
     const t = makeHost();
     await t.host.start();

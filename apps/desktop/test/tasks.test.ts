@@ -9,6 +9,7 @@ import {
   fitTasksSplit,
   isRealProject,
   itemActionsFromPet,
+  mergeTranscript,
   outboundStepLabel,
   partitionTasks,
   realProjectsOf,
@@ -16,6 +17,24 @@ import {
   taskFullTime,
   taskTimeLabel,
 } from "../src/renderer/src/tasks.ts";
+
+it("merges live text and new lines, keeping the window and replacing stale history", () => {
+  const entry = (id: number) => ({ id, role: "agent" as const, text: String(id), at: "" });
+  const cursor = { key: "task", after: 2, limit: 2 };
+  const first = { entries: [entry(1), entry(2)], live: "", cursor };
+  const idle = { entries: [], live: "", cursor };
+  expect(mergeTranscript(first, idle)).toBe(first);
+  const live = mergeTranscript(first, { ...idle, live: "working" });
+  expect(live.entries).toBe(first.entries);
+  expect(live.live).toBe("working");
+  expect(mergeTranscript(live, idle).live).toBe("");
+  const next = { entries: [entry(3)], live: "", cursor: { ...cursor, after: 3 } };
+  expect(mergeTranscript(live, next)).toEqual({ ...next, entries: [entry(2), entry(3)] });
+  const reset = { ...next, cursor: { ...next.cursor, key: "other" } };
+  expect(mergeTranscript(first, reset)).toBe(reset);
+  const legacy = { entries: [entry(1)], live: "" };
+  expect(mergeTranscript(first, legacy)).toBe(legacy);
+});
 
 function makeTask(patch: Partial<Task> & Pick<Task, "id" | "stage">): Task {
   return {
