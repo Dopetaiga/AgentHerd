@@ -35,6 +35,16 @@ either was off. Shared tasks (P1-c) and memory (P1-e) are sent over this.
 
 ## Keys (proposed; the maintainer confirms before Step 2)
 
+Built 2026-12-23 with these changes; [ADR 0132](../docs/adr/0132-devices-pair-by-link-and-compared-digits.md),
+accepted the same day, is the text that counts:
+
+- The new device commits to a random number before it sees the other side's, so that nobody can try
+  keys until the six digits agree. Pairing has three messages instead of one.
+- Making a link and removing a device need the server's password; removing needs the connection.
+- The pages are on the 牧场 (「添加设备」, 「设备」), not in 设置.
+- After a wake-up the connection is back within about a minute, not at once.
+- Not built yet: 「换服务器」, and a guide for Cloudflare.
+
 - **Device key:** an Ed25519 pair per device. It signs in to the server and signs every message. The
   device id is the hash of its public key.
 - **Herd key:** 32 random bytes made by the first device, with a version number. Every device has it.
@@ -56,6 +66,8 @@ either was off. Shared tasks (P1-c) and memory (P1-e) are sent over this.
 - **Revoking:** a remaining device revokes at the server, makes the next herd key and sends it sealed to
   each other device. The revoked one keeps what it already had. Two revokes at once both count; the key
   with the higher version wins, then the lower sender id.
+  **The other devices notice nothing** (maintainer, 2026-12-23): they stay connected, do not pair again
+  and the owner does nothing. Only the removed device is cut off.
 - Keys are in `secrets.json` and never in herd.db, a log, a card or a prompt.
 
 ## Scope

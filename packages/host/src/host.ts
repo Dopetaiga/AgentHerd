@@ -37,10 +37,12 @@ import {
   runGh,
   type SecretStore,
   Store,
+  type TaskTold,
   ToolCatalog,
   UnknownTokenError,
   writeActionChoice,
 } from "@agentherd/core";
+import { Devices } from "@agentherd/devices";
 import {
   actFrom,
   activityTurns,
@@ -59,6 +61,7 @@ import {
   PI_MODEL_ENV,
   piModelEnv,
   placeModels,
+  proxyRoutes,
   requestStream,
   resolveModel,
   serviceKey,
@@ -85,6 +88,7 @@ import type {
   ConnectionRef,
   DanjuanTest,
   DanjuanView,
+  DevicesView,
   DingTalkView,
   DocChange,
   DocEdit,
@@ -153,6 +157,7 @@ import type {
 import {
   DEFAULT_HERDER_WINDOW,
   DEFAULT_PET,
+  DEVICE_NAME_MAX,
   HERDER_WINDOWS,
   isPetShortcut,
   PET_FIGURES,
@@ -214,6 +219,7 @@ import { withSystemProxy } from "./proxy.ts";
 import { withQwenMemory } from "./qwen-home.ts";
 import { RuntimeStore } from "./runtimes.ts";
 import { combineApps, Socials } from "./socials.ts";
+import { computerName, systemName } from "./this-computer.ts";
 import { type VerifyOptions, verifyProfile } from "./verify.ts";
 import { deleteWatch, pauseWatch, watchViews } from "./watches.ts";
 import { WecomAccount, type WecomCliPort } from "./wecom-account.ts";
@@ -285,6 +291,8 @@ export interface HostOptions {
   verify?: VerifyOptions;
   /** The MCP socket agents reach the gateway on (mcp-socket.ts). Without it, agents get none. */
   mcpSocket?: string;
+  /** First wait before connecting to the sync server again (tests make it short). */
+  devicesRetryMs?: number;
   /** Command runner for checking the `westock` CLI binary (tests). */
   westockRun?: WestockRun;
   /** Interactive/headless browser driver for 雪球基金 (tests). */
@@ -324,6 +332,10 @@ export class Host implements HostApi {
   private readonly listeners = new Set<(event: HostEvent) => void>();
   private herd: Herd | undefined;
   private startingHerd: Herd | undefined;
+  /** This device among the owner's others (ADR 0130); it lives as long as the Herd's herd.db. */
+  private deviceLink: Devices | undefined;
+  /** The system's name for this computer, asked once. */
+  private systemDeviceName: string | undefined;
   /** Settles when the Herd in `startingHerd` has started or failed. */
   private herdStarting: Promise<void> | undefined;
   private petChannel: PetChannel | undefined;
@@ -1229,6 +1241,9 @@ export class Host implements HostApi {
     const worker = this.memoryWorker;
     this.memoryWorker = undefined;
     await worker?.stop();
+    const devices = this.deviceLink;
+    this.deviceLink = undefined;
+    await devices?.stop();
     if (herd !== undefined) await herd.stop();
   }
 
@@ -1402,6 +1417,7 @@ export class Host implements HostApi {
       this.petChannel = channel;
       this.writeWaitingProfile();
       this.startMemoryWorker(herd);
+      this.startDevices(herd);
       if (recovery) recovery.bind();
       else this.connected = binding !== undefined;
       this.channelError = undefined;
@@ -1417,6 +1433,9 @@ export class Host implements HostApi {
       const worker = this.memoryWorker;
       this.memoryWorker = undefined;
       await worker?.stop();
+      const devices = this.deviceLink;
+      this.deviceLink = undefined;
+      await devices?.stop();
       await herd.stop().catch(() => {});
     } finally {
       this.startingHerd = undefined;
@@ -1426,6 +1445,84 @@ export class Host implements HostApi {
     this.emitStatus();
     this.emitTasks();
     this.socialsChanged();
+  }
+
+  /** Goes on without the other devices when this fails: tasks here do not need them. */
+  private startDevices(herd: Herd): void {
+    const devices = new Devices({
+      storage: herd.store.devices,
+      secrets: this.opts.secrets,
+      about: () => ({ name: this.deviceName(), system: systemName(), version: HOST_VERSION }),
+      proxy: () => proxyRoutes({ ...process.env, ...this.opts.env }),
+      changed: () => this.devicesChanged(),
+      audit: (kind, data) => herd.store.audit(kind, data),
+      ...(this.opts.devicesRetryMs === undefined ? {} : { retryMs: this.opts.devicesRetryMs }),
+    });
+    this.deviceLink = devices;
+    void devices.start().catch((error: Error) => {
+      this.log(`[devices] could not start: ${error.message}`);
+    });
+  }
+
+  private devicesChanged(): void {
+    this.emit({ topic: "devices", data: this.devices() });
+  }
+
+  private deviceName(): string {
+    const name = this.config().deviceName;
+    if (name !== undefined) return name;
+    this.systemDeviceName ??= computerName();
+    return this.systemDeviceName;
+  }
+
+  devices(): DevicesView {
+    if (this.deviceLink === undefined)
+      return { ready: false, state: "off", self: { name: this.deviceName() }, devices: [] };
+    return { ready: true, ...this.deviceLink.view() };
+  }
+
+  private async withDevices(run: (devices: Devices) => Promise<void>): Promise<DevicesView> {
+    if (this.deviceLink === undefined) throw new Error("AgentHerd is not running yet");
+    await run(this.deviceLink);
+    return this.devices();
+  }
+
+  setSyncServer(address: string, password: string): Promise<DevicesView> {
+    return this.withDevices((d) => d.setServer(address, password));
+  }
+
+  startPairing(password: string): Promise<DevicesView> {
+    return this.withDevices((d) => d.startPairing(password));
+  }
+
+  confirmPairing(same: boolean): Promise<DevicesView> {
+    return this.withDevices((d) => d.confirmPairing(same === true));
+  }
+
+  cancelPairing(): Promise<DevicesView> {
+    return this.withDevices((d) => d.cancelPairing());
+  }
+
+  joinPairing(link: string): Promise<DevicesView> {
+    return this.withDevices((d) => d.joinPairing(link));
+  }
+
+  removeDevice(id: string, password: string): Promise<DevicesView> {
+    return this.withDevices((d) => d.remove(id, password));
+  }
+
+  leaveDevices(): Promise<DevicesView> {
+    return this.withDevices((d) => d.leave());
+  }
+
+  nameDevice(name: string): DevicesView {
+    const { deviceName: _, ...config } = this.config();
+    const next = name.trim().slice(0, DEVICE_NAME_MAX);
+    writeConfig(this.opts.home, next === "" ? config : { ...config, deviceName: next });
+    this.deviceLink?.aboutChanged();
+    const view = this.devices();
+    this.emit({ topic: "devices", data: view });
+    return view;
   }
 
   private memoryEmbedder(): LocalEmbedder {
@@ -1727,6 +1824,12 @@ export class Host implements HostApi {
     const herd = this.herd;
     if (herd === undefined) throw new Error("AgentHerd is not running");
     await herd.stopTask(taskId);
+  }
+
+  async tellTask(taskId: string, text: string): Promise<TaskTold> {
+    const herd = this.herd;
+    if (herd === undefined) throw new Error("AgentHerd is not running");
+    return herd.tellTask(taskId, text);
   }
 
   tasks(): TasksView {

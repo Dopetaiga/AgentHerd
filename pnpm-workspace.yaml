@@ -9,6 +9,7 @@ allowBuilds:
   onnxruntime-node: false
   protobufjs: false
   sharp: false
+  workerd: true
 
 patchedDependencies:
   # Keep Node 22.18 support until Undici ships both SOCKS fixes on a compatible release.

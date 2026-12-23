@@ -15,11 +15,13 @@
 //   add-custom       the 添加服务 form of an OpenAI-compatible address
 //   edit-<id>        the edit dialog of the service <id> (deepseek, gateway)
 //   task-<id>        the conversation of the task <id> (s2 has one)
+//   pasture-<id>     the 牧场 (#pasture) with the task <id> or the "herder" chosen
 //   subscription     the 用订阅登录 vendor list (ADR 0068)
 //   chat             the expanded pet with the conversation (/pet.html)
 // The pet window (/pet.html, ADR 0070) uses the same bridge; `?pet=` picks what it shows:
 //   waiting          an approval waits for the owner
 //   done             a task just finished
+// `?devices=` picks what the 牧场 knows of other devices (see dev-devices.ts).
 // `&arm=1` with `?pet=waiting` shows the approve shortcut's first press (ADR 0080).
 
 import type {
@@ -59,6 +61,7 @@ import { HERD_UI_TARGET, herdUiChoices, herdUiFence } from "@agentherd/protocol/
 import type { Bridge } from "../../shared/bridge";
 import type { Theme } from "../../shared/theme";
 import { sampleConnectionActions } from "./dev-actions";
+import { fakeDevices } from "./dev-devices";
 import {
   PLACEHOLDER_QR,
   providers,
@@ -386,7 +389,19 @@ function installFakeBridge(): void {
               ],
             },
           ]
-        : [],
+        : window.location.hash === "#pasture"
+          ? [
+              {
+                target: "i1",
+                title: "执行命令",
+                body: "npm publish",
+                options: [
+                  { action: "allow", label: "同意" },
+                  { action: "deny", label: "拒绝" },
+                ],
+              },
+            ]
+          : [],
   };
   const petLine = (line: Omit<NonNullable<PetView["last"]>, "id" | "at">) => {
     petLineId++;
@@ -837,6 +852,7 @@ function installFakeBridge(): void {
   };
 
   const fake: RemoteHost = {
+    ...fakeDevices(new URLSearchParams(location.search).get("devices"), emit, delay),
     apps: (search) =>
       delay({
         ...apps,
@@ -1019,6 +1035,14 @@ function installFakeBridge(): void {
       const card = pet.pending.find((p) => p.target === target);
       if (card === undefined) return Promise.reject(new Error("这件事已经处理过了"));
       const label = card.options.find((o) => o.action === action)?.label ?? action;
+      const answered = tasks.items.find((i) => i.id === target);
+      if (answered !== undefined)
+        tasks = {
+          items: tasks.items.filter((i) => i !== answered),
+          tasks: tasks.tasks.map((t) =>
+            t.id === answered.sessionId ? { ...t, stage: "working" } : t,
+          ),
+        };
       pet = {
         ...pet,
         pending: pet.pending.filter((p) => p !== card),
@@ -1035,6 +1059,24 @@ function installFakeBridge(): void {
         text: action === "allow" ? "你同意了，继续干活。" : "好的，这步不做了。",
       });
       return delay(pet);
+    },
+    tellTask: (taskId, text) => {
+      const told = tasks.tasks.find((t) => t.id === taskId)?.stage === "working";
+      tasks = {
+        ...tasks,
+        tasks: tasks.tasks.map((t) =>
+          t.id === taskId
+            ? {
+                ...t,
+                stage: t.stage === "needs-owner" ? t.stage : "working",
+                lastReport: `收到：「${text}」，这就去做`,
+                updatedAt: new Date().toISOString(),
+              }
+            : t,
+        ),
+      };
+      emit({ topic: "tasks", data: structuredClone(tasks) });
+      return delay(told ? ("steered" as const) : ("sent" as const));
     },
     stopTask: (taskId) => {
       tasks = {

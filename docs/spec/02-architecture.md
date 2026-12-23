@@ -4,7 +4,10 @@ Applied ADRs: [0003](../adr/0003-herder-on-pi-agent-core.md), [0004](../adr/0004
 [0005](../adr/0005-channel-abstraction-feishu-first.md), [0010](../adr/0010-typescript-pnpm-monorepo.md),
 [0015](../adr/0015-acp-is-the-only-runtime-protocol.md), [0016](../adr/0016-one-rule-source-exported-to-agents.md),
 [0127](../adr/0127-the-app-is-agentherds-own-channel.md),
-[0129](../adr/0129-herd-db-changes-are-kept-in-an-append-only-log.md) (proposed).
+[0129](../adr/0129-herd-db-changes-are-kept-in-an-append-only-log.md) (proposed),
+[0130](../adr/0130-each-device-has-its-own-herder.md),
+[0131](../adr/0131-the-owner-chooses-the-sync-server.md),
+[0132](../adr/0132-devices-pair-by-link-and-compared-digits.md).
 
 ## 1. Layers
 
@@ -88,6 +91,8 @@ packages/
   exporter-claude-code/ exporter-codex/ exporter-gemini/ exporter-opencode/
   channel-feishu/       Feishu channel: one-scan setup, long connection, cards
   channel-fake/         In-memory channel for tests; plays the owner
+  devices/              The owner's other devices: keys, pairing, the connection, messages
+  sync-server/          The server between devices: one core, a Node and a Cloudflare host
   mock-agent/           Scripted fake ACP agent for development and E2E tests
   host/                 Composes core, Herder, channel and keychain; serves the local API
   cli/                  `agentherd` development CLI: setup feishu, model, run, start, status
@@ -99,6 +104,8 @@ Rules:
 - `core` depends on `protocol`, `rules` and `acp-client`. Channels and exporters register
   through interfaces.
 - Channels and exporters depend on `protocol` and `rules`, never on each other.
+- `sync-server` depends on nothing in the repo, and its core on nothing from Node or Cloudflare.
+  `devices` uses its frame types; only the host uses `devices`.
 - ACP types come from `@agentclientprotocol/sdk` and are used only inside `acp-client`.
 - `apps/desktop` composes everything.
 
@@ -123,7 +130,8 @@ Rules:
   its folds as a tree, its requests and token use, read from herd.db alone; ADR 0093, ADR 0096), `pluginCatalog`, `plugins`, `previewPlugin`, `installPlugin`, `setPlugin`, `removePlugin` (plugins, ADR 0094), `mailbox`, `mailboxAdd`, `mailboxSet`, `mailboxRemove`, `mailboxRun`, `mailboxTry` (the 信箱 page, ADR 0099), `docs`, `doc`, `checkDoc`, `createDoc`, `createDocFolder`, `renameDoc`, `moveDoc`, `saveDoc, removeDoc`, `pinDoc` (the 文档 page: articles in `~/.agentherd/docs`, ADR 0108), `pet`, `petSay`, `petPress` (the desktop pet, ADR 0070: what it shows, and the
   owner's message or button press, delivered to the Herd with source `local`; the cards
   AgentHerd sent, ADR 0072), `stopTask` (the owner stops a task from the pet's task card, ADR
-  0072). Later:
+  0072), `devices`, `setSyncServer`, `startPairing`, `confirmPairing`, `cancelPairing`,
+  `joinPairing`, `removeDevice`, `leaveDevices`, `nameDevice` (§8). Later:
   `rule.*`, `export.*`.
 
 ## 5. Storage
@@ -135,7 +143,7 @@ All state is under `~/.agentherd/` (overridable by `AGENTHERD_HOME`):
 | `config.json` | Settings and agent profiles, without secrets |
 | `plugins/` | Installed plugins, one folder each, and the official library cache (ADR 0094) |
 | `docs/` | Documents the owner reads: Markdown articles agents write, a Git repository the host commits to (ADR 0108) |
-| `herd.db` | SQLite: sessions, tasks, items, decisions, rules, memory, the Herder's whole conversation (`herder_messages` with `herder_rounds`, ADR 0095), the cards sent to the owner (`owner_cards`, ADR 0072), each Herder request's token use (`herder_requests`), its folds (`herder_folds`), events and system prompts (ADR 0095), the mailbox's sources and letters (`mailbox_sources`, `mailbox_letters`, ADR 0099), and the change log of all of it (`change_log`, `change_log_bases`, ADR 0129) |
+| `herd.db` | SQLite: sessions, tasks, items, decisions, rules, memory, the Herder's whole conversation (`herder_messages` with `herder_rounds`, ADR 0095), the cards sent to the owner (`owner_cards`, ADR 0072), each Herder request's token use (`herder_requests`), its folds (`herder_folds`), events and system prompts (ADR 0095), the mailbox's sources and letters (`mailbox_sources`, `mailbox_letters`, ADR 0099), the change log of all of it (`change_log`, `change_log_bases`, ADR 0129), and the owner's other devices with the messages that wait for them (`device_link`, `devices`, `device_out`, `device_in`, §8) |
 | `log/base-<seq>.db` | Base snapshots of `herd.db` for the change log: a page image written for a new home and after each schema upgrade; `<seq>` is the last changeset it holds (ADR 0129) |
 | `run/herd.sock` | Local API socket (not on Windows, see §4) |
 | `logs/` | Rotated logs. Secrets redacted. |
@@ -153,7 +161,7 @@ normal use.
 Secrets (Feishu App Secret, model API keys) are stored in `<home>/secrets.json` (mode 600, in
 the mode 700 home), keyed `feishu:<appId>`, `model:<serviceId>` and, for a service signed in with
 a plan (ADR 0068), `model-login:<serviceId>` (the vendor's refresh and access tokens; agents only
-get a short token per request). Not the macOS keychain: the
+get a short token per request). `devices` holds this device's own keys and the herd key (ADR 0132). Not the macOS keychain: the
 owner did not want them there, and its per-program access prompts appeared every time a different
 binary (node, Electron) read an item. The host process holds them, so the desktop app and the CLI
 share them; the renderer and
@@ -252,3 +260,26 @@ Rules:
 - The tray icon shows when keep-awake is on.
 - Every change and restore is logged, and the channel gets a short notice when keep-awake
   stops for battery.
+
+## 8. Several devices
+
+An owner can connect their computers (issue #278). Each keeps its own Herder and tasks
+([ADR 0130](../adr/0130-each-device-has-its-own-herder.md)). They exchange encrypted messages through
+the owner's sync server ([ADR 0131](../adr/0131-the-owner-chooses-the-sync-server.md)). So far they
+know each other's name, system and presence; shared tasks and memory come next
+([master document](../design/2026-12-18-one-herder-many-devices-design.md)).
+
+- `Devices` (`packages/devices/src/devices.ts`) starts with the Herd and stops before it. Without a
+  sync server it does nothing and opens no connection. A failure there never stops the Herd.
+- One WebSocket goes out to the server, through the system proxy (ADR 0098). When it breaks it is
+  tried again after 1 s, then up to 60 s apart. After a sleep it is back within
+  about a minute.
+- A message is written to `device_out` in the transaction of what it tells about, and stays until the
+  server has it. The receiver saves its number with what it changed. So a message is neither lost nor
+  counted twice when either side or the server stops. One that cannot be read is audited and skipped.
+- The server keeps a message until every device it is for has it, for 30 days at most. A device that
+  was off longer asks the others for the keys and the list of devices.
+- Frames and limits are in `packages/sync-server/src/protocol.ts`; keys and pairing in
+  [06-security.md](06-security.md) §2.
+- An owner can copy the home to another computer, but not run both: the second one with the same keys
+  puts the first off the server, and the app says so.

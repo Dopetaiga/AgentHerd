@@ -35,8 +35,8 @@ States: `TODO`, `IN PROGRESS`, `DONE`, `BLOCKED: <reason>`, `REJECTED: <reason>`
 | [020](020-every-herd-db-write-is-kept-in-a-change-log.md) | Every write to herd.db is kept in an append-only change log, and a copy rebuilt from the log equals herd.db (ADR 0129, proposed) | M3 | L | — | DONE |
 | [021](021-the-herd-runs-without-feishu.md) | Chat in the pet without Feishu. Bind the bot later without interrupting tasks or sending history ([ADR 0127](../docs/adr/0127-the-app-is-agentherds-own-channel.md)) | M3 | L | — | DONE |
 | [022](022-the-host-has-a-herder-part-and-a-workstation-part.md) | The host has a Herder part and a workstation part, with one plain-data interface between them (ADR 0128, proposed) | M3 | L | — | BLOCKED: [ADR 0130](../docs/adr/0130-each-device-has-its-own-herder.md) moved the line between devices; rewrite or drop |
-| [023](023-one-sync-server-runs-on-node-and-on-cloudflare.md) | One sync server runs on Node and on Cloudflare, and keeps messages for devices that are off ([ADR 0131](../docs/adr/0131-the-owner-chooses-the-sync-server.md)) | M3 | M | — | TODO |
-| [024](024-two-computers-pair-and-exchange-encrypted-messages.md) | Two computers pair and exchange encrypted messages through the owner's sync server | M3 | L | 023 | TODO |
+| [023](023-one-sync-server-runs-on-node-and-on-cloudflare.md) | One sync server runs on Node and on Cloudflare, and keeps messages for devices that are off ([ADR 0131](../docs/adr/0131-the-owner-chooses-the-sync-server.md)) | M3 | M | — | IN PROGRESS: works on Node and on Cloudflare\'s local runtime; the Dockerfile, the Cloudflare installer and the real runs are open |
+| [024](024-two-computers-pair-and-exchange-encrypted-messages.md) | Two computers pair and exchange encrypted messages through the owner's sync server | M3 | L | 023 | IN PROGRESS: built and tested on one computer; changing the server, the run between two computers and a second reviewer of the code are open |
 
 M3 is "a Herder on every device": the master document is
 [docs/design/2026-12-18-one-herder-many-devices-design.md](../docs/design/2026-12-18-one-herder-many-devices-design.md).
@@ -68,3 +68,11 @@ Use the [agent tools spec](../docs/spec/09-agent-tools.md) for current behavior.
 - [Agent MCP gateway and herd_report](2026-11-07-agent-mcp-gateway.md)
 - [Composio apps for agents](2026-11-07-composio-apps.md)
 - [DingTalk Workspace CLI connector](2026-11-23-dingtalk-dws.md)
+
+Plans 023 and 024, own server (2026-12-23): the one-file build ran under systemd on the maintainer's
+Aliyun server (Ubuntu 22.04, Node 22.23). Three hosts with their own homes on one Mac used it through an
+SSH tunnel, because its port was not open to the internet yet: a wrong password and a wrong certificate
+were refused, pairing took under 1 s without the owner's part, a new name arrived in 60 ms, a message
+for a host that was off survived a restart of the server, and a removed host was cut off while the
+third stayed connected. No name was in the server's files or log. Open: two real computers, the
+address without a tunnel, Cloudflare.

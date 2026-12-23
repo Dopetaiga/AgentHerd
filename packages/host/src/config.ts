@@ -69,6 +69,8 @@ export interface CliConfig {
   herderWindow?: number;
   /** Local hour (0–23) when the daily mailbox digest goes out; missing is DIGEST_HOUR (9). */
   mailboxDigestHour?: number;
+  /** What the owner calls this computer on their other devices; missing is the system's name. */
+  deviceName?: string;
   /** Found model services the owner put away with × (ADR 0107): marks from `foundMark`. */
   foundHidden?: string[];
 }
@@ -122,7 +124,8 @@ function writeSecrets(home: string, secrets: Record<string, string>): void {
 
 /**
  * Secrets in `<home>/secrets.json`, readable only by the user (mode 600). Accounts are
- * `feishu:<appId>`, `model:<serviceId>` and `composio` (the owner's Composio API key).
+ * `feishu:<appId>`, `model:<serviceId>`, `composio` (the owner's Composio API key) and `devices`
+ * (this device's own keys and the herd key, ADR 0130).
  */
 export function secretFile(home: string): SecretStore {
   return {

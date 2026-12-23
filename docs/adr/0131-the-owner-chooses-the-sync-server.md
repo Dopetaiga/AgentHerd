@@ -34,7 +34,8 @@ in the settings, and the first version to offer two: the owner's own server and 
    keeps them until every device they are for has them, for 30 days at most. A device that was off
    longer asks the others for the current state.
 4. **Making a herd needs the server's access code**, so a server on the internet does not serve
-   strangers.
+   strangers. Since [ADR 0132](0132-devices-pair-by-link-and-compared-digits.md) it is a password the
+   owner sets, also needed to add and remove devices.
 5. **Without a domain name the server makes its own certificate.** The address then carries the
    certificate's fingerprint, and the app accepts only that certificate.
 6. **All devices of a herd use one server.** The address travels in the pairing link. Keys do not

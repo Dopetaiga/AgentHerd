@@ -1,0 +1,187 @@
+/* 牧场. The meadow has its own colors; everything else follows tokens.css. Dark is the base. */
+
+:root {
+  --pasture-ground: #26352d;
+  --pasture-tufts: #33493c;
+  --pasture-shade: #1b2620;
+  --pasture-gold: #f0b549;
+  --pasture-on-gold: #2a1c00;
+  --pasture-box: #212226;
+  --pasture-frame: #3d3f46;
+  --pasture-shadow: rgb(0 0 0 / 0.28);
+  --pasture-edge: none;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --pasture-ground: #cfe3cf;
+    --pasture-tufts: #b7d3b8;
+    --pasture-shade: #a9c4ab;
+    --pasture-gold: #f4b740;
+    --pasture-box: #ffffff;
+    --pasture-frame: #c9cbd2;
+    --pasture-shadow: rgb(30 50 35 / 0.2);
+    /* White animals need an edge on a light ground. */
+    --pasture-edge: drop-shadow(0 0 0.6px rgb(40 60 45 / 0.75));
+  }
+}
+
+.pasture-map {
+  display: block;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+}
+
+.pasture-ground {
+  fill: var(--pasture-ground);
+}
+.pasture-tufts {
+  fill: var(--pasture-tufts);
+}
+.pasture-shade {
+  fill: var(--pasture-shade);
+}
+.pasture-shadow {
+  fill: var(--pasture-shadow);
+}
+/* The meadow of a device that is offline, and the way to it. */
+.pasture-off {
+  filter: saturate(0.3);
+  opacity: 0.6;
+}
+.pasture-path {
+  fill: none;
+  stroke: var(--pasture-gold);
+  stroke-width: 3;
+  stroke-dasharray: 3 9;
+}
+.pasture-path.pasture-off {
+  stroke: var(--ah-text-dim);
+}
+.pasture-place {
+  font-size: 13.5px;
+  font-weight: 600;
+  text-anchor: middle;
+  fill: var(--ah-text-primary);
+}
+
+.pasture-body {
+  filter: var(--pasture-edge);
+}
+
+.pasture-someone {
+  cursor: pointer;
+  outline: none;
+  transition: opacity 0.15s;
+}
+.pasture-picked .pasture-someone:not(.pasture-chosen) {
+  opacity: 0.5;
+}
+.pasture-ring {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 3;
+}
+.pasture-chosen .pasture-ring {
+  stroke: var(--pasture-gold);
+}
+.pasture-someone:not(.pasture-chosen):hover .pasture-ring {
+  stroke: var(--ah-text-dim);
+}
+.pasture-someone:not(.pasture-chosen):focus-visible .pasture-ring {
+  stroke: var(--ah-border-focus);
+}
+
+.pasture-name {
+  font-size: 12.5px;
+  text-anchor: middle;
+  fill: var(--ah-text-secondary);
+}
+.pasture-dim {
+  fill: var(--ah-text-muted);
+}
+
+.pasture-bubble path,
+.pasture-bubble rect,
+.pasture-dots rect {
+  fill: var(--pasture-gold);
+}
+.pasture-bubble text {
+  font-size: 12px;
+  font-weight: 600;
+  text-anchor: middle;
+  fill: var(--pasture-on-gold);
+}
+
+/* The box at the bottom, framed in four square strokes like a talk box in a game. */
+.pasture-box {
+  background: var(--pasture-box);
+  box-shadow:
+    0 -4px var(--pasture-frame),
+    0 4px var(--pasture-frame),
+    -4px 0 var(--pasture-frame),
+    4px 0 var(--pasture-frame);
+}
+.pasture-waits {
+  background: color-mix(in srgb, var(--pasture-gold) 12%, transparent);
+}
+
+.pasture-stuck {
+  filter: saturate(0.35) brightness(0.8);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pasture-hop {
+    animation: pasture-hop 0.9s steps(4) infinite alternate;
+  }
+  .pasture-breathe {
+    animation: pasture-hop 2.4s steps(3) infinite alternate;
+  }
+  .pasture-eye {
+    animation: pasture-blink 4.2s steps(1) infinite;
+  }
+  .pasture-cursor {
+    animation: pasture-cursor 1.2s steps(1) infinite;
+  }
+  .pasture-dots rect {
+    animation: pasture-dots 1.2s infinite;
+  }
+  .pasture-dots rect:nth-child(2) {
+    animation-delay: 0.2s;
+  }
+  .pasture-dots rect:nth-child(3) {
+    animation-delay: 0.4s;
+  }
+}
+
+@keyframes pasture-hop {
+  to {
+    transform: translateY(-5px);
+  }
+}
+@keyframes pasture-blink {
+  0%,
+  95% {
+    opacity: 1;
+  }
+  96%,
+  99% {
+    opacity: 0;
+  }
+}
+@keyframes pasture-cursor {
+  0%,
+  62% {
+    opacity: 1;
+  }
+  63%,
+  99% {
+    opacity: 0;
+  }
+}
+@keyframes pasture-dots {
+  50% {
+    opacity: 0.35;
+  }
+}
