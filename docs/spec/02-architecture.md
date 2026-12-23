@@ -53,7 +53,7 @@ flowchart TB
 - **Bottom:** agents, reached in two ways ([03-agents.md](03-agents.md)):
   - **ACP runtime** for sessions AgentHerd starts. This is the only runtime protocol.
   - **Rule export** for sessions the user starts outside AgentHerd. Exporters only write
-    config files; they do not run agents.
+    config files; they do not run agents. Put off, not built ([03-agents.md](03-agents.md#2-rule-export)).
 
 The flow for one permission request on the ACP path:
 

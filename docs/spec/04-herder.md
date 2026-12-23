@@ -860,8 +860,8 @@ Applied ADR: [0012](../adr/0012-channel-is-the-only-decision-surface.md).
   it is open. AgentHerd never decides for the owner because time passed.
 - If the channel is disconnected, the item stays in the inbox, shows in the desktop app, and
   is sent when the channel reconnects. The agent keeps waiting.
-- Sessions started outside AgentHerd never reach the pipeline; they follow exported rules and
-  ask in their own UI ([03-agents.md](03-agents.md#2-rule-export)).
+- Sessions started outside AgentHerd never reach the pipeline; they follow the agent's own
+  config and ask in their own UI (rule export is put off, [03-agents.md](03-agents.md#2-rule-export)).
 
 ## 4. Modes
 
