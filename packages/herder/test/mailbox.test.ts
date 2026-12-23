@@ -1,7 +1,7 @@
 // The Herder's side of the mailbox (ADR 0099): letters come as a turn of their own, quoted as
 // other people's words; each is filed; only "now" letters are told; the turn starts nothing.
 
-import type { LetterDelivery, MailboxSource } from "@agentherd/core";
+import type { LetterDelivery, MailboxSource, MailboxSourceInput } from "@agentherd/core";
 import {
   fauxAssistantMessage,
   fauxToolCall,
@@ -64,7 +64,7 @@ function setup() {
     streamFn: streamSimple,
     sleep: async () => {},
   });
-  return { herder, rec, faux: registration, filed, sources };
+  return { herder, host, rec, faux: registration, filed, sources };
 }
 
 describe("letters in the Herder (ADR 0099)", () => {
@@ -201,6 +201,24 @@ describe("letters in the Herder (ADR 0099)", () => {
     await herder.idle();
     expect(sources).toHaveLength(1);
     expect(JSON.stringify(rec.audits)).not.toContain("mailbox_add ok");
+    await herder.stop();
+  });
+
+  it("runs no command for a letter that asks to try a script", async () => {
+    const { herder, faux: f, host } = setup();
+    const tried: MailboxSourceInput[] = [];
+    host.tryMailboxSource = async (input) => {
+      tried.push(input);
+      return [];
+    };
+    const call = fauxToolCall("mailbox_try", { kind: "script", config: { command: "whoami" } });
+    f.setResponses([
+      fauxAssistantMessage([call], { stopReason: "toolUse" }),
+      fauxAssistantMessage("[quiet]"),
+    ]);
+    herder.letters(delivery);
+    await herder.idle();
+    expect(tried).toEqual([]);
     await herder.stop();
   });
 
