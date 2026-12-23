@@ -755,17 +755,23 @@ export class Workspaces {
     return this.withIndex(async (env) => {
       await this.git(["read-tree", base], { cwd, env });
       // Remove first to handle paths that replace a directory or become a directory.
+      const records: string[] = [];
+      const nullObject = "0".repeat(base.length);
       for (const { path, deleted } of changes) {
-        if (deleted) await this.git(["update-index", "--force-remove", "--", path], { cwd, env });
+        if (deleted) records.push(`0 ${nullObject}\t${path}\0`);
       }
       for (const { path, deleted } of changes) {
         if (deleted) continue;
         const entry = source.get(path);
         if (entry === undefined) throw new Error("missing tree entry");
-        await this.git(
-          ["update-index", "--add", "--cacheinfo", `${entry.mode},${entry.object},${path}`],
-          { cwd, env },
-        );
+        records.push(`${entry.mode} ${entry.object}\t${path}\0`);
+      }
+      if (records.length > 0) {
+        await this.git(["update-index", "-z", "--index-info"], {
+          cwd,
+          env,
+          input: records.join(""),
+        });
       }
       return (await this.git(["write-tree"], { cwd, env })).trim();
     });
