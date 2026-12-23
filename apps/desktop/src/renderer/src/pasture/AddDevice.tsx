@@ -41,8 +41,11 @@ function LinkToCopy({ link, until }: { link: string; until: number | undefined }
   return (
     <div className="flex flex-col gap-4">
       <ol className="list-decimal space-y-1 pl-5 text-ink text-md">
-        <li>复制这个链接，发到另一台电脑</li>
-        <li>在那台电脑的牧场点「添加设备」→「加入已有的设备」，粘贴</li>
+        <li>复制这个链接，发到另一台设备</li>
+        <li>
+          在那台设备上粘贴。电脑：牧场的「添加设备」→「加入已有的设备」；手机：PokeBuddy
+          的「设置」→「设备」
+        </li>
         <li>回到这里核对数字</li>
       </ol>
       <div className="flex items-center gap-2">
@@ -59,7 +62,7 @@ function LinkToCopy({ link, until }: { link: string; until: number | undefined }
         </Button>
       </div>
       <Waiting>
-        等另一台电脑粘贴链接。只能用一次{clock === undefined ? "" : `，${clock} 前有效`}。
+        等另一台设备粘贴链接。只能用一次{clock === undefined ? "" : `，${clock} 前有效`}。
       </Waiting>
     </div>
   );
@@ -322,7 +325,7 @@ export function AddDevice({ view, onClose }: { view: DevicesView; onClose: () =>
           </IconTile>
         }
         title="这是第一台"
-        description="填同步服务器，再生成链接给别的电脑"
+        description="填同步服务器，再生成链接给别的设备"
       >
         <Button disabled={!view.ready} onClick={() => setWay("first")}>
           开始
@@ -343,6 +346,6 @@ export function AddDevice({ view, onClose }: { view: DevicesView; onClose: () =>
       </Row>
     </Group>,
     undefined,
-    "把你的几台电脑连起来。手机还不能加。",
+    "把你的电脑和手机连起来。",
   );
 }

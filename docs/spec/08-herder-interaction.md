@@ -292,7 +292,8 @@ view; 任务 stays the place for everything about a task.
   one with its Herder, up to six; an offline one is dim (issue #278). Their tasks are not shown yet and
   the box says so; they come with step P1-c of the
   [multi-device design](../design/2026-12-18-one-herder-many-devices-design.md), the phone with P2-a.
-- 「添加设备」 at the top right adds a computer
+- 「添加设备」 at the top right adds a computer, or a phone with
+  [PokeBuddy](https://github.com/Blue-Berrys/PokeBuddy) (there: 「设置」→「设备」, paste the link)
   ([ADR 0132](../adr/0132-devices-pair-by-link-and-compared-digits.md)):
   1. 「这是第一台」: the address and password of the owner's sync server
      ([how to set one up](../../packages/sync-server/README.md)). The address is asked once, on the
