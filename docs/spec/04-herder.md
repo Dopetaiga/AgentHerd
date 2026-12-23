@@ -558,8 +558,8 @@ the same 信箱 ([ADR 0099](../adr/0099-a-mailbox-for-the-herder.md),
 - **Adding.** 「每天早上 9 点看看 PI-Desktop 有没有新 issue」「导师来邮件提醒我」「有人请我 review
   就问我」: `mailbox_add` (kind, name, note, config, `act`, `trial`), `mailbox_try`,
   `mailbox_list`, `mailbox_change`, `mailbox_remove`; adding, changing and removing only in an
-  owner turn; the Herder restates a timer in one line so the owner can correct it. The app's
-  「信箱」 page does the same (each source has a ✎ button that opens the same form filled in;
+  owner turn, and so is trying a `script`, because a try runs its command; the Herder restates
+  a timer in one line so the owner can correct it. The app's 「信箱」 page does the same (each source has a ✎ button that opens the same form filled in;
   only what changed is sent, and only a new place to look — repository, feed, words, query, Follow-up settings —
   makes a source start over with a first look; a new name, note, interval or time does not),
   shows each letter's fate and reason, a timer's next run, and below
