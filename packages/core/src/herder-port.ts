@@ -188,7 +188,8 @@ export interface HerderHost {
   removeMailboxSource?(id: string): boolean;
   /** One look without keeping anything. */
   tryMailboxSource?(input: MailboxSourceInput): Promise<Letter[]>;
-  finishLetters?(delivery: LetterDelivery, reply?: string): Promise<void>;
+  /** True when the mailbox queued the reply or the claim is already settled. */
+  finishLetters?(delivery: LetterDelivery, reply?: string): Promise<boolean>;
   /** What the Herder made of letters; returns ids that are not letters. */
   fileLetters?(items: { id: number; fate: LetterFate; why: string }[], claim?: string): number[];
   /**

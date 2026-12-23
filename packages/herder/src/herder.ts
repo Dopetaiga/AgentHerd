@@ -674,8 +674,6 @@ export class Herder implements HerderPort {
     }
     this.countForReview(prompt, done ? this.lastReply() : "");
     if (!done) {
-      if (job.kind === "letters" && this.held !== job)
-        await this.host.finishLetters?.(job.delivery);
       if (job.kind === "voice") job.done(undefined);
       return;
     }
@@ -963,8 +961,13 @@ export class Herder implements HerderPort {
     if (result.ok) return true;
     this.host.audit("herder.error", { kind: job.kind, message: result.message });
     // A task result goes out without the Herder's words; the owner is not told the Herder failed.
-    if (this.stopped || job.kind === "voice") return false;
+    if (this.stopped || job.kind === "voice") {
+      if (job.kind === "letters") await this.host.finishLetters?.(job.delivery);
+      return false;
+    }
     if (result.acted || errorKind(result.message) === "fatal") {
+      // A filed immediate alert carries its own summary failure notice, even during a retry.
+      if (job.kind === "letters" && (await this.host.finishLetters?.(job.delivery))) return false;
       await this.host.alert(this.host.texts.herderFailed(shortError(result.message)), false);
       return false;
     }

@@ -1066,17 +1066,19 @@ export class Mailbox {
     return claim;
   }
 
-  async finish(delivery: LetterDelivery, reply?: string): Promise<void> {
-    if (!delivery.claim) return;
+  async finish(delivery: LetterDelivery, reply?: string): Promise<boolean> {
+    if (!delivery.claim) return false;
     const claim = delivery.claim;
     const ids = delivery.groups
       .flatMap((g) => g.letters.map((l) => l.id))
       .filter((id) => this.store.progress.owned(id, claim));
-    await this.resolveLetters(ids, reply, delivery.kind === "digest");
+    // A late reply must not generate a second notification after the claim expired.
+    if (!ids.length) return true;
+    return this.resolveLetters(ids, reply, delivery.kind === "digest");
   }
 
-  private async resolveLetters(ids: number[], reply?: string, digest = false): Promise<void> {
-    if (!ids.length) return;
+  private async resolveLetters(ids: number[], reply?: string, digest = false): Promise<boolean> {
+    if (!ids.length) return false;
     const ready: StoredLetter[] = [];
     let row: OutboxRow | undefined;
     this.ctx.store.transaction(() => {
@@ -1090,7 +1092,10 @@ export class Mailbox {
       if (!ready.length) return;
       const text = this.ctx.store.redactMailbox(
         reply ||
-          ready.map((l) => letterLine(this.store.source(l.sourceId)?.name ?? "", l)).join("\n\n"),
+          [
+            ...ready.map((l) => letterLine(this.store.source(l.sourceId)?.name ?? "", l)),
+            this.ctx.texts.mailboxNoSummary,
+          ].join("\n\n"),
       );
       row = this.ctx.outbox.enqueueMailbox(
         { kind: "text", text },
@@ -1099,6 +1104,7 @@ export class Mailbox {
     });
     if (row) await this.ctx.outbox.sendMailbox(row);
     this.opts.changed?.();
+    return row !== undefined;
   }
 
   async resend(id: number | string): Promise<void> {

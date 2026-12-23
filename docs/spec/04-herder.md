@@ -604,7 +604,10 @@ the same 信箱 ([ADR 0099](../adr/0099-a-mailbox-for-the-herder.md),
 - **Delivery.** With `act: notify`, each match goes straight to the owner without a model
   or task. Use this only on explicit request. In `sort`, a filing claim lasts 15 minutes.
   Keep unfiled letters pending after a failed turn. If `now` was saved but the reply
-  failed, send a redacted template once. A late reply cannot claim an already queued
+  failed, send the redacted content and a short note about the missing summary together.
+  Once that alert is queued, keep the model error in the audit log and omit the separate
+  model troubleshooting message. Errors without a replacement alert still reach the owner.
+  A late reply cannot claim an already queued
   letter. Track digest membership until channel acceptance. File a reminder with its
   progress and recheck delayed reminders before retrying.
 - **Receipts.** The desktop distinguishes filing, queued sends, retries, acceptance and

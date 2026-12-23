@@ -352,6 +352,7 @@ describe("E2E-MAILBOX-RELIABILITY (#282)", () => {
     expect(channel.messages.map((m) => m.view)).toEqual([
       { kind: "text", text: expect.stringContaining("low disk") },
     ]);
+    expect(channel.messages[0]?.view).toMatchObject({ text: expect.stringContaining("summary") });
     expect(box.letters()[1]?.delivery?.status).toBe("accepted");
     expect(box.letters()[0]?.sentAt).toBeUndefined();
     await herd.checkMailbox();
