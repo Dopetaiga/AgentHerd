@@ -25,6 +25,14 @@ import {
   shownTasks,
   VIEW,
 } from "../src/renderer/src/pasture/layout.ts";
+import {
+  keepOn,
+  pointOf,
+  readSpots,
+  spotOf,
+  withSpot,
+  writeSpots,
+} from "../src/renderer/src/pasture/spots.ts";
 import { ANIMALS, animalOf, spriteOf } from "../src/renderer/src/pasture/sprites.ts";
 import type { ItemSummary, Task } from "../src/renderer/src/store.ts";
 
@@ -150,6 +158,64 @@ describe("who is on the pasture", () => {
     for (const [i, a] of SLOTS.entries())
       for (const b of SLOTS.slice(i + 1))
         expect(Math.abs(a.x - b.x) >= 100 || Math.abs(a.y - b.y) >= 80).toBe(true);
+  });
+});
+
+describe("animals the owner dragged", () => {
+  const top = 100;
+
+  it("stay where they were dropped, and on their meadow when dropped beside it", () => {
+    expect(keepOn(LAND, { x: 600, y: 250 }, top)).toEqual({ x: 600, y: 250 });
+    expect(keepOn(LAND, { x: LAND.x, y: LAND.y }, top)).toEqual({ x: LAND.x, y: LAND.y });
+    const lands = [LAND, ...deviceLands(MAX_DEVICES).others];
+    for (const land of lands)
+      for (const [x, y] of [
+        [-900, -900],
+        [3000, 200],
+        [500, 3000],
+        [3000, 3000],
+      ] as const) {
+        const at = keepOn(land, { x, y }, 0);
+        expect(((at.x - land.x) / land.rx) ** 2 + ((at.y - land.y) / land.ry) ** 2).toBeLessThan(1);
+        expect(at.x).toBeGreaterThanOrEqual(50);
+        expect(at.x).toBeLessThanOrEqual(VIEW.width - 50);
+      }
+    // The head stays inside the picture.
+    expect(keepOn(LAND, { x: LAND.x, y: 0 }, top).y).toBe(top);
+  });
+
+  it("keep their place on the meadow when it becomes smaller", () => {
+    const { own } = deviceLands(1);
+    const spot = spotOf(LAND, { x: LAND.x + LAND.rx / 2, y: LAND.y });
+    expect(pointOf(own, spot, top)).toEqual({ x: own.x + own.rx / 2, y: own.y });
+  });
+
+  it("are remembered over a restart; what cannot be read is left out", () => {
+    let spots = withSpot(new Map(), "a", { x: 0.25, y: -0.5 });
+    spots = withSpot(spots, "herder", { x: 0, y: 0.5 });
+    expect(readSpots(writeSpots(spots))).toEqual(spots);
+    expect(readSpots(null).size).toBe(0);
+    expect(readSpots("{").size).toBe(0);
+    expect(readSpots('{"a":1}').size).toBe(0);
+    expect([...readSpots('[["a",null,1],["b",0,0],7,["c",1]]').keys()]).toEqual(["b"]);
+  });
+
+  it("do not pile up: the ones dragged longest ago are forgotten", () => {
+    let spots = new Map<string, { x: number; y: number }>();
+    for (let i = 0; i < 80; i++) spots = withSpot(spots, `t${i}`, { x: 0, y: 0 });
+    expect(spots.size).toBe(60);
+    expect(spots.has("t19")).toBe(false);
+    expect(spots.has("t79")).toBe(true);
+  });
+
+  it("a new task does not take a place where one was dragged to, unless no other is free", () => {
+    const first = SLOTS[0] as { x: number; y: number };
+    const there = [spotOf(LAND, first)];
+    expect(keepSlots(new Map(), ["new"], there).get("new")).toBe(1);
+    // One that already stands there stays.
+    expect(keepSlots(new Map([["old", 0]]), ["old"], there).get("old")).toBe(0);
+    const ids = SLOTS.map((_, i) => `t${i}`);
+    expect(keepSlots(new Map(), ids, there).size).toBe(SLOTS.length);
   });
 });
 

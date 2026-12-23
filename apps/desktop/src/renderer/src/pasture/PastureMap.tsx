@@ -1,7 +1,14 @@
 // The picture of the 营地: one meadow for this computer, the Herder and an animal for each task.
 
 import type { DevicesView } from "@agentherd/host/api";
-import { memo, type ReactNode, useMemo } from "react";
+import {
+  memo,
+  type ReactNode,
+  type PointerEvent as ReactPointerEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ItemSummary, Task } from "../store";
 import { presenceText } from "./device-texts";
 import {
@@ -17,6 +24,7 @@ import {
   shortTitle,
   VIEW,
 } from "./layout";
+import { keepOn, type Point, pointOf, type Spot, spotOf } from "./spots";
 import { type Animal, animalOf, spriteOf } from "./sprites";
 
 /** The Herder's id among the chosen ones; task ids are UUIDs. */
@@ -118,10 +126,12 @@ function Someone({
   name,
   x,
   y,
+  at,
   height,
   dim = false,
   chosen,
   onChoose,
+  onPress,
   children,
 }: {
   id: string;
@@ -129,12 +139,16 @@ function Someone({
   label: string;
   /** The words under the feet. */
   name: string;
+  /** Its own place. It is drawn there and moved to `at`, so a drag does not draw it again. */
   x: number;
   y: number;
+  /** Where it stands. */
+  at: Point;
   height: number;
   dim?: boolean;
   chosen: boolean;
   onChoose: (id: string) => void;
+  onPress: (id: string, e: ReactPointerEvent) => void;
   children: ReactNode;
 }) {
   return (
@@ -146,6 +160,8 @@ function Someone({
       aria-pressed={chosen}
       data-pasture={id}
       className={`pasture-someone ${chosen ? "pasture-chosen" : ""}`}
+      transform={`translate(${at.x - x} ${at.y - y})`}
+      onPointerDown={(e) => onPress(id, e)}
       onClick={(e) => {
         e.stopPropagation();
         onChoose(id);
@@ -195,42 +211,64 @@ function Dots({ x, y }: { x: number; y: number }) {
 function OtherDevice({
   device,
   reached,
-  land,
+  home,
+  at,
   chosen,
   onChoose,
+  onPress,
 }: {
   device: Device;
   /** This computer is connected itself, so it knows who is online. */
   reached: boolean;
-  land: Land;
+  home: Point;
+  at: Point;
   chosen: boolean;
   onChoose: (id: string) => void;
+  onPress: (id: string, e: ReactPointerEvent) => void;
 }) {
   const herder = spriteOf("herder");
-  const at = { x: land.x, y: land.y + 10 };
   const status = presenceText(device, reached);
   return (
     <Someone
       id={deviceKey(device.id)}
       label={`${device.name} 的主管，${status}`}
       name={`${shortTitle(device.name, 18)}${device.online || !reached ? "" : " · 离线"}`}
-      x={at.x}
-      y={at.y}
+      x={home.x}
+      y={home.y}
+      at={at}
       height={herder.height * herder.scale}
       dim={!device.online}
       chosen={chosen}
       onChoose={onChoose}
+      onPress={onPress}
     >
       <AnimalFigure
         animal="herder"
-        x={at.x}
-        y={at.y}
+        x={home.x}
+        y={home.y}
         size={herder.scale}
         mood={device.online ? "resting" : "stuck"}
       />
     </Someone>
   );
 }
+
+/** A press on someone, which becomes a drag when the pointer moves DRAG_FROM pixels. */
+interface Press {
+  id: string;
+  land: Land;
+  /** The highest its feet may go. */
+  top: number;
+  pointer: number;
+  /** Where the press began, in the window and in the picture. */
+  client: Point;
+  grip: Point;
+  from: Point;
+  at: Point;
+  moving: boolean;
+}
+
+const DRAG_FROM = 5;
 
 export function PastureMap({
   tasks,
@@ -243,6 +281,8 @@ export function PastureMap({
   reached,
   chosen,
   onChoose,
+  spots,
+  onMove,
 }: {
   tasks: readonly Task[];
   items: readonly ItemSummary[];
@@ -258,27 +298,184 @@ export function PastureMap({
   reached: boolean;
   chosen: string | undefined;
   onChoose: (id: string | undefined) => void;
+  /** Where the owner dragged them. */
+  spots: ReadonlyMap<string, Spot>;
+  onMove: (id: string, spot: Spot) => void;
 }) {
   const herder = spriteOf("herder");
+  const herderHeight = herder.height * herder.scale;
   const lands = useMemo(() => deviceLands(devices.length), [devices.length]);
   const { own } = lands;
   const others = lands.others.flatMap((land, i) => {
     const device = devices[i];
     return device === undefined ? [] : [{ device, land }];
   });
-  const home = placeOn(own, HERDER_AT);
-  const placed = tasks.flatMap((task) => {
-    const at = SLOTS[slots.get(task.id) ?? -1];
-    return at === undefined ? [] : [{ task, at: placeOn(own, at) }];
-  });
-  // Those in front are drawn last, and read last by a screen reader.
-  placed.sort((a, b) => a.at.y - b.at.y);
+  const herderHome = placeOn(own, HERDER_AT);
+
+  const svg = useRef<SVGSVGElement>(null);
+  const press = useRef<Press | undefined>(undefined);
+  /** The click that ends a drag chooses nobody. */
+  const dropped = useRef(false);
+  const [drag, setDrag] = useState<{ id: string; at: Point } | undefined>();
+
+  /** Where someone stands: under the pointer, where the owner put it, or at its own place. */
+  const standing = (id: string, land: Land, home: Point, top: number): Point => {
+    if (drag?.id === id) return drag.at;
+    const spot = spots.get(id);
+    return spot === undefined ? home : pointOf(land, spot, top);
+  };
+  const viewPoint = (e: ReactPointerEvent): Point => {
+    const { x, y } = new DOMPoint(e.clientX, e.clientY).matrixTransform(
+      svg.current?.getScreenCTM()?.inverse(),
+    );
+    return { x, y };
+  };
+  const pressOn =
+    (land: Land, at: Point, top: number) =>
+    (id: string, e: ReactPointerEvent): void => {
+      if (!e.isPrimary || e.button !== 0) return;
+      press.current = {
+        id,
+        land,
+        top,
+        at,
+        pointer: e.pointerId,
+        client: { x: e.clientX, y: e.clientY },
+        grip: viewPoint(e),
+        from: at,
+        moving: false,
+      };
+    };
+  const letGo = (): void => {
+    press.current = undefined;
+    setDrag(undefined);
+  };
+  const onPointerMove = (e: ReactPointerEvent): void => {
+    const p = press.current;
+    if (p === undefined || p.pointer !== e.pointerId) return;
+    // Released outside the picture before it became a drag.
+    if (e.buttons === 0) {
+      letGo();
+      return;
+    }
+    if (!p.moving) {
+      if (Math.hypot(e.clientX - p.client.x, e.clientY - p.client.y) < DRAG_FROM) return;
+      p.moving = true;
+      svg.current?.setPointerCapture(e.pointerId);
+    }
+    const now = viewPoint(e);
+    const to = { x: p.from.x + now.x - p.grip.x, y: p.from.y + now.y - p.grip.y };
+    p.at = keepOn(p.land, to, p.top);
+    setDrag({ id: p.id, at: p.at });
+  };
+  const onPointerUp = (e: ReactPointerEvent): void => {
+    const p = press.current;
+    if (p === undefined || p.pointer !== e.pointerId) return;
+    if (p.moving) {
+      onMove(p.id, spotOf(p.land, p.at));
+      dropped.current = true;
+      // The click comes at once, or not at all.
+      setTimeout(() => {
+        dropped.current = false;
+      });
+    }
+    letGo();
+  };
+  const choose = (id: string | undefined): void => {
+    if (!dropped.current) onChoose(id);
+  };
+
+  const herderTop = herderHeight + 16;
+  const herderAt = standing(HERDER, own, herderHome, herderTop);
+  const people = [
+    {
+      id: HERDER,
+      y: herderAt.y,
+      figure: (
+        <Someone
+          key={HERDER}
+          id={HERDER}
+          label="主管"
+          name={herderOn ? "主管" : "主管 · 没启动"}
+          x={herderHome.x}
+          y={herderHome.y}
+          at={herderAt}
+          height={herderHeight}
+          dim={!herderOn}
+          chosen={chosen === HERDER}
+          onChoose={choose}
+          onPress={pressOn(own, herderAt, herderTop)}
+        >
+          <AnimalFigure
+            animal="herder"
+            x={herderHome.x}
+            y={herderHome.y}
+            size={herder.scale}
+            mood={herderOn ? "resting" : "stuck"}
+          />
+          {herderBusy && <Dots x={herderHome.x} y={herderHome.y - herderHeight - 14} />}
+        </Someone>
+      ),
+    },
+    ...tasks.flatMap((task) => {
+      const slot = SLOTS[slots.get(task.id) ?? -1];
+      if (slot === undefined) return [];
+      const home = placeOn(own, slot);
+      const animal = animalOf(task.agent);
+      const sprite = spriteOf(animal);
+      const height = sprite.height * sprite.scale;
+      // Room for the bubble.
+      const top = height + 42;
+      const at = standing(task.id, own, home, top);
+      const mood = moodOf(task, items);
+      const ended = task.stage === "done" || task.stage === "failed";
+      const note = { done: " · 完成", failed: " · 失败", stuck: " · 卡住" }[
+        task.stage as "done" | "failed" | "stuck"
+      ];
+      const figure = (
+        <Someone
+          key={task.id}
+          id={task.id}
+          label={`${task.title}，${task.agent}`}
+          name={`${shortTitle(task.title, note === undefined ? 16 : 12)}${note ?? ""}`}
+          x={home.x}
+          y={home.y}
+          at={at}
+          height={height}
+          dim={ended}
+          chosen={chosen === task.id}
+          onChoose={choose}
+          onPress={pressOn(own, at, top)}
+        >
+          <AnimalFigure animal={animal} x={home.x} y={home.y} size={sprite.scale} mood={mood} />
+          {mood === "busy" && <Dots x={home.x} y={home.y - height - 16} />}
+          {mood === "waiting" && (
+            <Bubble
+              x={home.x}
+              y={home.y - height - 38}
+              text={bubbleText(items.find((i) => i.sessionId === task.id))}
+            />
+          )}
+        </Someone>
+      );
+      return [{ id: task.id, y: at.y, figure }];
+    }),
+  ];
+  // Those in front are drawn last, and read last by a screen reader. The dragged one is on top.
+  const front = (one: { id: string; y: number }): number =>
+    one.id === drag?.id ? Number.POSITIVE_INFINITY : one.y;
+  people.sort((a, b) => front(a) - front(b));
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: a click beside the animals only clears the choice; Escape does the same (PasturePage)
     <svg
       viewBox={`0 0 ${VIEW.width} ${VIEW.height}`}
-      className={`pasture-map ${chosen === undefined ? "" : "pasture-picked"}`}
-      onClick={() => onChoose(undefined)}
+      ref={svg}
+      className={`pasture-map ${chosen === undefined ? "" : "pasture-picked"} ${drag === undefined ? "" : "pasture-dragging"}`}
+      onClick={() => choose(undefined)}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={letGo}
+      onLostPointerCapture={letGo}
     >
       <title>营地</title>
       {others.map(({ device, land }) => (
@@ -297,70 +494,25 @@ export function PastureMap({
           {shortTitle(name, 30)} · 这台
         </text>
       )}
-      <Someone
-        id={HERDER}
-        label="主管"
-        name={herderOn ? "主管" : "主管 · 没启动"}
-        x={home.x}
-        y={home.y}
-        height={herder.height * herder.scale}
-        dim={!herderOn}
-        chosen={chosen === HERDER}
-        onChoose={onChoose}
-      >
-        <AnimalFigure
-          animal="herder"
-          x={home.x}
-          y={home.y}
-          size={herder.scale}
-          mood={herderOn ? "resting" : "stuck"}
-        />
-        {herderBusy && <Dots x={home.x} y={home.y - herder.height * herder.scale - 14} />}
-      </Someone>
-      {placed.map(({ task, at }) => {
-        const animal = animalOf(task.agent);
-        const sprite = spriteOf(animal);
-        const height = sprite.height * sprite.scale;
-        const mood = moodOf(task, items);
-        const ended = task.stage === "done" || task.stage === "failed";
-        const note = { done: " · 完成", failed: " · 失败", stuck: " · 卡住" }[
-          task.stage as "done" | "failed" | "stuck"
-        ];
+      {people.map((one) => one.figure)}
+      {others.map(({ device, land }) => {
+        const id = deviceKey(device.id);
+        const home = { x: land.x, y: land.y + 10 };
+        const top = Math.min(herderHeight + 6, home.y);
+        const at = standing(id, land, home, top);
         return (
-          <Someone
-            key={task.id}
-            id={task.id}
-            label={`${task.title}，${task.agent}`}
-            name={`${shortTitle(task.title, note === undefined ? 16 : 12)}${note ?? ""}`}
-            x={at.x}
-            y={at.y}
-            height={height}
-            dim={ended}
-            chosen={chosen === task.id}
-            onChoose={onChoose}
-          >
-            <AnimalFigure animal={animal} x={at.x} y={at.y} size={sprite.scale} mood={mood} />
-            {mood === "busy" && <Dots x={at.x} y={at.y - height - 16} />}
-            {mood === "waiting" && (
-              <Bubble
-                x={at.x}
-                y={at.y - height - 38}
-                text={bubbleText(items.find((i) => i.sessionId === task.id))}
-              />
-            )}
-          </Someone>
+          <OtherDevice
+            key={device.id}
+            device={device}
+            reached={reached}
+            home={home}
+            at={at}
+            chosen={chosen === id}
+            onChoose={choose}
+            onPress={pressOn(land, at, top)}
+          />
         );
       })}
-      {others.map(({ device, land }) => (
-        <OtherDevice
-          key={device.id}
-          device={device}
-          reached={reached}
-          land={land}
-          chosen={chosen === deviceKey(device.id)}
-          onChoose={onChoose}
-        />
-      ))}
     </svg>
   );
 }

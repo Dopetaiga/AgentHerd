@@ -72,11 +72,16 @@
 
 .pasture-someone {
   cursor: pointer;
+  touch-action: none;
   outline: none;
   transition: opacity 0.15s;
 }
 .pasture-picked .pasture-someone:not(.pasture-chosen) {
   opacity: 0.5;
+}
+.pasture-dragging,
+.pasture-dragging .pasture-someone {
+  cursor: grabbing;
 }
 .pasture-ring {
   fill: none;
