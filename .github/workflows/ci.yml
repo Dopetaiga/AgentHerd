@@ -18,7 +18,9 @@ env:
   CI: "true"
 
 jobs:
-  # A documents-only change skips the macOS and Windows jobs. If this job fails, they run.
+  # A documents-only pull request skips the macOS and Windows jobs. If this job fails, they run.
+  # Pushes to main always run in full: a newer push cancels a waiting run, so a push of documents
+  # can be the first to test the code merged just before it.
   scope:
     name: Scope
     runs-on: ubuntu-latest
@@ -37,15 +39,13 @@ jobs:
         id: scope
         env:
           EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
         run: |
-          base=""
           if [ "$EVENT" = pull_request ]; then
-            base="HEAD^1" # The checkout is the PR merged into its base branch.
-          elif [ "$EVENT" = push ] && git fetch --no-tags --depth=1 origin "$BEFORE"; then
-            base="$BEFORE"
+            # The checkout is the PR merged into its base branch.
+            node scripts/ci-scope.ts "HEAD^1" | tee -a "$GITHUB_OUTPUT"
+          else
+            echo "code=true" | tee -a "$GITHUB_OUTPUT"
           fi
-          node scripts/ci-scope.ts "$base" | tee -a "$GITHUB_OUTPUT"
 
   dws-windows-write:
     name: DingTalk native write comparison
