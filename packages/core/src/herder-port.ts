@@ -183,8 +183,8 @@ export interface HerderHost {
   apps?(): string[];
   /** The owner's mailbox sources (ADR 0099). */
   mailboxSources?(): MailboxSource[];
-  addMailboxSource?(input: MailboxSourceInput): MailboxSource;
-  changeMailboxSource?(id: string, patch: MailboxPatch): MailboxSource;
+  addMailboxSource?(input: MailboxSourceInput): MailboxSource | Promise<MailboxSource>;
+  changeMailboxSource?(id: string, patch: MailboxPatch): MailboxSource | Promise<MailboxSource>;
   removeMailboxSource?(id: string): boolean;
   /** One look without keeping anything. */
   tryMailboxSource?(input: MailboxSourceInput): Promise<Letter[]>;

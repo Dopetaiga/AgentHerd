@@ -586,6 +586,11 @@ the same 信箱 ([ADR 0099](../adr/0099-a-mailbox-for-the-herder.md),
   by file name, optionally with a case-insensitive suffix in `match`. The first check
   records the baseline. An arbitrary command is labeled unverified, even on exit zero.
 - **Review.** Preview and recurring execution have separate [owner checks](06-security.md#mailbox-scripts-and-readers).
+  The preview card grants a single read. A recurring permission card says the source is
+  waiting for approval and pauses after two minutes without a decision. The mailbox keeps
+  pending sources out of its running count. On setup or resume, the Herder waits for the
+  scheduled check to finish before reporting the outcome. A saved source can still be
+  paused or waiting for its first successful read.
   Existing scripts without a grant pause on upgrade. The owner can compare and restore
   earlier configurations. Restoring a script pauses it for review. A new page match on
   the same URL can revert on its first failure if the owner explicitly enabled that choice

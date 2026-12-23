@@ -349,9 +349,14 @@ export class Herd {
         ? {}
         : {
             mailboxSources: () => this.mailbox?.list() ?? [],
-            addMailboxSource: (input: MailboxSourceInput) => this.needMailbox().add(input),
-            changeMailboxSource: (id: string, patch: MailboxPatch) =>
-              this.needMailbox().set(id, patch),
+            addMailboxSource: (input: MailboxSourceInput) => {
+              const box = this.needMailbox();
+              return box.afterSetup(box.add(input));
+            },
+            changeMailboxSource: (id: string, patch: MailboxPatch) => {
+              const box = this.needMailbox();
+              return box.afterSetup(box.set(id, patch));
+            },
             removeMailboxSource: (id: string) => this.mailbox?.remove(id) ?? false,
             tryMailboxSource: (input: MailboxSourceInput) => this.needMailbox().tryOut(input),
             finishLetters: (delivery: LetterDelivery, reply?: string) =>
@@ -795,6 +800,8 @@ export class Herd {
 
   async stop(): Promise<void> {
     this.runner.stopDispatch();
+    // Release any mailbox permission wait before joining the Herder's current turn.
+    this.mailbox?.stop();
     await this.herder?.stop();
     this.board.stop();
     this.ctx.watchdog.stop();
@@ -816,7 +823,6 @@ export class Herd {
     await this.ctx.inbox.stop();
     this.ctx.outbox.stop();
     this.github?.stop();
-    this.mailbox?.stop();
     this.waits.stop();
     if (this.started) await this.opts.channel.stop();
     this.store.audit("herd.stopped", {});

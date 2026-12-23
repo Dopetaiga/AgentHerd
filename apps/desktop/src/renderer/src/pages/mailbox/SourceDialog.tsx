@@ -238,10 +238,17 @@ export function SourceDialog({
     setBusy(undefined);
     if (v !== undefined) {
       onView(v);
+      const saved = v.sources.find((s) =>
+        source ? s.id === source.id : !view.sources.some((old) => old.id === s.id),
+      );
       useApp
         .getState()
         .toast(
-          editing ? `已保存「${draft.name.trim()}」` : `已添加「${draft.name.trim()}」`,
+          saved?.health?.needsApproval && !saved.paused
+            ? `「${saved.name}」尚未开始监听，请在桌面宠物或飞书确认授权`
+            : editing
+              ? `已保存「${draft.name.trim()}」`
+              : `已添加「${draft.name.trim()}」`,
           "info",
         );
       onClose();

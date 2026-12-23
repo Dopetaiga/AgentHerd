@@ -61,6 +61,11 @@ describe("the 信箱 page (ADR 0099)", () => {
   });
 
   it("separates unverified reads, pending retries and channel acceptance", () => {
+    const page = { ...prices, paused: false, fails: 0, config: { reader: "page" }, started: true };
+    const health = { revision: "new", runs: [], revisions: [], needsApproval: true };
+    expect(sourceState({ ...page, health }).label).toBe("待授权 · 尚未监听");
+    expect(sourceState({ ...page, health, paused: true }).label).toBe("未授权 · 已暂停");
+    expect(sourceState(page).label).toBe("监听中");
     const l = view.letters[0];
     if (!l) throw new Error("missing letter");
     const base = { ...l, fate: "now" as const };

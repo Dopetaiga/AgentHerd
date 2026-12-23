@@ -155,7 +155,7 @@ export interface SourceState {
 
 export function sourceState(s: MailboxSource): SourceState {
   if (s.health?.needsApproval)
-    return { label: s.paused ? "待授权 · 已暂停" : "等待确认", tone: "amber" };
+    return { label: s.paused ? "未授权 · 已暂停" : "待授权 · 尚未监听", tone: "amber" };
   if (s.paused) return { label: "停着", tone: "gray" };
   if (s.lastError !== undefined && s.fails > 0) {
     return { label: s.fails >= 3 ? `连着 ${s.fails} 次没取到` : "上次没取到", tone: "red" };
@@ -167,7 +167,7 @@ export function sourceState(s: MailboxSource): SourceState {
   if (result === "unverified" || (s.started && s.kind === "script" && !s.config.reader))
     return { label: "命令已执行，内容未核实", tone: "amber" };
   if (!s.started) return { label: "第一次还没看", tone: "amber" };
-  return { label: "正常", tone: "green" };
+  return { label: s.kind === "script" ? "监听中" : "正常", tone: "green" };
 }
 
 /** 「每 10 分钟 · 上次 今天 14:05 · 来了 3 封」; a timer: 「下次：11月23日 09:00 · 上次 …」. */

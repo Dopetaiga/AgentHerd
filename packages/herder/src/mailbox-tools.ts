@@ -360,11 +360,13 @@ const ACT_WORDS: Record<MailboxAct, string> = {
 export function sourceLine(s: MailboxSource): string {
   const state = s.paused
     ? "paused"
-    : s.lastError !== undefined
-      ? `failing (${s.lastError})`
-      : s.started
-        ? `ok, last ${s.kind === "timer" ? "run" : "look"} ${s.lastRunAt?.slice(0, 16) ?? "-"}`
-        : "first look pending";
+    : s.health?.needsApproval
+      ? "approval required, not monitoring"
+      : s.lastError !== undefined
+        ? `failing (${s.lastError})`
+        : s.started
+          ? `ok, last ${s.kind === "timer" ? "run" : "look"} ${s.lastRunAt?.slice(0, 16) ?? "-"}`
+          : "first look pending";
   if (s.kind === "timer") {
     const when = s.config.when as ScheduleWhen | undefined;
     return `- ${s.id.slice(0, 8)} "${s.name}" (timer, ${when === undefined ? "?" : describeWhen(when)}, ${state}) — ${s.note.replace(/\s+/g, " ").slice(0, 200)}`;
@@ -374,7 +376,7 @@ export function sourceLine(s: MailboxSource): string {
     ? `last verified ${health.verifiedAt ?? "unknown"}, coverage ${health.completeAt ?? "unknown"}, gap ${health.gapSince ?? "-"} to ${health.recoveredAt ?? "-"}, retry ${health.retryAt ?? "-"}, latest ${health.runs[0]?.result ?? "-"}${health.needsApproval ? ", needs approval" : ""}${health.overdue ? ", overdue" : ""}`
     : "";
   const trials = s.act === "trial" ? `, ${s.trials} item(s) so far` : "";
-  return `- ${s.id.slice(0, 8)} "${s.name}" (${s.kind}, every ${s.everyMinutes} min, ${ACT_WORDS[s.act]}${trials}, ${s.letters} letters, ${s.kind === "script" && !s.config.reader && !s.paused && !s.lastError ? "command only, content unverified" : state}) ${evidence} ${health?.hint ?? ""} latest reminder ${health?.reminder?.status ?? "-"}, recent decisions and receipts ${JSON.stringify(health?.recent ?? [])} ${JSON.stringify(s.config)} — ${s.note}`;
+  return `- ${s.id.slice(0, 8)} "${s.name}" (${s.kind}, every ${s.everyMinutes} min, ${ACT_WORDS[s.act]}${trials}, ${s.letters} letters, ${s.kind === "script" && !s.config.reader && s.started && !health?.needsApproval && !s.paused && !s.lastError ? "command only, content unverified" : state}) ${evidence} ${health?.hint ?? ""} latest reminder ${health?.reminder?.status ?? "-"}, recent decisions and receipts ${JSON.stringify(health?.recent ?? [])} ${JSON.stringify(s.config)} — ${s.note}`;
 }
 
 function oneSource(host: HerderHost, query: string): MailboxSource {
@@ -392,6 +394,18 @@ function oneSource(host: HerderHost, query: string): MailboxSource {
 }
 
 const TOLD = "; tell the owner in one short line what you set up, in their words";
+
+function setupResult(s: MailboxSource, action: "added" | "changed"): string {
+  const line = sourceLine(s);
+  if (s.kind !== "script") return `${action} ${line}${TOLD}`;
+  if (s.paused)
+    return `Paused, no monitoring. Report the pause and any error. Do not retry without the owner asking. ${line}`;
+  if (s.health?.needsApproval)
+    return `Recurring checks are NOT authorized. Do not report an active watch. ${line}`;
+  if (s.lastError || !s.started)
+    return `Monitoring has not been verified. Report the current check status. ${line}`;
+  return `Monitoring active. Report the actual check result and interval. ${line}`;
+}
 
 export function mailboxTools(host: HerderHost, turn: () => TurnContext): AgentTool[] {
   const tools: unknown[] = [];
@@ -468,8 +482,7 @@ export function mailboxTools(host: HerderHost, turn: () => TurnContext): AgentTo
               : { everyMinutes: args.everyMinutes }),
             ...(act === undefined ? {} : { act }),
           };
-          const s = add(input);
-          return ok(`added ${sourceLine(s)}${TOLD}`);
+          return ok(setupResult(await add(input), "added"));
         },
       },
       {
@@ -574,9 +587,9 @@ export function mailboxTools(host: HerderHost, turn: () => TurnContext): AgentTo
               : {}),
             ...(act === undefined ? {} : { act }),
           };
-          const next = host.changeMailboxSource?.(s.id, patch);
+          const next = await host.changeMailboxSource?.(s.id, patch);
           if (next === undefined) throw new Error("sources cannot be changed here");
-          return ok(`changed ${sourceLine(next)}${TOLD}`);
+          return ok(setupResult(next, "changed"));
         },
       },
       {

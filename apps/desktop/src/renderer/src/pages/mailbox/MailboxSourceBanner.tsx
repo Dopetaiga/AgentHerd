@@ -97,7 +97,7 @@ export function MailboxSourceBanner({
             <>
               <Button
                 size="sm"
-                disabled={busy || source.paused}
+                disabled={busy || source.paused || source.health?.needsApproval}
                 onClick={() =>
                   void run(
                     () => call((h) => h.mailboxRun(source.id)),

@@ -306,6 +306,15 @@ export class Mailbox {
       .map((s) => (s.kind === "timer" ? s : { ...s, health: this.health.view(s) }));
   }
 
+  /** Let the owner see the permission card before the Herder reports the outcome.
+   * Join the check already scheduled by add/set. A preview never counts as that check. */
+  async afterSetup(source: MailboxSource): Promise<MailboxSource> {
+    if (source.kind !== "script") return source;
+    if (!source.paused) await this.running.get(source.id);
+    const current = this.one(source.id);
+    return { ...current, health: this.health.view(current) };
+  }
+
   letters(limit = 200, sourceId?: string): StoredLetter[] {
     return this.store.letters(limit, sourceId);
   }

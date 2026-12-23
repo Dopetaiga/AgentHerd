@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, open, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
+import type { AskView, MessageRef } from "@agentherd/protocol";
 import { guardCheck } from "@agentherd/rules";
 import type { HerdContext } from "./herd-context.ts";
 import type { OwnerInputSource } from "./inbox.ts";
@@ -337,40 +338,79 @@ export class MailboxHealth {
     const prior = rollback
       ? `\n${zh ? "原匹配文字" : "Previous match"} · ${rollback.config.match}`
       : "";
-    const text = `${s.name} · ${purpose} · ${s.act}\n${detail}${prior}${guarded.hit ? `\n${guarded.reason}` : ""}`;
-    if (text.length > 3000 || store.redactMailbox(text) !== text)
+    const action = zh
+      ? {
+          sort: "主管分拣",
+          notify: "直接提醒",
+          trial: "试运行",
+          offer: "每封都问我",
+          auto: "自动开任务",
+        }[s.act]
+      : s.act;
+    const text = `${s.name} · ${purpose} · ${action}\n${detail}${prior}${guarded.hit ? `\n${guarded.reason}` : ""}`;
+    const pending = preview
+      ? zh
+        ? "本次只试读，不会开启监听。"
+        : "Preview only. This will not start monitoring."
+      : once
+        ? zh
+          ? "仅授权这一次检查，不会自动继续。"
+          : "This approval covers one check only."
+        : zh
+          ? "等待授权，尚未开始监听。请在 2 分钟内确认，超时将暂停。"
+          : "Awaiting approval, not monitoring yet. Approve within 2 minutes or the source will pause.";
+    const view: AskView = {
+      kind: "ask",
+      askId,
+      text: `${pending}\n\n${text}`,
+      options: [
+        { action: "approve", label: zh ? "同意" : "Approve" },
+        ...(rollback
+          ? [
+              {
+                action: "approve-rollback",
+                label: zh
+                  ? "同意，首次失败时恢复原匹配"
+                  : "Approve and restore old match on failure",
+              },
+            ]
+          : []),
+        { action: "deny", label: zh ? "拒绝" : "Deny" },
+      ],
+    };
+    if (view.text.length > 3000 || store.redactMailbox(view.text) !== view.text)
       throw new Error("Cannot show the full command safely");
+    let ref: MessageRef | undefined;
     const approved = await new Promise<boolean>((resolve) => {
       const timeout = clock.after(120000, () => finish(false));
       const finish = (ok: boolean, allowRollback = false) => {
+        if (!this.requests.delete(askId)) return;
         if (rollback) rollback.authorized = allowRollback;
         timeout.cancel();
-        this.requests.delete(askId);
         outbox.drop((v) => v.kind === "ask" && v.askId === askId);
+        if (ref) {
+          const final = ok
+            ? zh
+              ? "已同意"
+              : "Approved"
+            : zh
+              ? "未授权，卡片已失效"
+              : "Not approved. This request is closed.";
+          void opts.channel
+            .update(ref, { ...view, text, final })
+            .catch((error: Error) =>
+              store.audit("send.error", { kind: "ask", message: error.message }),
+            );
+        }
         resolve(ok);
       };
       this.requests.set(askId, { local, id: s.id, finish });
-      void outbox
-        .send({
-          kind: "ask",
-          askId,
-          text,
-          options: [
-            { action: "approve", label: zh ? "同意" : "Approve" },
-            ...(rollback
-              ? [
-                  {
-                    action: "approve-rollback",
-                    label: zh
-                      ? "同意，首次失败时恢复原匹配"
-                      : "Approve and restore old match on failure",
-                  },
-                ]
-              : []),
-            { action: "deny", label: zh ? "拒绝" : "Deny" },
-          ],
-        })
-        .catch(() => finish(false));
+      void outbox.send(view).then(
+        (sent) => {
+          ref = sent;
+        },
+        () => finish(false),
+      );
     });
     if (approved && !once && this.read(s.id).revision === h.revision) {
       const dependency = file ? await fileStamp(file, cwd).catch(() => undefined) : undefined;

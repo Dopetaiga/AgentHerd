@@ -107,6 +107,74 @@ const titles = (d: LetterDelivery | undefined) =>
   d?.groups.flatMap((g) => g.letters.map((l) => l.title)) ?? [];
 
 describe("E2E-MAILBOX-RELIABILITY (#282)", () => {
+  it("keeps the Herder's reply pending until approval and the first read, including resume", async () => {
+    const { herd, channel, host, source } = await setup();
+    const port = host();
+    if (!port?.addMailboxSource || !port.changeMailboxSource) throw new Error("missing tools");
+    const done = vi.fn();
+    const added = Promise.resolve(
+      port.addMailboxSource({
+        name: "registration",
+        kind: "script",
+        by: "herder",
+        config: { reader: "page", url: "https://example.org", match: "registration" },
+      }),
+    ).then(done);
+    await new Promise((r) => setImmediate(r));
+    const first = channel.messages.at(-1)?.view;
+    if (first?.kind !== "ask") throw new Error("missing permission card");
+    expect(done).not.toHaveBeenCalled();
+    expect(first.text).toContain("not monitoring");
+    expect(herd.mailbox?.list()[0]?.health?.needsApproval).toBe(true);
+    expect(source.looks).toHaveLength(0);
+    await channel.tap(first.askId, "deny");
+    await added;
+    expect(channel.messages.at(-1)?.view).toMatchObject({
+      final: expect.stringContaining("Not approved"),
+    });
+    expect(done).toHaveBeenCalledWith(expect.objectContaining({ paused: true, started: false }));
+    const id = herd.mailbox?.list()[0]?.id;
+    if (!id) throw new Error("missing source");
+    const resumed = Promise.resolve(port.changeMailboxSource(id, { paused: false })).then(done);
+    await new Promise((r) => setImmediate(r));
+    expect(done).toHaveBeenCalledTimes(1);
+    const second = channel.messages.at(-1)?.view;
+    if (second?.kind !== "ask") throw new Error("missing new approval");
+    await channel.tap(second.askId, "approve");
+    await resumed;
+    expect(channel.messages.at(-1)?.view).toMatchObject({ final: "Approved" });
+    expect(done).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        started: true,
+        paused: false,
+        health: expect.objectContaining({ verifiedAt: expect.any(String) }),
+      }),
+    );
+    expect(source.looks).toHaveLength(1);
+  });
+
+  it("closes a timed out approval and ignores late taps without starting the source", async () => {
+    const { herd, channel, clock, host, source } = await setup();
+    const adding = host()?.addMailboxSource?.({
+      name: "registration",
+      kind: "script",
+      by: "herder",
+      config: { reader: "page", url: "https://example.org", match: "registration" },
+    });
+    await new Promise((r) => setImmediate(r));
+    const card = channel.messages.at(-1)?.view;
+    if (card?.kind !== "ask") throw new Error("missing permission card");
+    await clock.advance(120_000);
+    expect(await adding).toMatchObject({ paused: true, started: false });
+    expect(channel.messages.at(-1)?.view).toMatchObject({
+      final: expect.stringContaining("closed"),
+    });
+    await channel.tap(card.askId, "approve");
+    await herd.checkMailbox();
+    expect(source.looks).toHaveLength(0);
+    expect(herd.mailbox?.list()[0]?.paused).toBe(true);
+  });
+
   it.each([24, 25, "preview"] as const)(
     "upgrades %s without inferring receipts or running legacy commands",
     async (previous) => {
