@@ -495,7 +495,8 @@ export function mailboxTools(host: HerderHost, turn: () => TurnContext): AgentTo
           _id: string,
           args: { kind: MailboxKind; name?: string; note?: string; config?: ConfigArgs },
         ) => {
-          if (args.kind === "script") ownerAsked(turn, "preview a local reader or command");
+          // A try runs the command, so other people's words must not be able to ask for one.
+          if (args.kind === "script") ownerAsked(turn, "try a script");
           if (host.tryMailboxSource === undefined) throw new Error("sources cannot be tried here");
           const letters = await host.tryMailboxSource({
             kind: args.kind,

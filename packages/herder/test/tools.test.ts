@@ -908,6 +908,21 @@ describe("mail, GitHub work and 小红书 through the mailbox (ADR 0100)", () =>
     ).rejects.toThrow();
   });
 
+  it("a script is tried only when the owner asked; other sources can still be checked", async () => {
+    const script = { kind: "script", config: { command: "echo []" } };
+    for (const kind of ["event", "intake", "scheduled", "letters"] as const) {
+      const { call } = tools({ kind }, { mailbox: [] });
+      await expect(call("mailbox_try", script)).rejects.toThrow(/only the owner/);
+      const feed = { kind: "rss", config: { url: "https://example.com/feed" } };
+      expect(await call("mailbox_try", feed)).toContain("it works");
+    }
+    for (const kind of ["owner", "answer"] as const) {
+      expect(await tools({ kind }, { mailbox: [] }).call("mailbox_try", script)).toContain(
+        "command finished, content unverified",
+      );
+    }
+  });
+
   it("only the owner adds, changes or removes a source", async () => {
     for (const kind of ["event", "intake", "scheduled", "letters"] as const) {
       const mailbox: MailboxSource[] = [];
