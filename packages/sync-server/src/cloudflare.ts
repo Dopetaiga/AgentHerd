@@ -10,7 +10,8 @@ import {
   type SqlValue,
   SyncCore,
 } from "./core.ts";
-import { HERD_PATH, PING, PONG } from "./protocol.ts";
+import { type Answer, PASSWORD_MIN, PasswordGate, plainPassword } from "./password.ts";
+import { HERD_PATH, PING, PONG, sha256 } from "./protocol.ts";
 
 // The parts of Cloudflare's runtime this file uses. Its own type package would replace Node's
 // globals for the whole package.
@@ -34,6 +35,8 @@ export interface CfState {
     transactionSync<T>(run: () => T): T;
     getAlarm(): Promise<number | null>;
     setAlarm(at: number): Promise<void>;
+    get(key: string): Promise<unknown>;
+    put(key: string, value: string): Promise<void>;
   };
 }
 export interface CfEnv {
@@ -41,14 +44,19 @@ export interface CfEnv {
     idFromName(name: string): unknown;
     get(id: unknown): { fetch(request: Request): Promise<Response> };
   };
-  /** A secret of the Worker. */
-  ACCESS_CODE: string;
+  /** The server's password, a secret of the Worker. A short or missing one lets nobody in. */
+  PASSWORD?: string;
 }
 declare const WebSocketPair: new () => { 0: CfWebSocket; 1: CfWebSocket };
 declare const WebSocketRequestResponsePair: new (request: string, response: string) => unknown;
 
 const OPEN = 1;
 const EXPIRE_MS = 24 * 60 * 60_000;
+/**
+ * The one object that counts wrong passwords, for all herds. A herd's id has 22 characters, so none
+ * has this name, and the Worker passes nothing from outside on to it.
+ */
+const GATE = "password";
 
 class ObjectSql implements Sql {
   readonly #storage: CfState["storage"];
@@ -100,10 +108,13 @@ export class Herd {
   readonly #ctx: CfState;
   readonly #core: SyncCore;
   protected readonly sql: ObjectSql;
+  #gate: PasswordGate | undefined;
+  readonly #env: CfEnv;
   #alarmChecked = false;
 
   constructor(ctx: CfState, env: CfEnv) {
     this.#ctx = ctx;
+    this.#env = env;
     this.sql = new ObjectSql(ctx.storage);
     this.#core = new SyncCore({
       sql: this.sql,
@@ -112,7 +123,12 @@ export class Herd {
           .getWebSockets()
           .filter((socket) => socket.readyState === OPEN)
           .map((socket) => new ObjectPeer(socket)),
-      code: env.ACCESS_CODE,
+      allow: async (who, password) => {
+        const gate = env.HERDS.get(env.HERDS.idFromName(GATE));
+        const body = JSON.stringify({ who, password });
+        const answer = await gate.fetch(new Request(`https://${GATE}/`, { method: "POST", body }));
+        return (await answer.text()) as Answer;
+      },
       now: () => this.now(),
       limits: this.limits(),
     });
@@ -130,12 +146,34 @@ export class Herd {
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (url.hostname === GATE) {
+      const { who, password } = (await request.json()) as { who: string; password: string };
+      return new Response(await this.#passwords().allow(who, password));
+    }
     const herd = HERD_PATH.exec(url.pathname)?.[1];
     if (herd === undefined) return new Response(null, { status: 404 });
     const { 0: client, 1: server } = new WebSocketPair();
     this.#ctx.acceptWebSocket(server);
     this.#core.connect(new ObjectPeer(server), herd, url.host);
     return new Response(null, { status: 101, webSocket: client } as ResponseInit);
+  }
+
+  #passwords(): PasswordGate {
+    const encode = (text: string) => sha256(new TextEncoder().encode(text));
+    const { storage } = this.#ctx;
+    this.#gate ??= new PasswordGate({
+      matches: async (password) => {
+        const own = plainPassword(this.#env.PASSWORD ?? "");
+        // Hashes of equal length: the time to compare says nothing about the password.
+        return own.length >= PASSWORD_MIN && (await encode(password)) === (await encode(own));
+      },
+      now: () => this.now(),
+      kept: {
+        load: async () => (await storage.get("tries")) as string | undefined,
+        save: (text) => storage.put("tries", text),
+      },
+    });
+    return this.#gate;
   }
 
   async webSocketMessage(socket: CfWebSocket, data: string | ArrayBuffer): Promise<void> {

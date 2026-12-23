@@ -125,10 +125,10 @@ export class Connection {
     this.#socket.send(text);
   }
 
-  async create(device: TestDevice, code: string): Promise<void> {
+  async create(device: TestDevice, password: string): Promise<void> {
     const text = signInText("create", this.herd, this.host, this.nonce, device.id);
     const sig = await device.sign(text);
-    this.send({ t: "create", device: device.id, key: device.key, code, sig });
+    this.send({ t: "create", device: device.id, key: device.key, password, sig });
   }
 
   async hello(device: TestDevice, after = 0): Promise<void> {
@@ -142,8 +142,17 @@ export class Connection {
     return (await this.next("stored")).seq;
   }
 
-  async add(device: TestDevice): Promise<void> {
-    this.send({ t: "add", device: device.id, key: device.key });
+  /** Opens a pairing slot. */
+  async open(password: string): Promise<string> {
+    const pairing = randomId();
+    this.send({ t: "pair-open", pairing, password });
+    await this.next("pair-opened");
+    return pairing;
+  }
+
+  async add(device: TestDevice, password: string): Promise<void> {
+    const pairing = await this.open(password);
+    this.send({ t: "add", device: device.id, key: device.key, pairing });
     await this.next("added");
   }
 

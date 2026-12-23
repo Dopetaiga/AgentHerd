@@ -10,7 +10,7 @@ import { Miniflare } from "miniflare";
 import { expect, it } from "vitest";
 import { randomId } from "../src/protocol.ts";
 import { Connection, signIn, TestDevice } from "./device.ts";
-import { CODE, scenario, type TestHost } from "./scenario.ts";
+import { PASSWORD, scenario, type TestHost } from "./scenario.ts";
 
 async function cloudflareHost(): Promise<TestHost & { rows(herd: string): Promise<number> }> {
   const bundle = await build({
@@ -31,7 +31,7 @@ async function cloudflareHost(): Promise<TestHost & { rows(herd: string): Promis
       compatibilityDate: "2026-07-01",
       durableObjects: { HERDS: { className: "TestHerd", useSQLite: true } },
       durableObjectsPersist: persist,
-      bindings: { ACCESS_CODE: CODE },
+      bindings: { PASSWORD },
     });
     address = (await mf.ready).origin;
     return mf;
@@ -62,9 +62,9 @@ it("a message between two devices writes at most 8 rows, cleanup included", asyn
   const herd = randomId();
   const [one, two] = [await TestDevice.make(), await TestDevice.make()];
   const a = await Connection.open(host.address(), herd);
-  await a.create(one, CODE);
+  await a.create(one, PASSWORD);
   await a.next("ready");
-  await a.add(two);
+  await a.add(two, PASSWORD);
   const { connection: b } = await signIn(host.address(), herd, two);
   const before = await host.rows(herd);
   const n = 20;

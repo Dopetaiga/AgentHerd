@@ -47,12 +47,14 @@ export const PONG = '{"t":"pong"}';
 
 export type DeviceFrame =
   | { t: "hello"; device: string; sig: string; after: number }
-  | { t: "create"; device: string; key: string; code: string; sig: string }
+  | { t: "create"; device: string; key: string; password: string; sig: string }
   | { t: "send"; id: string; to?: string; body: string }
   | { t: "ack"; seq: number }
-  | { t: "add"; device: string; key: string }
-  | { t: "revoke"; device: string }
-  | { t: "pair-open"; pairing: string }
+  /** Uses up the pairing this device opened. */
+  | { t: "add"; device: string; key: string; pairing: string }
+  /** Without a password only for itself. */
+  | { t: "revoke"; device: string; password?: string }
+  | { t: "pair-open"; pairing: string; password: string }
   | { t: "pair-close"; pairing: string }
   | { t: "pair"; pairing: string; body: string }
   | { t: "pair-more"; pairing: string; body: string }
@@ -60,7 +62,8 @@ export type DeviceFrame =
 
 export type RefusedWhy =
   | "not-known"
-  | "wrong-code"
+  | "wrong-password"
+  | "too-many-tries"
   | "herd-exists"
   | "too-big"
   | "too-fast"
@@ -84,6 +87,7 @@ export type ServerFrame =
   | { t: "stored"; id: string; seq: number }
   | { t: "message"; seq: number; id: string; from: string; body: string }
   | ({ t: "here" } & DevicePresence)
+  /** To every device that is connected, like `revoked`. */
   | { t: "added"; device: string }
   | { t: "revoked"; device: string }
   | { t: "pair-opened"; pairing: string }
@@ -106,6 +110,7 @@ const id = matches(/^[A-Za-z0-9_-]{22}$/, 22);
 const key = matches(/^[A-Za-z0-9_-]{43}$/, 43);
 const sig = matches(/^[A-Za-z0-9_-]{86}$/, 86);
 const base64url = /^[A-Za-z0-9_-]+$/;
+const password: Check = (v) => typeof v === "string" && v !== "" && v.length <= 200;
 const count: Check = (v) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 const optional =
   (check: Check): Check =>
@@ -114,13 +119,13 @@ const optional =
 
 const SHAPES: Record<DeviceFrame["t"], Record<string, Check>> = {
   hello: { device: key, sig, after: count },
-  create: { device: key, key, code: matches(/^[\x21-\x7e]+$/, 200), sig },
+  create: { device: key, key, password, sig },
   // A longer body is still read, so that the answer can say it is too big.
   send: { id, to: optional(key), body: matches(base64url, LIMITS.frame) },
   ack: { seq: count },
-  add: { device: key, key },
-  revoke: { device: key },
-  "pair-open": { pairing: id },
+  add: { device: key, key, pairing: id },
+  revoke: { device: key, password: optional(password) },
+  "pair-open": { pairing: id, password },
   "pair-close": { pairing: id },
   pair: { pairing: id, body: matches(base64url, LIMITS.pairBody) },
   "pair-more": { pairing: id, body: matches(base64url, LIMITS.pairBody) },

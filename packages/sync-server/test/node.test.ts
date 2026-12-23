@@ -7,14 +7,14 @@ import { expect, it } from "vitest";
 import { type NodeServer, startServer } from "../src/node.ts";
 import { randomId } from "../src/protocol.ts";
 import { Connection, TestDevice } from "./device.ts";
-import { CODE, scenario, TEST_LIMITS, type TestHost } from "./scenario.ts";
+import { PASSWORD, scenario, TEST_LIMITS, type TestHost } from "./scenario.ts";
 
 async function nodeHost(data: string): Promise<TestHost> {
   let offset = 0;
   const start = () =>
     startServer({
       data,
-      code: CODE,
+      matches: async (password) => password === PASSWORD,
       host: "127.0.0.1",
       now: () => Date.now() + offset,
       limits: TEST_LIMITS,
@@ -47,7 +47,7 @@ it("keeps files only for herds that were made, readable by the owner alone", asy
 
   const herd = randomId();
   const c = await Connection.open(host.address(), herd);
-  await c.create(await TestDevice.make(), CODE);
+  await c.create(await TestDevice.make(), PASSWORD);
   await c.next("ready");
   expect(readdirSync(data)).toContain(`${herd}.db`);
   if (process.platform !== "win32") {
@@ -58,11 +58,11 @@ it("keeps files only for herds that were made, readable by the owner alone", asy
 });
 
 it("the core and the protocol import nothing from Node or Cloudflare", () => {
-  for (const file of ["core.ts", "protocol.ts"]) {
+  for (const file of ["core.ts", "password.ts", "protocol.ts"]) {
     const text = readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8");
     const from = [...text.matchAll(/from "([^"]+)"/g)].map((m) => m[1]);
     expect(
-      from.filter((f) => f !== "./protocol.ts"),
+      from.filter((f) => f !== "./protocol.ts" && f !== "./password.ts"),
       file,
     ).toEqual([]);
     expect(text, file).not.toMatch(/\bimport\(|require\(|\bprocess\.|\bBuffer\b/);

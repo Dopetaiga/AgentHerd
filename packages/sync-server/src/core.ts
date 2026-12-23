@@ -2,6 +2,7 @@
 // are off. The hosts (node.ts, cloudflare.ts) give it SQLite and sockets. It imports nothing from
 // either, and it has no branch for one of them.
 
+import { type Allow, STRANGER } from "./password.ts";
 import {
   CLOSE,
   type DeviceFrame,
@@ -13,7 +14,6 @@ import {
   type RefusedWhy,
   randomId,
   type ServerFrame,
-  sha256,
   signInText,
 } from "./protocol.ts";
 
@@ -58,8 +58,8 @@ export interface SyncCoreOptions {
   sql: Sql;
   /** The open connections of this herd. */
   peers: () => Iterable<Peer>;
-  /** Needed to make a herd on this server. */
-  code: string;
+  /** Whether this is the server's password: for making a herd, adding a device and removing one. */
+  allow: Allow;
   now?: () => number;
   /** Other limits, for tests. */
   limits?: Partial<Limits>;
@@ -101,7 +101,7 @@ const WANTED = `EXISTS (SELECT 1 FROM device d WHERE d.id <> m.sender
 export class SyncCore {
   readonly #sql: Sql;
   readonly #peers: () => Iterable<Peer>;
-  readonly #code: string;
+  readonly #allow: Allow;
   readonly #now: () => number;
   readonly #limits: Limits;
   #exists = false;
@@ -112,7 +112,7 @@ export class SyncCore {
   constructor(options: SyncCoreOptions) {
     this.#sql = options.sql;
     this.#peers = options.peers;
-    this.#code = options.code;
+    this.#allow = options.allow;
     this.#now = options.now ?? Date.now;
     this.#limits = { ...LIMITS, ...options.limits };
   }
@@ -222,11 +222,11 @@ export class SyncCore {
       case "ack":
         return this.#ack(peer, device, f.seq);
       case "add":
-        return this.#add(peer, f);
+        return this.#add(peer, device, f);
       case "revoke":
-        return this.#revoke(peer, f.device);
+        return this.#revoke(peer, device, f);
       case "pair-open":
-        return this.#pairOpen(peer, device, f.pairing);
+        return this.#pairOpen(peer, device, f);
       case "pair-more":
         return this.#pairMore(f, device);
       case "pair-close":
@@ -257,10 +257,8 @@ export class SyncCore {
     state: PeerState,
     f: Extract<DeviceFrame, { t: "create" }>,
   ): Promise<void> {
-    const encode = (text: string) => sha256(new TextEncoder().encode(text));
-    // Hashes of equal length: the time to compare says nothing about the code.
-    if ((await encode(f.code)) !== (await encode(this.#code)))
-      return this.#refuse(peer, "wrong-code");
+    const no = await this.#denied(STRANGER, f.password);
+    if (no !== undefined) return this.#refuse(peer, no);
     if (
       (await deviceIdOf(f.key)) !== f.device ||
       !(await this.#signed("create", state, f.device, f.key, f.sig))
@@ -420,17 +418,35 @@ export class SyncCore {
     this.#sql.exec(`UPDATE message AS m SET body = NULL, size = 0 WHERE ${where}`, ...args);
   }
 
-  async #add(peer: Peer, f: Extract<DeviceFrame, { t: "add" }>): Promise<void> {
-    if ((await deviceIdOf(f.key)) !== f.device)
-      return this.#send(peer, { t: "refused", why: "not-known", id: f.device });
-    if (!this.#isDevice(f.device)) {
-      if (this.#count("device") >= this.#limits.devices)
-        return this.#send(peer, { t: "refused", why: "too-many-devices", id: f.device });
-      this.#insertDevice(f.device, f.key);
+  /** @returns Why not, or undefined when the password is right. */
+  async #denied(who: string, password: string): Promise<RefusedWhy | undefined> {
+    const answer = await this.#allow(who, password);
+    if (answer === "yes") return undefined;
+    return answer === "no" ? "wrong-password" : "too-many-tries";
+  }
+
+  /** The password was given when the pairing was opened; it lets in one device. */
+  async #add(peer: Peer, opener: string, f: Extract<DeviceFrame, { t: "add" }>): Promise<void> {
+    const refuse = (why: RefusedWhy) => this.#send(peer, { t: "refused", why, id: f.device });
+    if ((await deviceIdOf(f.key)) !== f.device) return refuse("not-known");
+    const slot = this.#sql.exec(
+      "SELECT id FROM pairing WHERE id = ? AND opener = ? AND at >= ?",
+      f.pairing,
+      opener,
+      this.#now() - this.#limits.pairMs,
+    );
+    if (slot.length === 0) return refuse("pairing-over");
+    if (!this.#isDevice(f.device) && this.#count("device") >= this.#limits.devices)
+      return refuse("too-many-devices");
+    this.#sql.transaction(() => {
+      if (!this.#isDevice(f.device)) this.#insertDevice(f.device, f.key);
+      this.#sql.exec("DELETE FROM pairing WHERE id = ?", f.pairing);
+    });
+    for (const p of [...this.#peers()]) {
+      const state = p.get();
+      if (state?.device !== undefined || state?.pairing === f.pairing)
+        this.#send(p, { t: "added", device: f.device });
     }
-    this.#send(peer, { t: "added", device: f.device });
-    for (const p of this.#peers())
-      if (p.get()?.pairing !== undefined) this.#send(p, { t: "added", device: f.device });
   }
 
   /** What was sent before a device came is not for it: it asks the others for the current state. */
@@ -443,7 +459,12 @@ export class SyncCore {
     );
   }
 
-  #revoke(peer: Peer, device: string): void {
+  async #revoke(peer: Peer, by: string, f: Extract<DeviceFrame, { t: "revoke" }>): Promise<void> {
+    const { device } = f;
+    if (device !== by) {
+      const no = f.password === undefined ? "wrong-password" : await this.#denied(by, f.password);
+      if (no !== undefined) return this.#send(peer, { t: "refused", why: no, id: device });
+    }
     const gone = this.#connections(device);
     this.#sql.transaction(() => {
       this.#sql.exec("DELETE FROM device WHERE id = ?", device);
@@ -454,11 +475,17 @@ export class SyncCore {
           this.#sql.exec(`DROP TABLE ${table}`);
     });
     this.#exists = false;
-    this.#send(peer, { t: "revoked", device });
+    for (const p of this.#signedIn()) this.#send(p, { t: "revoked", device });
     for (const p of gone) p.close(CLOSE.revoked, "removed from the herd");
   }
 
-  #pairOpen(peer: Peer, device: string, pairing: string): void {
+  async #pairOpen(
+    peer: Peer,
+    device: string,
+    { pairing, password }: Extract<DeviceFrame, { t: "pair-open" }>,
+  ): Promise<void> {
+    const no = await this.#denied(device, password);
+    if (no !== undefined) return this.#send(peer, { t: "refused", why: no, id: pairing });
     this.#sql.exec("DELETE FROM pairing WHERE at < ?", this.#now() - this.#limits.pairMs);
     if (this.#count("pairing") >= this.#limits.openPairings) {
       this.#send(peer, { t: "refused", why: "too-many-pairings", id: pairing });

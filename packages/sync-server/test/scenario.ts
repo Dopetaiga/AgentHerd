@@ -14,7 +14,7 @@ export interface TestHost {
   close(): Promise<void>;
 }
 
-export const CODE = "the-access-code-of-the-tests";
+export const PASSWORD = "the password of the tests 密码";
 export { TEST_LIMITS } from "./test-limits.ts";
 
 const DAY = 24 * 60 * 60_000;
@@ -35,11 +35,11 @@ export function scenario(name: string, start: () => Promise<TestHost>): void {
       const devices = await Promise.all(Array.from({ length: n }, () => TestDevice.make()));
       const [first, ...rest] = devices as [TestDevice, ...TestDevice[]];
       const one = await Connection.open(host.address(), herd);
-      await one.create(first, CODE);
+      await one.create(first, PASSWORD);
       await one.next("ready");
       const connections = [one];
       for (const device of rest) {
-        await one.add(device);
+        await one.add(device, PASSWORD);
         connections.push((await signIn(host.address(), herd, device)).connection);
       }
       const back = (device: TestDevice, after = 0) => signIn(host.address(), herd, device, after);
@@ -56,18 +56,18 @@ export function scenario(name: string, start: () => Promise<TestHost>): void {
       }
     });
 
-    it("makes a herd only with the access code, and only once", async () => {
+    it("makes a herd only with the password, and only once", async () => {
       const herd = randomId();
       const wrong = await Connection.open(host.address(), herd);
       await wrong.create(await TestDevice.make(), "guess");
-      expect((await wrong.next("refused")).why).toBe("wrong-code");
+      expect((await wrong.next("refused")).why).toBe("wrong-password");
 
       const made = await Connection.open(host.address(), herd);
-      await made.create(await TestDevice.make(), CODE);
+      await made.create(await TestDevice.make(), PASSWORD);
       expect(await made.next("ready")).toMatchObject({ last: 0, gap: false, devices: [] });
 
       const again = await Connection.open(host.address(), herd);
-      await again.create(await TestDevice.make(), CODE);
+      await again.create(await TestDevice.make(), PASSWORD);
       expect((await again.next("refused")).why).toBe("herd-exists");
     });
 
@@ -146,8 +146,9 @@ export function scenario(name: string, start: () => Promise<TestHost>): void {
       const { herd, devices, connections } = await makeHerd(3);
       const [a, b, c] = connections as [Connection, Connection, Connection];
       const gone = devices[1] as TestDevice;
-      a.send({ t: "revoke", device: gone.id });
+      a.send({ t: "revoke", device: gone.id, password: PASSWORD });
       await a.next("revoked");
+      expect((await c.next("revoked")).device).toBe(gone.id);
       expect((await b.end()).code).toBe(CLOSE.revoked);
       const again = await Connection.open(host.address(), herd);
       await again.hello(gone);
@@ -159,13 +160,66 @@ export function scenario(name: string, start: () => Promise<TestHost>): void {
       expect((await a.next("message")).body).toBe("bWUgdG9v");
     });
 
+    it("a device without the password adds nobody and removes only itself", async () => {
+      const { herd, devices, connections } = await makeHerd(3);
+      const [a, b, c] = connections as [Connection, Connection, Connection];
+      const [, thief, other] = devices as [TestDevice, TestDevice, TestDevice];
+      const refused = async () => (await b.next("refused")).why;
+      const mine = await TestDevice.make();
+      const add = (pairing: string) =>
+        b.send({ t: "add", device: mine.id, key: mine.key, pairing });
+      add(randomId());
+      expect(await refused()).toBe("pairing-over");
+      // A slot belongs to the device that gave the password for it, and lets in one.
+      const theirs = await a.open(PASSWORD);
+      add(theirs);
+      expect(await refused()).toBe("pairing-over");
+      b.send({ t: "pair-open", pairing: randomId(), password: "guess" });
+      expect(await refused()).toBe("wrong-password");
+      b.send({ t: "revoke", device: other.id });
+      expect(await refused()).toBe("wrong-password");
+      b.send({ t: "revoke", device: other.id, password: "guess" });
+      expect(await refused()).toBe("wrong-password");
+      expect(await c.left("revoked")).toEqual([]);
+      const { ready } = await signIn(host.address(), herd, other);
+      expect(ready.devices).toHaveLength(2);
+      b.send({ t: "revoke", device: thief.id });
+      expect((await b.end()).code).toBe(CLOSE.revoked);
+
+      const one = await TestDevice.make();
+      a.send({ t: "add", device: one.id, key: one.key, pairing: theirs });
+      await a.next("added");
+      const two = await TestDevice.make();
+      a.send({ t: "add", device: two.id, key: two.key, pairing: theirs });
+      expect((await a.next("refused")).why).toBe("pairing-over");
+    });
+
+    it("stops listening to a device that keeps guessing, and only to that one", async () => {
+      const { herd, connections } = await makeHerd(2);
+      const [a, b] = connections as [Connection, Connection];
+      const guess = async (password: string) => {
+        b.send({ t: "pair-open", pairing: randomId(), password });
+        return (await b.next("refused")).why;
+      };
+      for (let i = 0; i < 5; i++) expect(await guess("guess")).toBe("wrong-password");
+      expect(await guess(PASSWORD)).toBe("too-many-tries");
+      await a.open(PASSWORD);
+      await host.advance(61_000, herd);
+      expect(await guess("guess")).toBe("wrong-password");
+      await host.advance(61_000, herd);
+      expect(await guess(PASSWORD)).toBe("too-many-tries");
+      await host.advance(61_000, herd);
+      await b.open(PASSWORD);
+      expect(await guess("guess")).toBe("wrong-password");
+    });
+
     it("forgets the herd when the last device leaves", async () => {
       const { herd, devices, connections } = await makeHerd(1);
       const [a] = connections as [Connection];
       a.send({ t: "revoke", device: (devices[0] as TestDevice).id });
       expect((await a.end()).code).toBe(CLOSE.revoked);
       const made = await Connection.open(host.address(), herd);
-      await made.create(await TestDevice.make(), CODE);
+      await made.create(await TestDevice.make(), PASSWORD);
       expect((await made.next("ready")).last).toBe(0);
     });
 
@@ -205,15 +259,13 @@ export function scenario(name: string, start: () => Promise<TestHost>): void {
       await a.say("a".repeat(LIMITS.body));
       a.send({ t: "send", id: randomId(), body: "a".repeat(LIMITS.body) });
       expect(await refused()).toBe("full");
-      for (let i = 0; i < 2; i++) await a.add(await TestDevice.make());
+      for (let i = 0; i < 2; i++) await a.add(await TestDevice.make(), PASSWORD);
       const extra = await TestDevice.make();
-      a.send({ t: "add", device: extra.id, key: extra.key });
+      const pairing = await a.open(PASSWORD);
+      a.send({ t: "add", device: extra.id, key: extra.key, pairing });
       expect(await refused()).toBe("too-many-devices");
-      for (let i = 0; i < LIMITS.openPairings; i++) {
-        a.send({ t: "pair-open", pairing: randomId() });
-        await a.next("pair-opened");
-      }
-      a.send({ t: "pair-open", pairing: randomId() });
+      for (let i = 1; i < LIMITS.openPairings; i++) await a.open(PASSWORD);
+      a.send({ t: "pair-open", pairing: randomId(), password: PASSWORD });
       expect(await refused()).toBe("too-many-pairings");
       for (let i = 0; i < 3 * LIMITS.sendsPerSecond; i++)
         a.send({ t: "send", id: randomId(), body: "YQ" });
@@ -265,9 +317,7 @@ export function scenario(name: string, start: () => Promise<TestHost>): void {
       it("passes one answer on, and lets the added device in on the same connection", async () => {
         const { herd, connections } = await makeHerd(1);
         const [a] = connections as [Connection];
-        const pairing = randomId();
-        a.send({ t: "pair-open", pairing });
-        await a.next("pair-opened");
+        const pairing = await a.open(PASSWORD);
 
         const device = await TestDevice.make();
         const c = await Connection.open(host.address(), herd);
@@ -284,7 +334,8 @@ export function scenario(name: string, start: () => Promise<TestHost>): void {
         c.send({ t: "pair-more", pairing, body: "bWluZQ" });
         expect((await a.next("pair-more")).body).toBe("bWluZQ");
 
-        await a.add(device);
+        a.send({ t: "add", device: device.id, key: device.key, pairing });
+        await a.next("added");
         expect((await c.next("added")).device).toBe(device.id);
         await c.hello(device);
         await c.next("ready");
@@ -295,18 +346,14 @@ export function scenario(name: string, start: () => Promise<TestHost>): void {
       it("ends when the owner says no, after 10 minutes, or when the opener is gone", async () => {
         const { herd, devices, connections, back } = await makeHerd(1);
         const [a] = connections as [Connection];
-        const no = randomId();
-        a.send({ t: "pair-open", pairing: no });
+        const no = await a.open(PASSWORD);
         const c = await Connection.open(host.address(), herd);
-        await a.next("pair-opened");
         c.send({ t: "pair", pairing: no, body: "YQ" });
         await c.next("waiting");
         a.send({ t: "pair-close", pairing: no });
         expect((await c.end()).code).toBe(CLOSE.pairingOver);
 
-        const off = randomId();
-        a.send({ t: "pair-open", pairing: off });
-        await a.next("pair-opened");
+        const off = await a.open(PASSWORD);
         await a.close();
         const d = await Connection.open(host.address(), herd);
         d.send({ t: "pair", pairing: off, body: "YQ" });
@@ -320,6 +367,20 @@ export function scenario(name: string, start: () => Promise<TestHost>): void {
       });
     });
 
+    it("strangers who guess share one count, over all herds, and lock out no device", async () => {
+      const { herd, connections } = await makeHerd(1);
+      const guess = async (password: string) => {
+        const c = await Connection.open(host.address(), randomId());
+        await c.create(await TestDevice.make(), password);
+        return (await c.next("refused")).why;
+      };
+      for (let i = 0; i < 5; i++) expect(await guess("guess")).toBe("wrong-password");
+      expect(await guess(PASSWORD)).toBe("too-many-tries");
+      await (connections[0] as Connection).open(PASSWORD);
+      await host.advance(61_000, herd);
+      await makeHerd(1);
+    });
+
     it("closes on anything it does not know, and before sign-in on everything else", async () => {
       const { herd } = await makeHerd(1);
       for (const text of [
@@ -330,7 +391,7 @@ export function scenario(name: string, start: () => Promise<TestHost>): void {
         '{"t":"ack","seq":-1}',
         '{"t":"ping","more":1}',
         '{"t":"ack","seq":1}',
-        `{"t":"pair-open","pairing":"${randomId()}"}`,
+        `{"t":"pair-open","pairing":"${randomId()}","password":"${PASSWORD}"}`,
       ]) {
         const c = await Connection.open(host.address(), herd);
         c.raw(text);

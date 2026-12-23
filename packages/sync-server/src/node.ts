@@ -15,13 +15,14 @@ import {
   type SqlValue,
   SyncCore,
 } from "./core.ts";
+import { PasswordGate } from "./password.ts";
 import { HERD_PATH, LIMITS } from "./protocol.ts";
 
 export interface NodeServerOptions {
   /** Folder of the herds' files. */
   data: string;
-  /** Needed to make a herd here. */
-  code: string;
+  /** Whether this is the server's password. */
+  matches: (password: string) => Promise<boolean>;
   host?: string;
   /** 0 takes a free one. */
   port?: number;
@@ -136,6 +137,11 @@ export async function startServer(options: NodeServerOptions): Promise<NodeServe
     perMessageDeflate: false,
   });
 
+  const gate = new PasswordGate({
+    matches: options.matches,
+    ...(options.now === undefined ? {} : { now: options.now }),
+  });
+
   const roomOf = (herd: string): Room => {
     const open = rooms.get(herd);
     if (open !== undefined) return open;
@@ -144,7 +150,7 @@ export async function startServer(options: NodeServerOptions): Promise<NodeServe
     const core = new SyncCore({
       sql: file,
       peers: () => [...peers].filter((p) => p.socket.readyState === p.socket.OPEN),
-      code: options.code,
+      allow: gate.allow,
       ...(options.now === undefined ? {} : { now: options.now }),
       ...(options.limits === undefined ? {} : { limits: options.limits }),
     });
