@@ -2,6 +2,7 @@
 // The AgentHerd host process: `node packages/host/bin/host.ts`. The desktop app starts the same
 // thing in an Electron utility process.
 
+import { recoverHome } from "../src/data-folder.ts";
 import { agentherdHome, runHost } from "../src/index.ts";
 
 type ParentPort = import("../src/mijia-desktop-bridge.ts").DesktopParentPort;
@@ -18,7 +19,9 @@ parentPort?.on("message", (message) => {
   if (data?.type === "stop") requestStop();
 });
 
-const running = await runHost({ home: agentherdHome() });
+const home = agentherdHome();
+recoverHome(home);
+const running = await runHost({ home });
 let stopping = false;
 const stopDesktop =
   parentPort && !stopWhenReady ? running.host.attachDesktopMijia(parentPort) : undefined;

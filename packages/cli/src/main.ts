@@ -19,6 +19,7 @@ import {
   secretsPath,
   writeConfig,
 } from "@agentherd/host";
+import { recoverHome } from "@agentherd/host/data-folder";
 import type { Locale, Mode } from "@agentherd/protocol";
 import QRCode from "qrcode";
 import { MODEL_USAGE, modelCommand } from "./models.ts";
@@ -47,6 +48,7 @@ type Out = (line: string) => void;
 export async function main(argv: string[], out: Out = console.log): Promise<number> {
   const [command, ...rest] = argv;
   const home = agentherdHome();
+  recoverHome(home);
   switch (command) {
     case "setup":
       if (rest[0] === "feishu") {

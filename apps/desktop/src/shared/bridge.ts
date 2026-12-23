@@ -2,6 +2,7 @@
 // The renderer has no Node access; every call goes main → host over the local API socket.
 
 import type { HostEvent, RemoteHost } from "@agentherd/host/api";
+import type { DataFolderBridge } from "./data-folder.ts";
 import type { PetArm, ShortcutState } from "./pet-shortcuts.ts";
 import type { Theme } from "./theme.ts";
 
@@ -155,6 +156,8 @@ export interface Bridge {
    * are served. Missing in older builds.
    */
   docs?: DocsBridge;
+  /** Moving the data folder (ADR 0134). Missing in older builds. */
+  dataFolder?: DataFolderBridge;
   /** The pet asked the main window to show a task. Returns an unsubscribe function. */
   onOpenTask?(listener: (taskId: string) => void): () => void;
 }

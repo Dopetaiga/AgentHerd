@@ -108,6 +108,7 @@ function installFakeBridge(): void {
   const sim = simulation();
   const herderChosen = sim !== "fresh" && sim !== "bound" && sim !== "network";
   let devTheme: Theme = "system";
+  let devFolder = "/Users/me/.agentherd";
   const eventListeners = new Set<Listener<HostEvent>>();
   const connectionListeners = new Set<Listener<boolean>>();
   const keys = new Map<string, string>([["deepseek", "sk-fake"]]);
@@ -1847,6 +1848,16 @@ function installFakeBridge(): void {
       readHtml: async () => undefined,
       reveal: () => {},
       open: () => {},
+    },
+    dataFolder: {
+      view: async () => ({ path: devFolder, fromEnv: false }),
+      choose: async () => ({ path: "/Volumes/Data/AgentHerd" }),
+      move: async () => {
+        await delay(undefined, 1500);
+        const old = "/Users/me/.agentherd.old-20261223-210000";
+        devFolder = "/Volumes/Data/AgentHerd";
+        return { ok: true, path: devFolder, old };
+      },
     },
     // The browser cannot change prefers-color-scheme; the choice is only kept here.
     theme: {

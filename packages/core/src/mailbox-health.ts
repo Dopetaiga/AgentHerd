@@ -3,6 +3,7 @@ import { lstat, open, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
 import type { AskView, MessageRef } from "@agentherd/protocol";
 import { guardCheck } from "@agentherd/rules";
+import { dataHomes } from "./data-homes.ts";
 import type { HerdContext } from "./herd-context.ts";
 import type { OwnerInputSource } from "./inbox.ts";
 import type { MailboxSource } from "./mailbox-store.ts";
@@ -352,7 +353,7 @@ export class MailboxHealth {
             command,
             paths: file ? [cwd, resolve(cwd, file)] : [cwd],
           },
-      { cwd, home: opts.userHome, dataHome: opts.home },
+      { cwd, home: opts.userHome, dataHome: dataHomes(opts.home) },
       opts.extraGuards,
     );
     const scope = {

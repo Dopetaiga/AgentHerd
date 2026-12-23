@@ -4,6 +4,7 @@ Applied ADRs: [0003](../adr/0003-herder-on-pi-agent-core.md), [0004](../adr/0004
 [0005](../adr/0005-channel-abstraction-feishu-first.md), [0010](../adr/0010-typescript-pnpm-monorepo.md),
 [0015](../adr/0015-acp-is-the-only-runtime-protocol.md), [0016](../adr/0016-one-rule-source-exported-to-agents.md),
 [0127](../adr/0127-the-app-is-agentherds-own-channel.md),
+[0134](../adr/0134-the-data-folder-moves-and-the-home-links-to-it.md),
 [0129](../adr/0129-herd-db-changes-are-kept-in-an-append-only-log.md) (proposed),
 [0130](../adr/0130-each-device-has-its-own-herder.md),
 [0131](../adr/0131-the-owner-chooses-the-sync-server.md),
@@ -192,8 +193,23 @@ directly with type stripping; there is no build step for packages.
 
 ### Moving the home
 
-There is no button to move the home. An owner who wants the data on another drive sets
-`AGENTHERD_HOME` and copies the home by hand. 设置 → 关于 → 数据目录 shows the home in use.
+设置 → 关于 → 数据目录 shows where the data is, and 更改 moves it
+([ADR 0134](../adr/0134-the-data-folder-moves-and-the-home-links-to-it.md)):
+
+- The owner picks a folder. One that has files in it gets a folder `AgentHerd` of its own. The page
+  shows both places, or why this one cannot be used: a network drive, inside the data folder or
+  around it, not empty, not writable, not private to the owner, or too little room.
+- It does not start while a task is queued or working, while the host runs in a terminal, or when
+  `AGENTHERD_HOME` is set.
+- The app stops the host, copies every file (sockets left out), compares names and sizes, and the
+  content of `herd.db`, `log/`, the keys and the settings. Then the home becomes a link to the new
+  folder and the host starts again. Paths kept in `herd.db` stay true.
+- The old folder is kept as `<home>.old-<time>`. A failure before the switch removes the copy and
+  leaves the home alone. A move cut off in the switch is put back at the next start of the app, the
+  host or the CLI.
+- When the drive is not there, the app asks for it and does not start with an empty home.
+
+By hand, for a home that `AGENTHERD_HOME` names:
 
 1. Finish or stop every task, so `<home>/worktrees/` is empty. Git records a worktree's absolute
    path, so a copied worktree does not work.

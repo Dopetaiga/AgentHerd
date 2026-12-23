@@ -793,7 +793,8 @@ Built in, can be extended, cannot be overridden by rules or models. It applies t
 own tool calls (and, before ADR 0029, to agent requests). Examples: recursive delete outside the
 session's working directory, `git push --force` to a default branch, piping a download into
 a shell, reading `~/.ssh`, keychains or `.env` files, changing AgentHerd's own files (in
-`~/.agentherd` and in the home `AGENTHERD_HOME` names) or the agents' permission configs.
+`~/.agentherd`, in the home `AGENTHERD_HOME` names, in the folder a moved home links to and in the
+old copies beside it, ADR 0134) or the agents' permission configs.
 
 ### Rules
 

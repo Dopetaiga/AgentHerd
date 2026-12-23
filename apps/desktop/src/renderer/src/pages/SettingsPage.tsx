@@ -8,7 +8,6 @@ import {
   BellOff,
   Check,
   Eye,
-  FolderOpen,
   Footprints,
   Hand,
   Info,
@@ -31,6 +30,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
 import { isQuiet, quietLine, snoozeUntil } from "../../../shared/pet-notify";
 import { type ShortcutState, shortcutLabel, shortcutOf } from "../../../shared/pet-shortcuts";
 import { THEMES, type Theme } from "../../../shared/theme";
+import { DataFolderRow } from "../components/DataFolderRow";
 import { FeishuSection } from "../components/FeishuSection";
 import { FigurePicker } from "../components/FigurePicker";
 import {
@@ -255,22 +255,7 @@ export function SettingsPage() {
             description="选择桌宠、按需绑定飞书机器人、给主管选模型"
             trailing={<Button onClick={openFirstRun}>打开引导</Button>}
           />
-          <Row
-            icon={
-              <IconTile>
-                <FolderOpen size={15} strokeWidth={1.75} />
-              </IconTile>
-            }
-            title="数据目录"
-            trailing={
-              <span
-                className="selectable block max-w-[420px] truncate font-mono text-ink-muted text-sm"
-                title={status.home}
-              >
-                {status.home}
-              </span>
-            }
-          />
+          <DataFolderRow home={status.home} />
           <Row
             icon={
               <IconTile>
