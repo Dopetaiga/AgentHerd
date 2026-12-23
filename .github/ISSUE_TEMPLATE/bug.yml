@@ -6,10 +6,10 @@ body:
   - type: markdown
     attributes:
       value: |
-        提交前请先搜索是否已有相同的 issue。中文或英文都可以，一屏写完最好。
+        提交前请先搜索是否已有相同的 issue。**一个 issue 只写一个问题**，几个问题请分开提。**中文用户请用中文写，不要发英文**，用 AI 代写的也一样。一屏写完最好。
         贴日志、截图前删掉 API Key、App Secret、Token 和个人信息。安全问题不要公开提交，请走 [私密报告](https://github.com/zszz3/AgentHerd/security/advisories/new)。
 
-        Search existing issues first. Write in Chinese or English; one screen is enough.
+        Search existing issues first. **One issue, one bug**; file several bugs separately. If you speak Chinese, write in Chinese; otherwise write in English. One screen is enough.
         Remove API keys, App Secrets, tokens and personal data from logs and screenshots. Do not file security problems in public; use a [private report](https://github.com/zszz3/AgentHerd/security/advisories/new).
 
   - type: input

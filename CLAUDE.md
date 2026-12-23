@@ -2,7 +2,7 @@
 
 Short mirror of [AGENTS.md](AGENTS.md). AGENTS.md wins if they differ.
 
-Policy-Sync: 2026-12-23.1
+Policy-Sync: 2026-12-23.2
 
 Non-negotiable:
 
@@ -25,7 +25,8 @@ Defaults:
 - TypeScript strict, ESM, Node 22+, files: `pnpm check` warns > 3500 lines, fails > 5000, core without Electron.
 - English everywhere in the repo, except the bilingual templates in `.github/`; reply in the maintainer's language.
 - Conventional Commits with a "why" body. Do not claim unrun checks passed.
-- Issues use the `bug.yml` / `feature.yml` forms; security goes to a private advisory.
+- Issues use the `bug.yml` / `feature.yml` forms, one change per issue; security goes to a private advisory.
+- Issues and PR bodies: in Chinese when the person you work for speaks Chinese, otherwise in English.
 - `fix`, `docs` and other changes that add no feature need no prior approval or issue.
 - PR title: English `type(scope): what the owner sees`. PR body: keep every section of
   `.github/pull_request_template.md` (`无 / None` when not applicable); Verification lists only checks that ran.
