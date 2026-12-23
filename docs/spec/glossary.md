@@ -40,7 +40,7 @@ new type, table, IPC channel or product string.
 | **Sync server** | The server that passes messages between paired devices and keeps them, encrypted, for one that is off. The owner runs it ([ADR 0131](../adr/0131-the-owner-chooses-the-sync-server.md)) | relay, hub, cloud |
 | **Paired device** | Another device of the owner that this one trusts, by its key ([ADR 0132](../adr/0132-devices-pair-by-link-and-compared-digits.md)) | peer, node |
 | **Herd key** | The key all paired devices share and the sync server never has | group key, password |
-| **Pasture** (牧场) | The page that shows each device as a meadow, with its Herder and one animal per task | hive, farm |
+| **Camp** (营地) | The page that shows each device as a meadow, with its Herder and one animal per task. Called 牧场 until 2026-12-23; the code still says `pasture` | pasture, hive, farm |
 | **Edge tuck** | The pet's resting position at the left or right edge of the desktop after the owner drops it there with an outward push | |
 | **Edge grip** | The pose in which a tucked pet holds the desktop edge with both hands and shows its head on the visible side | |
 | **Change log** | The append-only list of SQLite changesets (`change_log`) that keeps every write to `herd.db`; a copy rebuilt from a **base snapshot** (`log/base-<seq>.db`) and the changesets after it equals `herd.db` ([ADR 0129](../adr/0129-herd-db-changes-are-kept-in-an-append-only-log.md)) | journal, WAL, event log |

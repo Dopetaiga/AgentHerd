@@ -1,4 +1,4 @@
-// The picture of the 牧场: one meadow for this computer, the Herder and an animal for each task.
+// The picture of the 营地: one meadow for this computer, the Herder and an animal for each task.
 
 import type { DevicesView } from "@agentherd/host/api";
 import { memo, type ReactNode, useMemo } from "react";
@@ -280,7 +280,7 @@ export function PastureMap({
       className={`pasture-map ${chosen === undefined ? "" : "pasture-picked"}`}
       onClick={() => onChoose(undefined)}
     >
-      <title>牧场</title>
+      <title>营地</title>
       {others.map(({ device, land }) => (
         <path
           key={device.id}

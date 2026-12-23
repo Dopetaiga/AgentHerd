@@ -1,4 +1,4 @@
-// The box at the bottom of the 牧场. Nobody chosen: what happened lately, the ones that wait
+// The box at the bottom of the 营地. Nobody chosen: what happened lately, the ones that wait
 // first. Someone chosen: they stand in the box and talk, with their buttons and an input.
 
 import type { DevicesView, PetView } from "@agentherd/host/api";

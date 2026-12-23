@@ -41,7 +41,7 @@ accepted the same day, is the text that counts:
 - The new device commits to a random number before it sees the other side's, so that nobody can try
   keys until the six digits agree. Pairing has three messages instead of one.
 - Making a link and removing a device need the server's password; removing needs the connection.
-- The pages are on the 牧场 (「添加设备」, 「设备」), not in 设置.
+- The pages are on the 营地 (「添加设备」, 「设备」), not in 设置.
 - After a wake-up the connection is back within about a minute, not at once.
 - Not built yet: 「换服务器」, and a guide for Cloudflare.
 

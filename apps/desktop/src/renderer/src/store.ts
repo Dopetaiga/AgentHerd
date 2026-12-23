@@ -90,7 +90,7 @@ interface AppState {
   mailbox: MailboxView | undefined;
   /** 文档 (ADR 0108); loaded when the page shows, then kept by "docs" events. */
   docs: DocsTree | undefined;
-  /** The owner's devices (ADR 0130); loaded when the 牧场 shows, then kept by "devices" events. */
+  /** The owner's devices (ADR 0130); loaded when the 营地 shows, then kept by "devices" events. */
   devices: DevicesView | undefined;
   providers: ProviderView[];
   setup: SetupState | undefined;
