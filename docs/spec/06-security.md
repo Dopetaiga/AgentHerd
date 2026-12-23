@@ -64,7 +64,7 @@ discarded. Already running commands can still have effects. See
 - Timeout, invalid model output, Herder crash: the item is escalated to the owner. AgentHerd
   never answers "allow" because of an error.
 - Core stops: its ACP agent processes stop with it. Sessions that support `session/load` or
-  `resume` can be reopened. Terminal sessions are not affected; their exported rules keep working.
+  `resume` can be reopened. Terminal sessions are not affected.
 - Channel disconnected: items stay in the inbox and are sent when the channel reconnects.
 - Sync server unreachable: each computer works on alone, and what it has to say waits.
 - Agent configs are only written by an explicit export in the desktop app, with a backup and a

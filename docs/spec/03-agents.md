@@ -6,7 +6,8 @@ Applied ADRs: [0015](../adr/0015-acp-is-the-only-runtime-protocol.md),
 [0125](../adr/0125-qwen-code-the-owners-own-install.md),
 [0126](../adr/0126-oh-my-pi.md).
 
-AgentHerd reaches agents in two ways, from one rule set:
+AgentHerd reaches agents in two ways, from one rule set. Only the ACP runtime is built; rule export
+is put off ([§2](#2-rule-export)):
 
 | Path | Sessions | Who decides | When no rule matches |
 | --- | --- | --- | --- |
@@ -365,6 +366,11 @@ Agent processes are children of the core. If the core stops, its agent sessions 
   may be that host's.
 
 ## 2. Rule export
+
+**Put off on 2026-12-23, not built** ([#249](https://github.com/zszz3/AgentHerd/issues/249)). It helps
+only sessions the owner starts outside AgentHerd, a Codex command rule cannot be limited to a
+directory, and it writes to the owner's own agent configs. Until then those sessions follow only the
+agent's own config. The rest of this section is the design to start from.
 
 The rule set in AgentHerd is the only source ([ADR 0016](../adr/0016-one-rule-source-exported-to-agents.md)).
 An **exporter** per agent translates it into that agent's own permission config, so that

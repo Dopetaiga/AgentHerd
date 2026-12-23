@@ -1,6 +1,6 @@
 # ADR 0016: One rule source, exported to each agent's own config
 
-- Status: Accepted
+- Status: Accepted; the export is put off (by the maintainer, 2026-12-23, [#249](https://github.com/zszz3/AgentHerd/issues/249))
 - Date: 2026-11-04
 - Related: [03-agents.md](../spec/03-agents.md#2-rule-export), [04-herder.md](../spec/04-herder.md#rules)
 
