@@ -1,11 +1,11 @@
 const { join } = require("node:path");
-const { app, BrowserWindow, ipcMain } = require("electron");
+const { app, BrowserWindow, ipcMain, screen } = require("electron");
 
 const out = process.argv[2];
 const { PetWindow } = require(join(out, "pet-window.cjs"));
-app.setPath("userData", join(out, "profile"));
+app.setPath("userData", join(out, "profile-folded"));
 
-// Leave the real window, preload and renderer in place. Only replace the host.
+// Exercise the real window, preload and renderer with a fake host.
 ipcMain.handle("host:connected", () => true);
 ipcMain.handle("host:call", (_e, method) => {
   if (method === "pet") return { connected: true, pending: [], history: [], cards: [] };
@@ -15,6 +15,9 @@ ipcMain.handle("host:call", (_e, method) => {
 });
 
 app.whenReady().then(async () => {
+  // A physical mouse move during a synthetic click would turn it into a drag in PetWindow.
+  const cursor = screen.getCursorScreenPoint();
+  screen.getCursorScreenPoint = () => cursor;
   const pet = new PetWindow({
     preload: join(out, "preload.cjs"),
     rendererDir: out,
@@ -47,8 +50,7 @@ app.whenReady().then(async () => {
     const panel = '!!document.querySelector("[role=tablist]")';
     const conversation = `${panel} && document.querySelector(".pet-tab.on")?.textContent === "对话"`;
     const focusedInput = 'document.activeElement?.matches(".pet-input:enabled")';
-    // Synthetic pointer press/release (no active pointerId, so setPointerCapture is a no-op;
-    // assumes the OS cursor stays still between pointerdown and pet:drag-end).
+    // Synthetic pointer press/release (no active pointerId, so setPointerCapture is a no-op).
     const press = (selector, at = 600) => {
       const where = JSON.stringify(selector);
       const missing = JSON.stringify(`no element for ${selector}`);
