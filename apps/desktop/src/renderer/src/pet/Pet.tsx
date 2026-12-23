@@ -22,7 +22,10 @@ import {
   type PointerEvent,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
+  useMemo,
+  useReducer,
   useRef,
   useState,
 } from "react";
@@ -196,7 +199,7 @@ export function Pet() {
   const [running, setRunning] = useState<boolean>();
   const [flash, setFlash] = useState<{ mood: "celebrate" | "error"; until: number }>();
   const [lastActive, setLastActive] = useState(() => Date.now());
-  const [now, setNow] = useState(() => Date.now());
+  const [, refreshClock] = useReducer((n: number) => n + 1, 0);
   /** The conversation is showing. */
   const [open, setOpen] = useState(() => devOpen() === "chat");
   const [hover, setHover] = useState(false);
@@ -293,13 +296,33 @@ export function Pet() {
     }
   };
 
-  const mood: Mood = moodOf({
-    view,
-    working,
-    ...(flash === undefined ? {} : { flash }),
-    lastActive,
-    now,
-    online,
+  const shown = open && !collapsed;
+  const now = Date.now();
+  const moodAt = (time: number): Mood =>
+    moodOf({
+      view,
+      working,
+      ...(flash === undefined ? {} : { flash }),
+      lastActive,
+      now: time,
+      online,
+    });
+  const mood = moodAt(now);
+  const shownSays = remainingSays(pendingSays, view.history);
+  const thinking = thinkingOf(view.history, shownSays.length, now);
+  const quiet = quietLine(settings, new Date(now));
+
+  // The panel shows elapsed seconds. A closed pet only needs a render when its appearance changes.
+  const tick = useEffectEvent(() => {
+    const time = Date.now();
+    if (
+      shown ||
+      moodAt(time) !== mood ||
+      thinkingOf(view.history, shownSays.length, time) !== thinking ||
+      quietLine(settings, new Date(time)) !== quiet
+    ) {
+      refreshClock();
+    }
   });
 
   useEffect(() => {
@@ -386,13 +409,13 @@ export function Pet() {
       if (toggle) bridge.pet?.focus?.();
       if (next === "chat") setTimeout(() => inputEl.current?.focus(), 60);
     });
-    const tick = setInterval(() => setNow(Date.now()), 1000);
+    const timer = setInterval(tick, 1000);
     return () => {
       offEvent();
       offConnection();
       offShow?.();
       offRoom?.();
-      clearInterval(tick);
+      clearInterval(timer);
     };
   }, []);
 
@@ -462,9 +485,6 @@ export function Pet() {
     setStroll(undefined);
     setRoamWalk(undefined);
   }, [mood]);
-
-  // The Herder is working on a reply: the pet reads, with a "…" bubble (ADR 0087).
-  const thinking = thinkingOf(view.history, remainingSays(pendingSays, view.history).length, now);
 
   // Autonomous roaming only runs when awake, calm, free on the desktop and untouched.
   const roamAllowed =
@@ -608,19 +628,17 @@ export function Pet() {
   }, [open]);
 
   // The conversation opens at its newest message, from its first line, and follows new ones.
-  const shown = open && !collapsed;
-  const shownSays = remainingSays(pendingSays, view.history);
-  const entries: Entry[] = [
-    ...conversationOf(view, tasks, now),
-    ...shownSays.map(
-      (s): Entry => ({
+  const entries = shown ? conversationOf(view, tasks, now) : [];
+  if (shown) {
+    for (const s of shownSays) {
+      entries.push({
         kind: "line",
         key: `s${s.id}`,
         at: s.at,
         line: { id: s.id, at: s.at, kind: "owner", text: s.text },
-      }),
-    ),
-  ];
+      });
+    }
+  }
   const newestKey = entries.at(-1)?.key;
   useLayoutEffect(() => {
     const el = listEl.current;
@@ -981,7 +999,11 @@ export function Pet() {
     tasks,
     badge,
   ]);
-  const quiet = quietLine(settings, new Date(now));
+  const dotView = useMemo(() => (collapsed ? undefined : taskDots(tasks)), [collapsed, tasks]);
+  const cardPage = useMemo(
+    () => (shown ? cardGroups(view.cards ?? []) : undefined),
+    [shown, view.cards],
+  );
   // A figure tucked at a screen edge comes out while the cursor is on it or its panel is open,
   // and the pet floats above other windows while it has something for the owner (ADR 0080).
   const canGrip = !collapsed;
@@ -1096,8 +1118,6 @@ export function Pet() {
     return <LineView line={entry.line} openFile={openFile} />;
   };
 
-  const taskPage = taskGroups(tasks, now);
-  const cardPage = cardGroups(view.cards ?? []);
   const tabButton = (id: PetTab, label: string, count: number, tone: "blue" | "amber") => (
     <button
       type="button"
@@ -1120,8 +1140,9 @@ export function Pet() {
       open={openTask}
     />
   );
-  const tasksPage =
-    taskPage.running.length === 0 && taskPage.ended.length === 0 ? (
+  const tasksPage = () => {
+    const taskPage = taskGroups(tasks, now);
+    return taskPage.running.length === 0 && taskPage.ended.length === 0 ? (
       <div className="pet-empty">现在没有任务。跟主管说要做的事，它会开任务。</div>
     ) : (
       <>
@@ -1135,6 +1156,7 @@ export function Pet() {
         {taskPage.ended.map(taskView)}
       </>
     );
+  };
   const armedRef = arm?.kind === "arm" ? arm.approval.ref : undefined;
   const cardView = (card: PetCard) => (
     <div
@@ -1145,8 +1167,9 @@ export function Pet() {
       <CardView card={card} actions={actions} />
     </div>
   );
-  const cardsPage =
-    cardPage.waiting.length === 0 && cardPage.recent.length === 0 ? (
+  const cardsPage = () => {
+    if (!cardPage) return null;
+    return cardPage.waiting.length === 0 && cardPage.recent.length === 0 ? (
       <div className="pet-empty">还没有卡片。要你确认的事、任务的结果都会在这里。</div>
     ) : (
       <>
@@ -1158,6 +1181,7 @@ export function Pet() {
         {cardPage.recent.map(cardView)}
       </>
     );
+  };
 
   // On the 卡片 page the waiting cards are already in sight.
   const waiting =
@@ -1247,9 +1271,8 @@ export function Pet() {
     </div>
   );
 
-  const dotView = taskDots(tasks, now);
   const dots =
-    dotView.dots.length === 0 ? undefined : (
+    !dotView || dotView.dots.length === 0 ? undefined : (
       <div className="pet-dots">
         {dotView.dots.map((dot) => (
           <button
@@ -1315,8 +1338,8 @@ export function Pet() {
           </div>
           <div className="pet-tabs" role="tablist" aria-label="桌宠的页面">
             {tabButton("chat", "对话", chatUnread, "blue")}
-            {tabButton("tasks", "任务", taskPage.running.length, "blue")}
-            {tabButton("cards", "卡片", cardPage.waiting.length, "amber")}
+            {tabButton("tasks", "任务", dotView ? dotView.dots.length + dotView.more : 0, "blue")}
+            {tabButton("cards", "卡片", cardPage?.waiting.length ?? 0, "amber")}
           </div>
           <div
             className="pet-chat-list"
@@ -1330,9 +1353,9 @@ export function Pet() {
             }}
           >
             {tab === "tasks" ? (
-              tasksPage
+              tasksPage()
             ) : tab === "cards" ? (
-              cardsPage
+              cardsPage()
             ) : entries.length === 0 ? (
               <div className="pet-empty">还没有和主管的对话。直接在这里告诉主管你想做什么。</div>
             ) : (
