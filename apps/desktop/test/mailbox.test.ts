@@ -17,6 +17,7 @@ import {
   fitMailboxSplit,
   formatDigestHour,
   groupLettersByDay,
+  revisionText,
   searchAndFilterLetters,
   sortMonitorSources,
   sourceLine,
@@ -58,6 +59,25 @@ describe("the 信箱 page (ADR 0099)", () => {
       /^每 10 分钟 · 上次 今天 \d\d:\d\d · 来了 4 封 · 主管加的$/,
     );
     expect(sourceLine({ ...prices, lastRunAt: undefined }, now)).toBe("每 2 小时 · 还没来过信");
+  });
+
+  it("compares mailbox revisions with a full target, interval and command", () => {
+    const url = "https://example.com/registration?q=a&b=c";
+    const page = {
+      ...prices,
+      config: { reader: "page", url, match: "开放报名" },
+      everyMinutes: 10,
+    };
+    expect(revisionText(page)).toBe(`每 10 分钟检查包含「开放报名」的那一行\n${url}`);
+    expect(
+      revisionText({ ...prices, config: { cwd: "/work/scripts", command: "node probe.js" } }),
+    ).toContain("/work/scripts 运行以下命令\nnode probe.js");
+    expect(
+      revisionText({ ...prices, config: { reader: "disk", cwd: "/work", belowGB: 45 } }),
+    ).toContain("低于 45 GB");
+    expect(
+      revisionText({ ...prices, config: { reader: "files", cwd: "/work", match: ".pdf" } }),
+    ).toContain("文件名以「.pdf」结尾");
   });
 
   it("separates unverified reads, pending retries and channel acceptance", () => {

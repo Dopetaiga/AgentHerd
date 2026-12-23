@@ -5,7 +5,7 @@ import type { MailboxSourceView, MailboxView } from "@agentherd/host/api";
 import { AlertTriangle, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Badge, Button, IconTile, Switch } from "../../components/ui";
-import { actText, everyText, sourceState, whatText, whenText } from "../../mailbox";
+import { actText, everyText, revisionText, sourceState, whatText, whenText } from "../../mailbox";
 import { call, useApp } from "../../store";
 import { KIND_ICONS } from "./types";
 
@@ -204,11 +204,10 @@ export function MailboxSourceBanner({
             {source.health.revisions.map((v) => (
               <details key={v.at}>
                 <summary className="cursor-pointer">变更前 · {whenText(v.at)}</summary>
-                <p className="break-all">
-                  当前 · {JSON.stringify(source.config)} · {source.everyMinutes} 分钟
-                </p>
-                <p className="break-all">
-                  之前 · {JSON.stringify(v.config)} · {v.everyMinutes} 分钟
+                <p className="whitespace-pre-wrap break-all">当前 · {revisionText(source)}</p>
+                <p className="whitespace-pre-wrap break-all">
+                  之前 ·{" "}
+                  {revisionText({ ...source, config: v.config, everyMinutes: v.everyMinutes })}
                 </p>
                 <Button
                   size="sm"

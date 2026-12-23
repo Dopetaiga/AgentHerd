@@ -719,12 +719,17 @@ describe("the 信箱 page through the host (ADR 0099)", () => {
       url: "https://example.org/",
       match: "开放报名",
       name: "registration",
+      everyMinutes: 10,
       act: "notify" as const,
     };
     const preview = host.mailboxTry(draft);
     await new Promise((r) => setImmediate(r));
     const once = channel.messages.at(-1)?.view;
     if (once?.kind !== "ask") throw new Error("expected preview consent");
+    expect(once.text).toContain("只试读");
+    expect(once.text).toContain("包含「开放报名」的那一行");
+    expect(once.text.split("\n")).toContain(draft.url);
+    expect(once.text).not.toMatch(/"reader"|"match"|主管分拣|每 30 分钟/);
     await channel.tap(once.askId, "approve", "not-owner");
     expect(reads).toBe(0);
     await channel.tap(once.askId, "approve");
@@ -737,9 +742,18 @@ describe("the 信箱 page through the host (ADR 0099)", () => {
     const recurring = channel.messages.at(-1)?.view;
     if (recurring?.kind !== "ask") throw new Error("expected recurring consent");
     expect(recurring.askId).not.toBe(once.askId);
+    expect(recurring.text).toContain("每 10 分钟");
+    expect(recurring.text).toContain("立即提醒你");
+    expect(recurring.text.split("\n")).toContain(draft.url);
     expect(reads).toBe(1);
     await channel.tap(recurring.askId, "approve");
     await host.mailboxRun(s.id);
+    const confirmed = channel.messages.at(-1)?.view;
+    if (confirmed?.kind !== "ask") throw new Error("missing permission result");
+    expect(confirmed.final).toBe("已同意");
+    expect(confirmed.text).toContain("包含「开放报名」的那一行");
+    expect(confirmed.text.split("\n")).toContain(draft.url);
+    expect(confirmed.text).not.toMatch(/等待授权|"reader"|"url"|"match"/);
     expect(host.mailbox().letters).toEqual([]);
     page = "周五下午三点开放报名";
     const result = await host.mailboxRun(s.id);

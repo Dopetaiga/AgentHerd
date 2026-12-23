@@ -148,6 +148,20 @@ export function whatText(s: MailboxSource): string {
   return s.note;
 }
 
+/** Full target and cadence for comparing revisions before a rollback. */
+export function revisionText(s: MailboxSource): string {
+  const c = s.config;
+  const cadence = everyText(s.everyMinutes);
+  if (s.kind !== "script") return `${cadence} · ${whatText(s)}`;
+  if (c.reader === "page") return `${cadence}检查包含「${c.match}」的那一行\n${c.url}`;
+  if (c.reader === "disk") return `${cadence}检查磁盘可用空间是否低于 ${c.belowGB} GB\n${c.cwd}`;
+  if (c.reader === "files") {
+    const files = c.match ? `文件名以「${c.match}」结尾的新增文件` : "所有新增文件";
+    return `${cadence}检查${files}\n${c.cwd}`;
+  }
+  return `${cadence}在${c.cwd ? `目录 ${c.cwd} ` : "用户主目录"}运行以下命令\n${c.command}`;
+}
+
 export interface SourceState {
   label: string;
   tone: Tone;

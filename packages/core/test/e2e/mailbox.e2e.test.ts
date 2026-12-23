@@ -52,7 +52,7 @@ function localStamp(date: Date): string {
   return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())} ${p(date.getHours())}:${p(date.getMinutes())}`;
 }
 
-async function setup(opts: { herder?: boolean; path?: string } = {}) {
+async function setup(opts: { herder?: boolean; path?: string; locale?: "zh-CN" | "en" } = {}) {
   const channel = new FakeChannel("owner");
   const clock = new FakeClock("2026-11-04T00:00:00.000Z");
   const store = Store.open(opts.path ?? ":memory:");
@@ -67,7 +67,7 @@ async function setup(opts: { herder?: boolean; path?: string } = {}) {
     channel,
     binding: { channelId: "fake", ownerId: "owner", data: {} },
     mode: "assist",
-    locale: "en",
+    locale: opts.locale ?? "en",
     profiles: [],
     store,
     clock,
@@ -107,6 +107,26 @@ const titles = (d: LetterDelivery | undefined) =>
   d?.groups.flatMap((g) => g.letters.map((l) => l.title)) ?? [];
 
 describe("E2E-MAILBOX-RELIABILITY (#282)", () => {
+  it.each([
+    [{ reader: "files", cwd: "/work/docs", match: ".PDF" }, "文件名以「.PDF」结尾"],
+    [{ reader: "files", cwd: "/work/docs", match: "" }, "所有新增文件"],
+    [{ reader: "disk", cwd: "/work/docs", belowGB: 45 }, "低于 45 GB"],
+    [{ command: "node probe.js --check", cwd: "/work/docs" }, "node probe.js --check"],
+  ] as const)("describes the actual read and location for %o", async (config, description) => {
+    const { herd, channel } = await setup({ locale: "zh-CN" });
+    const box = herd.mailbox;
+    if (!box) throw new Error("no mailbox");
+    const preview = box.tryOut({ kind: "script", name: "测试", config });
+    await new Promise((r) => setImmediate(r));
+    const card = channel.messages.at(-1)?.view;
+    if (card?.kind !== "ask") throw new Error("approval missing");
+    expect(card.text).toContain(description);
+    expect(card.text).toContain("/work/docs");
+    expect(card.text).not.toMatch(/"cwd"|"reader"|"match"|"belowGB"/);
+    if ("command" in config) expect(card.text).toContain("当前用户权限");
+    await channel.tap(card.askId, "approve");
+    await preview;
+  });
   it("keeps the Herder's reply pending until approval and the first read, including resume", async () => {
     const { herd, channel, host, source } = await setup();
     const port = host();
@@ -281,6 +301,8 @@ describe("E2E-MAILBOX-RELIABILITY (#282)", () => {
     await new Promise((r) => setImmediate(r));
     const firstCard = channel.messages.at(-1)?.view;
     if (firstCard?.kind !== "ask") throw new Error("approval missing");
+    expect(firstCard.text).toContain("containing “registration”");
+    expect(firstCard.text).not.toMatch(/"reader"|"match"/);
     await box.answer(firstCard.askId, "approve");
     await herd.checkMailbox();
     const memory = store.mailbox.memory(s.id);
@@ -290,6 +312,8 @@ describe("E2E-MAILBOX-RELIABILITY (#282)", () => {
     await new Promise((r) => setImmediate(r));
     const card = channel.messages.at(-1)?.view as AskView;
     expect(card.options.map((o) => o.action)).toContain("approve-rollback");
+    expect(card.text).toContain("containing “time”");
+    expect(card.text).toContain("“registration”");
     await box.answer(card.askId, "approve-rollback");
     await herd.checkMailbox();
     expect(box.list()[0]?.config).toEqual(config);

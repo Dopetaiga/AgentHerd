@@ -339,13 +339,18 @@ export function renderCard(
     }
     case "ask": {
       const elements: Record<string, unknown>[] = [markdown(view.text)];
-      if (view.final !== undefined) elements.push(markdown(t.askAnswered(view.final)));
-      else {
+      const permission = view.askId.startsWith("mailbox:permission:");
+      if (view.final === undefined) {
         for (const o of view.options) elements.push(answerElement(view.askId, o.action, o.label));
+      } else if (!permission) {
+        elements.push(markdown(t.askAnswered(view.final)));
       }
       return makeCard(
         {
-          title: { tag: "plain_text", content: t.askHeader },
+          title: {
+            tag: "plain_text",
+            content: permission && view.final !== undefined ? view.final : t.askHeader,
+          },
           template: view.final !== undefined ? "grey" : "purple",
         },
         elements,

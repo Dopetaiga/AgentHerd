@@ -92,6 +92,67 @@ async function fileStamp(file: string, cwd: string): Promise<string> {
   }
 }
 
+/** The pending card and its receipt describe the same read. Keep URLs on a separate line. */
+function describeRead(source: MailboxSource, cwd: string, zh: boolean): string {
+  const { reader, url, match, belowGB, command } = source.config;
+  switch (reader) {
+    case "page":
+      return zh
+        ? `只检查网页中包含「${match}」的那一行。\n${url}`
+        : `Check only the line containing “${match}” on this page.\n${url}`;
+    case "files": {
+      const files = match
+        ? zh
+          ? `只关注文件名以「${match}」结尾的新增文件。`
+          : `Watch for new files with names ending in “${match}”.`
+        : zh
+          ? "关注所有新增文件。"
+          : "Watch for all new files.";
+      return zh
+        ? `${files}只读取文件名，不读取文件内容。\n${cwd}`
+        : `${files} Read names only.\n${cwd}`;
+    }
+    case "disk":
+      return zh
+        ? `检查以下目录所在的磁盘。可用空间低于 ${belowGB} GB 时，记录一次变化。\n${cwd}`
+        : `Watch for free space on this drive to fall below ${belowGB} GB.\n${cwd}`;
+    case undefined: {
+      if (typeof command !== "string" || !command.trim()) throw new Error("script needs a command");
+      const shell = process.platform === "win32" ? "cmd.exe" : "/bin/sh";
+      return zh
+        ? `使用 ${shell} 在以下目录运行命令。命令拥有当前用户权限，可能修改文件或联网。\n${cwd}\n\n完整命令\n${command}`
+        : `Run the command with ${shell} in this directory. It has full user privileges and can change files or access the network.\n${cwd}\n\nFull command\n${command}`;
+    }
+    default:
+      throw new Error("Unknown mailbox reader");
+  }
+}
+
+function describeAction(act: MailboxSource["act"], zh: boolean): string {
+  switch (act) {
+    case "notify":
+      return zh
+        ? "发现符合条件的变化时，立即提醒你。"
+        : "Notify you immediately when a change matches.";
+    case "sort":
+      return zh
+        ? "由主管判断哪些变化需要立即提醒，哪些留到汇总或只做记录。"
+        : "The Herder decides whether to alert you, include the change in a digest or just record it.";
+    case "offer":
+      return zh
+        ? "每次发现变化，先问你是否要开任务。"
+        : "Ask you before starting a task for each change.";
+    case "trial":
+      return zh
+        ? "试运行期间，主管会说明打算做什么，等你同意再开任务。"
+        : "During the trial, explain the proposed task and wait for your approval.";
+    case "auto":
+      return zh
+        ? "发现符合条件的变化时，自动开任务。"
+        : "Start a task automatically for each matching change.";
+  }
+}
+
 export class MailboxHealth {
   private readonly requests = new Map<
     string,
@@ -315,10 +376,6 @@ export class MailboxHealth {
     const askId = `mailbox:permission:${randomUUID()}`;
     const local = opts.binding.channelId === "app";
     const zh = opts.locale !== "en";
-    const shell = process.platform === "win32" ? "cmd.exe" : "/bin/sh";
-    const detail = command
-      ? `${shell} · ${cwd}\n${command}\n${zh ? "命令拥有当前用户权限，可能修改文件或联网。" : "Full user privileges. Can change files and access the network."}`
-      : JSON.stringify(cfg);
     const once =
       preview ||
       guarded.hit ||
@@ -332,22 +389,21 @@ export class MailboxHealth {
           ? "仅运行一次"
           : "Run once"
         : zh
-          ? `每 ${s.everyMinutes} 分钟运行`
-          : `Run every ${s.everyMinutes} min`;
+          ? `每 ${s.everyMinutes} 分钟检查一次`
+          : `Check every ${s.everyMinutes} min`;
     const rollback = !once ? h.rollback : undefined;
-    const prior = rollback
-      ? `\n${zh ? "原匹配文字" : "Previous match"} · ${rollback.config.match}`
-      : "";
-    const action = zh
-      ? {
-          sort: "主管分拣",
-          notify: "直接提醒",
-          trial: "试运行",
-          offer: "每封都问我",
-          auto: "自动开任务",
-        }[s.act]
-      : s.act;
-    const text = `${s.name} · ${purpose} · ${action}\n${detail}${prior}${guarded.hit ? `\n${guarded.reason}` : ""}`;
+    const text = [
+      `${s.name} · ${purpose}`,
+      describeRead(s, cwd, zh),
+      rollback &&
+        (zh
+          ? `之前检查的是包含「${rollback.config.match}」的那一行。`
+          : `Previously checked the line containing “${rollback.config.match}”.`),
+      !preview && describeAction(s.act, zh),
+      guarded.hit && guarded.reason,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
     const pending = preview
       ? zh
         ? "本次只试读，不会开启监听。"
