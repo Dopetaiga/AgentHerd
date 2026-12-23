@@ -150,6 +150,9 @@ rebuild a copy from the newest base of the current schema and the later changese
 it with `herd.db`. The log is kept only on this device for now; nothing sends or reads it in
 normal use.
 
+Schema 24 indexes open inbox items by creation time. SQLite uses the row ID to order ties.
+Deciding or expiring an item removes it from the index and keeps the row in history.
+
 Secrets (Feishu App Secret, model API keys) are stored in `<home>/secrets.json` (mode 600, in
 the mode 700 home), keyed `feishu:<appId>`, `model:<serviceId>` and, for a service signed in with
 a plan (ADR 0068), `model-login:<serviceId>` (the vendor's refresh and access tokens; agents only

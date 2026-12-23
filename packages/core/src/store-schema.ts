@@ -316,7 +316,10 @@ export function decisionsTableSql(name: string): string {
 );`;
 }
 
-export const LATEST_SCHEMA_VERSION = 23;
+export const OPEN_ITEMS_INDEX_SQL = `CREATE INDEX IF NOT EXISTS items_open_created
+  ON items(created_at) WHERE state = 'open';`;
+
+export const LATEST_SCHEMA_VERSION = 24;
 
 export const SCHEMA_SQL = `
 CREATE TABLE sessions(
@@ -342,6 +345,7 @@ CREATE TABLE items(
   decided_at TEXT,
   message_ref_json TEXT
 );
+${OPEN_ITEMS_INDEX_SQL}
 ${decisionsTableSql("decisions")}
 CREATE TABLE rules(
   id TEXT PRIMARY KEY,

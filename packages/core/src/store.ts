@@ -54,6 +54,7 @@ import {
   MAILBOX_TABLES_SQL,
   MAILBOX_V19_COLUMNS,
   MESSAGE_TASKS_TABLE_SQL,
+  OPEN_ITEMS_INDEX_SQL,
   OUTBOX_TABLE_SQL,
   OWNER_CARDS_TABLE_SQL,
   PR_WATCHES_TABLE_SQL,
@@ -888,6 +889,10 @@ export class Store {
         this.addDecisionsKey();
         this.raw.exec(CHANGE_LOG_TABLES_SQL);
         this.raw.prepare("UPDATE schema_version SET version = ?").run(23);
+      }
+      if (version < 24) {
+        this.raw.exec(OPEN_ITEMS_INDEX_SQL);
+        this.raw.prepare("UPDATE schema_version SET version = ?").run(24);
       }
     }
     return versionRow === undefined || Number(versionRow.version) < LATEST_SCHEMA_VERSION;
