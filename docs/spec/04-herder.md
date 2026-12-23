@@ -594,7 +594,7 @@ the same 信箱 ([ADR 0099](../adr/0099-a-mailbox-for-the-herder.md),
   `replacement` for an owner-requested script repair.
 - **Capture.** After the baseline, save all new events in batches of 20 with the cursor
   and pending work in one transaction. A failed write cannot advance the seen IDs.
-  Schema 25 adds `mailbox_actions` and `mailbox_deliveries`. Keep old filings without
+  Schema 26 adds `mailbox_actions` and `mailbox_deliveries`. Keep old filings without
   inventing receipts or resending them. Retain unfinished items when pruning history.
 - **Delivery.** With `act: notify`, each match goes straight to the owner without a model
   or task. Use this only on explicit request. In `sort`, a filing claim lasts 15 minutes.

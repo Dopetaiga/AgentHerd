@@ -291,6 +291,31 @@ describe("Store (file-backed)", () => {
     reopened.close();
   });
 
+  it("indexes the open inbox on upgrade from schema 24 and keeps ties in insertion order", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "agentherd-core-")), "herd.db");
+    const first = Store.open(path);
+    first.insertItem(makeItem({ id: "z" }));
+    first.insertItem(makeItem({ id: "a" }));
+    first.close();
+
+    const raw = new DatabaseSync(path);
+    raw.exec("DROP INDEX items_open_created");
+    raw.exec("UPDATE schema_version SET version = 24");
+    raw.close();
+
+    const upgraded = Store.open(path);
+    expect(upgraded.openItems().map((i) => i.id)).toEqual(["z", "a"]);
+    upgraded.updateItem("z", { state: "decided" });
+    expect(upgraded.openItems().map((i) => i.id)).toEqual(["a"]);
+    upgraded.close();
+
+    const db = new DatabaseSync(path, { readOnly: true });
+    expect(db.prepare("PRAGMA index_list(items)").all()).toContainEqual(
+      expect.objectContaining({ name: "items_open_created", partial: 1 }),
+    );
+    db.close();
+  });
+
   it("throws on an unsupported schema version", () => {
     const dir = mkdtempSync(join(tmpdir(), "agentherd-core-"));
     const dbPath = join(dir, "herd.db");
@@ -385,6 +410,21 @@ describe("Store (transcript)", () => {
       ["tool", "npm test", "completed"],
       ["agent", expect.not.stringContaining("sk-secret-123456"), undefined],
     ]);
+  });
+
+  it("invalidates a cursor when another connection updates a tool in place", () => {
+    const dbPath = join(mkdtempSync(join(tmpdir(), "agentherd-core-")), "herd.db");
+    const reader = Store.open(dbPath);
+    const writer = Store.open(dbPath);
+    try {
+      writer.addTranscript("t", "tool", "build", { id: "tool" });
+      const key = reader.transcriptKey("t");
+      writer.setToolStatus("t", "tool", "failed");
+      expect(reader.transcriptKey("t")).not.toBe(key);
+    } finally {
+      writer.close();
+      reader.close();
+    }
   });
 
   it("adds the transcript table to a version-2 database", () => {

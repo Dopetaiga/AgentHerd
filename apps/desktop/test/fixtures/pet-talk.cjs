@@ -59,6 +59,14 @@ app.whenReady().then(async () => {
     await until("the conversation to close on the second press", closed);
     if (focusRequests !== 2) throw new Error("Closing the conversation requested window focus");
     const figureVisible = win.isVisible() && (await js('!!document.querySelector(".pet-figure")'));
+    // The closed panel must still notice when the pet goes to sleep and wakes up.
+    await js("const realNow = Date.now; Date.now = () => realNow() + 11 * 60_000; void 0");
+    await until("the idle pet to sleep", '!!document.querySelector(".pet-figure.mood-sleeping")');
+    win.webContents.send("host:event", { topic: "tasks", data: { tasks: [] } });
+    await until(
+      "the task update to wake the pet",
+      '!!document.querySelector(".pet-figure.mood-resting")',
+    );
     pressTalk();
     await until("the reopened, focused input", focused);
     if (focusRequests !== 3) throw new Error("Reopening the conversation did not focus the pet");

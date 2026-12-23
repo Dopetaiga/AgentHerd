@@ -4,7 +4,19 @@
 import type { PetView } from "@agentherd/host/api";
 import { STAGE_ORDER } from "./components/labels";
 import { plainText } from "./markdown";
-import type { ItemSummary, Task } from "./store";
+import type { ItemSummary, Task, TranscriptView } from "./store";
+
+/** Polls always replace the live text. Only an unbroken history can append entries. */
+export function mergeTranscript(
+  previous: TranscriptView | undefined,
+  next: TranscriptView,
+): TranscriptView {
+  if (!next.cursor || previous?.cursor?.key !== next.cursor.key) return next;
+  if (next.entries.length === 0) {
+    return previous.live === next.live ? previous : { ...next, entries: previous.entries };
+  }
+  return { ...next, entries: previous.entries.concat(next.entries).slice(-next.cursor.limit) };
+}
 
 export type TaskFilter = "all" | "owner" | "active" | "ended";
 

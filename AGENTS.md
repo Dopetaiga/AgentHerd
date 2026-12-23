@@ -4,7 +4,7 @@ Instructions for coding agents (and humans) who change this repo. This file is t
 `CLAUDE.md` is a short mirror; both carry the same `Policy-Sync` line. Change both in the
 same commit.
 
-Policy-Sync: 2026-12-20.1
+Policy-Sync: 2026-12-23.1
 
 ## 1. Non-negotiable
 
@@ -88,8 +88,19 @@ English speakers can file and review. This is the one exception to "English ever
 - **PR title:** English Conventional Commits, `type(scope): what the owner sees`. A `fix` names the
   symptom and its trigger, not the code change.
 - **PR body:** follow `.github/pull_request_template.md` and keep every section; write
-  `无 / None` where one does not apply. Sections: Related, Why, What changed, Docs in sync,
-  Risk, Verification, AI use.
+  `无 / None` where one does not apply. Sections: Related, Why, What changed, Change type and
+  evidence, Docs in sync, Risk, Verification, AI use.
+- **Change type and evidence:** tick every type the PR touches and attach what it asks for.
+  Missing evidence is written as such and added before the merge.
+
+  | The PR changes | Evidence |
+  | --- | --- |
+  | Frontend look: layout, style, text | Before and after screenshots |
+  | Motion: animation, drag, transition, interaction flow | A screen recording |
+  | AI backend: prompts, model calls, Herder, context, tools, agent connection | A run with a real key: service and model, what was tried, what happened. A mock does not count. Never show the key |
+  | Other backend: storage, channels, sync | The tests that ran |
+  | Only docs, tests, CI or build | The checks that ran |
+
 - **Verification** lists only checks that ran, with their result and environment (OS, real
   Feishu or not). Skipped, failed or not run is written as such.
 - **Risk** is ticked when the change touches the guard list, rules, approvals, `packages/protocol`,

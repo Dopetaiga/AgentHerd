@@ -1320,6 +1320,50 @@ describe("Host", () => {
     expect(newest.total).toBe(2);
   });
 
+  it("reads the last complete turns at their original positions after a rewrite", async () => {
+    const t = makeHost(true);
+    await t.host.start();
+    const { store } = (t.host as unknown as { herd: Herd }).herd;
+    const opening = {
+      role: "user",
+      content: [
+        { type: "text", text: "[Start of " },
+        { type: "text", text: "the conversation with the owner.]" },
+      ],
+    };
+    store.writeHerderLog(0, [
+      opening,
+      // The round title alone would mistake this real prompt for a marker.
+      { role: "user", content: "[Now: x]\n[Start of the conversation]?" },
+      { role: "assistant", content: "done" },
+      { role: "user", content: "latest", timestamp: 10_000 },
+      { role: "assistant", content: [{ type: "toolCall", id: "a", name: "session_list" }] },
+      { role: "toolResult", toolCallId: "a", isError: true, content: "failed" },
+      { role: "assistant", content: "retry" },
+    ]);
+    store.audit("herder.error", { message: "earlier" }, new Date(1_000).toISOString());
+    const log = vi.spyOn(store.herder, "log");
+    const latest = t.host.herderActivity(1);
+    expect(log).toHaveBeenCalledWith(3);
+    expect(latest).toMatchObject({
+      total: 2,
+      incidents: [],
+      turns: [
+        {
+          seq: 3,
+          text: "latest",
+          reply: "retry",
+          steps: [{ tool: "session_list", result: "failed", error: true }],
+        },
+      ],
+    });
+    store.writeHerderLog(3, [opening]);
+    expect(t.host.herderActivity(1)).toMatchObject({
+      total: 1,
+      turns: [{ seq: 1, text: "[Start of the conversation]?", reply: "done" }],
+    });
+  });
+
   it("builds the 上下文 tab from herd.db and answers 'unchanged' until something is written (ADR 0095)", async () => {
     const t = makeHost(true);
     expect(() => t.host.herderContext()).toThrow(/not running/);
@@ -1417,6 +1461,39 @@ describe("local API socket", () => {
     const pipe = socketPath("C:\\Users\\me\\.agentherd", "win32");
     expect(pipe).toMatch(/^\\\\\.\\pipe\\agentherd-[0-9a-f]{16}$/);
     expect(socketPath("C:/Users/me/.agentherd/", "win32")).toBe(pipe);
+  });
+
+  it("polls only new task lines until a tool status edit or a restart (ADR 0032)", async () => {
+    const { host, home } = makeHost();
+    await host.start();
+    const path = socketPath(home);
+    const server = await serveApi(host, path);
+    cleanups.unshift(() => server.close());
+    const client = await connectHost(path);
+    cleanups.unshift(async () => client.close());
+    const { store } = (host as unknown as { herd: Herd }).herd;
+    store.addTranscript("task", "tool", "pnpm test", { id: "tool", status: "pending" });
+    const first = await client.host.transcript("task");
+    expect(first.entries).toMatchObject([{ status: "pending" }]);
+    store.setToolStatus("task", "tool", "pending");
+    expect((await client.host.transcript("task", first.cursor)).entries).toEqual([]);
+    store.addTranscript("other", "prompt", "another task");
+    store.addTranscript("task", "agent", "testing");
+    const delta = await client.host.transcript("task", first.cursor);
+    expect(delta.entries).toMatchObject([{ text: "testing" }]);
+    expect(delta.cursor?.key).toBe(first.cursor?.key);
+    const other = await client.host.transcript("other", delta.cursor);
+    expect(other.entries).toMatchObject([{ text: "another task" }]);
+    expect(other.cursor?.key).not.toBe(first.cursor?.key);
+    store.setToolStatus("task", "tool", "completed");
+    const updated = await client.host.transcript("task", delta.cursor);
+    expect(updated.cursor?.key).not.toBe(delta.cursor?.key);
+    expect(updated.entries).toMatchObject([{ status: "completed" }, { text: "testing" }]);
+    expect((await client.host.transcript("task")).entries).toEqual(updated.entries);
+    await host.reconnect();
+    const restarted = await client.host.transcript("task", updated.cursor);
+    expect(restarted.cursor?.key).not.toBe(updated.cursor?.key);
+    expect(restarted.entries).toEqual(updated.entries);
   });
 
   it("answers calls, forwards events and refuses a second host", async () => {

@@ -39,6 +39,7 @@ import {
   Store,
   type TaskTold,
   ToolCatalog,
+  TRANSCRIPT_MAX_ENTRIES,
   UnknownTokenError,
   writeActionChoice,
 } from "@agentherd/core";
@@ -148,6 +149,7 @@ import type {
   SubscriptionView,
   TasksView,
   Tier,
+  TranscriptCursor,
   TranscriptView,
   WatchView,
   WecomView,
@@ -1874,8 +1876,16 @@ export class Host implements HostApi {
     return { tasks, items };
   }
 
-  transcript(taskId: string): TranscriptView {
-    return this.herd?.transcript(taskId) ?? { entries: [], live: "" };
+  transcript(taskId: string, known?: TranscriptCursor): TranscriptView {
+    if (!this.herd) return { entries: [], live: "" };
+    const key = this.herd.store.transcriptKey(taskId);
+    const after =
+      known?.key === key && Number.isSafeInteger(known.after) && known.after >= 0 ? known.after : 0;
+    const view = this.herd.transcript(taskId, after);
+    return {
+      ...view,
+      cursor: { key, after: view.entries.at(-1)?.id ?? after, limit: TRANSCRIPT_MAX_ENTRIES },
+    };
   }
 
   taskActions(taskId: string): OutsideActionView[] {
@@ -1892,8 +1902,8 @@ export class Host implements HostApi {
   herderActivity(limit = HERDER_ACTIVITY_TURNS): HerderActivityView {
     const store = this.herd?.store;
     if (store === undefined) return { turns: [], incidents: [], total: 0 };
-    const all = activityTurns(store.herderLog());
-    const turns = all.slice(-Math.max(1, limit)).reverse();
+    const { messages, from, total } = store.herder.activityLog(limit);
+    const turns = activityTurns(messages, from).reverse();
     // Incidents since the oldest turn shown; tool calls are already in the turns.
     const since = turns.at(-1)?.at ?? "";
     const incidents = store
@@ -1901,7 +1911,7 @@ export class Host implements HostApi {
       .filter((r) => !HERDER_ROUTINE.has(r.kind) && r.at >= since)
       .reverse()
       .map((r) => ({ at: r.at, kind: r.kind, data: r.data }));
-    return { turns, incidents, total: all.length };
+    return { turns, incidents, total };
   }
 
   herderContext(known?: string): HerderContextView | HerderContextSame {

@@ -317,7 +317,7 @@ export function decisionsTableSql(name: string): string {
 );`;
 }
 
-/** Schema 25. Keep old letters untouched: a past filing is not proof of delivery. */
+/** Schema 26. Keep old letters untouched: a past filing is not proof of delivery. */
 export const MAILBOX_PROGRESS_SQL = `
 CREATE TABLE IF NOT EXISTS mailbox_actions(
   letter_id INTEGER PRIMARY KEY,
@@ -339,7 +339,10 @@ CREATE TABLE IF NOT EXISTS mailbox_deliveries(
 );
 CREATE INDEX IF NOT EXISTS mailbox_reminder_status ON mailbox_deliveries(source_id, updated_at);`;
 
-export const LATEST_SCHEMA_VERSION = 25;
+export const OPEN_ITEMS_INDEX_SQL = `CREATE INDEX IF NOT EXISTS items_open_created
+  ON items(created_at) WHERE state = 'open';`;
+
+export const LATEST_SCHEMA_VERSION = 26;
 
 export const SCHEMA_SQL = `
 CREATE TABLE sessions(
@@ -365,6 +368,7 @@ CREATE TABLE items(
   decided_at TEXT,
   message_ref_json TEXT
 );
+${OPEN_ITEMS_INDEX_SQL}
 ${decisionsTableSql("decisions")}
 CREATE TABLE rules(
   id TEXT PRIMARY KEY,

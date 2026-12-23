@@ -119,6 +119,11 @@ Rules:
 - Framing: newline-delimited JSON. Each message has `v` (protocol version), `id`, `type`.
 - Calls are `{v, id, type:"call", method, params}`, answers `{v, id, type:"result", ok,
   result|error}`, pushes `{v, type:"event", event:{topic, data}}` (`packages/host/src/api.ts`).
+- `transcript(taskId)` returns the last 2,000 entries and the current live reply (ADR 0032).
+  A client can pass the returned cursor on the next call. A matching key means append
+  the new entries and keep the newest `cursor.limit`. A tool status edit or a reopened
+  store changes the key and sends the full window again. Replace the entries when the key
+  changes or the cursor is missing. Always replace the live text, even when it clears.
 - Methods now (plan 011): `status`, `tasks` (tasks and open items, read-only; owners decide in
   the channel), `providers`, `models`, `putService`, `removeService`, `setKey`, `chooseModel`,
   `testModel`, `probeModels` (GET `/models` of an OpenAI- or Anthropic-compatible service, so
@@ -157,6 +162,12 @@ by their triggers. `rebuildFromLog` and `compareWithLog` (`packages/core/src/cha
 rebuild a copy from the newest base of the current schema and the later changesets and compare
 it with `herd.db`. The log is kept only on this device for now; nothing sends or reads it in
 normal use.
+
+Schema 25 indexes open inbox items by creation time. SQLite uses the row ID to order ties.
+Deciding or expiring an item removes it from the index and keeps the row in history.
+
+Schema 26 adds the mailbox action and delivery tables. It also keeps the open items index
+when upgrading a database created by the mailbox preview.
 
 Secrets (Feishu App Secret, model API keys) are stored in `<home>/secrets.json` (mode 600, in
 the mode 700 home), keyed `feishu:<appId>`, `model:<serviceId>` and, for a service signed in with

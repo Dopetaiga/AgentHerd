@@ -107,51 +107,61 @@ const titles = (d: LetterDelivery | undefined) =>
   d?.groups.flatMap((g) => g.letters.map((l) => l.title)) ?? [];
 
 describe("E2E-MAILBOX-RELIABILITY (#282)", () => {
-  it("upgrades schema 24 without inferring historical receipts or running legacy commands", async () => {
-    const home = mkdtempSync(join(tmpdir(), "mailbox-v24-"));
-    const path = join(home, "herd.db");
-    const db = Store.open(path);
-    const at = new Date().toISOString();
-    db.mailbox.addSource({
-      kind: "script",
-      id: "old",
-      name: "old",
-      config: { command: "echo []" },
-      act: "sort",
-      note: "",
-      createdAt: at,
-      paused: false,
-      everyMinutes: 60,
-      trials: 0,
-      by: "owner",
-      started: true,
-      fails: 0,
-      letters: 0,
-    });
-    const [old] = db.mailbox.addLetters("old", [issue(1, "already sent")], at);
-    if (!old) throw new Error("missing");
-    db.mailbox.file(old.id, "now", "old", at);
-    db.mailbox.markSent([old.id], at);
-    db.close();
-    const raw = new DatabaseSync(path);
-    raw.exec(
-      "DROP TABLE mailbox_actions; DROP TABLE mailbox_deliveries; UPDATE schema_version SET version=24",
-    );
-    raw.close();
-    const t = await setup({ path });
-    await t.herd.checkMailbox();
-    expect(t.herd.mailbox?.list()[0]).toMatchObject({
-      paused: true,
-      health: { needsApproval: true },
-    });
-    expect(t.source.looks).toHaveLength(0);
-    expect(t.deliveries).toHaveLength(0);
-    expect(t.herd.mailbox?.letters()[0]?.delivery).toBeUndefined();
-    await t.herd.stop();
-    herds = herds.filter((h) => h !== t.herd);
-    t.store.close();
-    expect(compareWithLog(home).differences).toEqual([]);
-  });
+  it.each([24, 25, "preview"] as const)(
+    "upgrades %s without inferring receipts or running legacy commands",
+    async (previous) => {
+      const home = mkdtempSync(join(tmpdir(), "mailbox-upgrade-"));
+      const path = join(home, "herd.db");
+      const db = Store.open(path);
+      const at = new Date().toISOString();
+      db.mailbox.addSource({
+        kind: "script",
+        id: "old",
+        name: "old",
+        config: { command: "echo []" },
+        act: "sort",
+        note: "",
+        createdAt: at,
+        paused: false,
+        everyMinutes: 60,
+        trials: 0,
+        by: "owner",
+        started: true,
+        fails: 0,
+        letters: 0,
+      });
+      const [old] = db.mailbox.addLetters("old", [issue(1, "already sent")], at);
+      if (!old) throw new Error("missing");
+      db.mailbox.file(old.id, "now", "old", at);
+      db.mailbox.markSent([old.id], at);
+      db.close();
+      const raw = new DatabaseSync(path);
+      if (previous !== 25) raw.exec("DROP INDEX items_open_created");
+      if (previous !== "preview")
+        raw.exec("DROP TABLE mailbox_actions; DROP TABLE mailbox_deliveries");
+      raw.prepare("UPDATE schema_version SET version=?").run(previous === 24 ? 24 : 25);
+      raw.close();
+      const t = await setup({ path });
+      await t.herd.checkMailbox();
+      expect(t.herd.mailbox?.list()[0]).toMatchObject({
+        paused: true,
+        health: { needsApproval: true },
+      });
+      expect(t.source.looks).toHaveLength(0);
+      expect(t.deliveries).toHaveLength(0);
+      expect(t.herd.mailbox?.letters()[0]?.delivery).toBeUndefined();
+      await t.herd.stop();
+      herds = herds.filter((h) => h !== t.herd);
+      t.store.close();
+      const upgraded = new DatabaseSync(path, { readOnly: true });
+      expect(upgraded.prepare("SELECT version FROM schema_version").get()?.version).toBe(26);
+      expect(upgraded.prepare("PRAGMA index_list(items)").all()).toContainEqual(
+        expect.objectContaining({ name: "items_open_created", partial: 1 }),
+      );
+      upgraded.close();
+      expect(compareWithLog(home).differences).toEqual([]);
+    },
+  );
 
   it("stops an approved local command when the script file changes", async () => {
     const { herd, source, channel } = await setup();

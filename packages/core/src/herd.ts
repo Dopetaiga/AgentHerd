@@ -454,9 +454,12 @@ export class Herd {
   }
 
   /** A task's conversation; `live` is reply text still being written. */
-  transcript(taskId: string): { entries: TranscriptEntry[]; live: string } {
+  transcript(taskId: string, after = 0): { entries: TranscriptEntry[]; live: string } {
     const f = this.ctx.following.get(taskId);
-    return { entries: this.store.transcript(taskId), live: f?.ended ? "" : (f?.pending ?? "") };
+    return {
+      entries: this.store.transcript(taskId, after),
+      live: f?.ended ? "" : (f?.pending ?? ""),
+    };
   }
 
   /** Tasks whose agent is still running. */

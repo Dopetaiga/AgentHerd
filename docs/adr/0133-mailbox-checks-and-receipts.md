@@ -26,7 +26,7 @@ A preview grants one read. Scope a recurring grant to the configuration on this 
 Pause an existing command with no matching grant. Keep a bounded history in local store
 state. Recovery to a previous page match needs explicit permission and the same URL.
 
-Schema 25 adds two local tables with primary keys. A transaction commits new letters and
+Schema 26 adds two local tables with primary keys. A transaction commits new letters and
 their pending actions with source progress. An action records which letter is being filed
 or which delivery owns it. A delivery can cover several letters. Store the delivery with
 its outbox row, and settle both together. Keep the original destination. Reuse the outbox
