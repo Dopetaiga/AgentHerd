@@ -55,6 +55,7 @@ import {
   MAILBOX_TABLES_SQL,
   MAILBOX_V19_COLUMNS,
   MESSAGE_TASKS_TABLE_SQL,
+  OPEN_ITEMS_INDEX_SQL,
   OUTBOX_TABLE_SQL,
   OWNER_CARDS_TABLE_SQL,
   PR_WATCHES_TABLE_SQL,
@@ -908,6 +909,10 @@ export class Store {
         // The owner's other devices (ADR 0130).
         this.raw.exec(DEVICE_TABLES_SQL);
         this.raw.prepare("UPDATE schema_version SET version = ?").run(24);
+      }
+      if (version < 25) {
+        this.raw.exec(OPEN_ITEMS_INDEX_SQL);
+        this.raw.prepare("UPDATE schema_version SET version = ?").run(25);
       }
     }
     return versionRow === undefined || Number(versionRow.version) < LATEST_SCHEMA_VERSION;
