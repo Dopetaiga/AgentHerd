@@ -169,7 +169,11 @@ export class SyncCore {
 
   #gone(peer: Peer): void {
     const state = peer.get();
-    if (state?.device === undefined || !this.#herdExists()) return;
+    if (state === undefined || !this.#herdExists()) return;
+    if (state.device === undefined) {
+      if (state.pairing !== undefined) this.#newDeviceLeft(state.pairing);
+      return;
+    }
     if (this.#connections(state.device).some((p) => p.get()?.nonce !== state.nonce)) return;
     const seen = this.#now();
     const known = this.#sql.exec(
@@ -430,12 +434,15 @@ export class SyncCore {
     const refuse = (why: RefusedWhy) => this.#send(peer, { t: "refused", why, id: f.device });
     if ((await deviceIdOf(f.key)) !== f.device) return refuse("not-known");
     const slot = this.#sql.exec(
-      "SELECT id FROM pairing WHERE id = ? AND opener = ? AND at >= ?",
+      "SELECT used FROM pairing WHERE id = ? AND opener = ? AND at >= ?",
       f.pairing,
       opener,
       this.#now() - this.#limits.pairMs,
-    );
-    if (slot.length === 0) return refuse("pairing-over");
+    )[0];
+    if (slot === undefined) return refuse("pairing-over");
+    // It answered and is not there any more, for example because the server was restarted.
+    if (slot.used === 1 && ![...this.#peers()].some((p) => p.get()?.pairing === f.pairing))
+      return refuse("pairing-over");
     if (!this.#isDevice(f.device) && this.#count("device") >= this.#limits.devices)
       return refuse("too-many-devices");
     this.#sql.transaction(() => {
@@ -507,6 +514,14 @@ export class SyncCore {
       if (state?.pairing === pairing && state.device === undefined)
         p.close(CLOSE.pairingOver, "pairing closed");
     }
+  }
+
+  /** The new device went before it was let in. It keeps no keys, so the pairing cannot go on. */
+  #newDeviceLeft(pairing: string): void {
+    const slot = this.#sql.exec("DELETE FROM pairing WHERE id = ? RETURNING opener", pairing)[0];
+    if (slot === undefined) return;
+    for (const p of this.#connections(String(slot.opener)))
+      this.#send(p, { t: "refused", why: "pairing-over", id: pairing });
   }
 
   /** A new device answers a link. The slot takes one answer, and only while its opener is there. */

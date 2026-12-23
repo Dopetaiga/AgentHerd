@@ -299,7 +299,8 @@ view; 任务 stays the place for everything about a task.
      first computer; the password again for each device, on any paired computer.
   2. A link to copy. It works once, for 10 minutes, also after the dialog is closed.
   3. On the other computer: 「加入已有的设备」, paste the link.
-  4. Both show six digits. The owner says on the first one whether they are the same.
+  4. Both show six digits. The owner says on the first one whether they are the same. When the other
+     computer cancels or loses its connection before that, the first one says so and adds nothing.
 - 「设备」 next to it, once there is a sync server: the connection, this computer's name and the other
   devices. 「移除」 asks for the server's password, cuts one device off and says that the others stay
   connected; it needs the connection. 「退出」 takes this computer out after asking again.

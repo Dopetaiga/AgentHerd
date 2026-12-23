@@ -178,6 +178,25 @@ describe("pairing two computers", () => {
     expect(b.secret.size).toBe(0);
   });
 
+  it("a new device that cancels or goes away ends it on both, and is not added", async () => {
+    const a = await first();
+    for (const go of ["cancelPairing", "stop"] as const) {
+      const b = new Machine("B");
+      await b.devices.start();
+      await a.devices.startPairing(PASSWORD);
+      await b.devices.joinPairing(a.view().pairing?.link ?? "");
+      await until("digits", () => a.view().pairing?.step === "compare");
+      await b.devices[go]();
+      await until("a hears it", () => a.view().pairing?.step === "failed");
+      expect(a.view().pairing?.problem).toBe("other-left");
+      await expect(a.devices.confirmPairing(true)).rejects.toThrow("over");
+      expect(a.names()).toEqual([]);
+    }
+    // The next link works.
+    await pair(a, "C");
+    expect(a.names()).toEqual(["C"]);
+  });
+
   it("a link works once, and a wrong or cancelled one says so", async () => {
     const a = await first();
     await a.devices.startPairing(PASSWORD);

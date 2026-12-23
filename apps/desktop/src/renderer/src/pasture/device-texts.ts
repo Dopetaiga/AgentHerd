@@ -22,6 +22,7 @@ const PROBLEMS: Record<PairingProblem | Refusal, string> = {
   disconnected: "和服务器断开了，请再试一次。",
   over: "这个链接已经用过、取消或过期了，请在那台电脑上重新生成一个。",
   "opener-off": "生成链接的那台电脑不在线。",
+  "other-left": "对方取消了，或者断开了连接，所以没有加进来。请重新生成链接。",
   "bad-answer": "两边的信息对不上，可能有人在中间改动，所以停下了。请重新生成链接。",
   "too-many-devices": "设备太多了，最多 16 台。",
   "too-late": "链接过了 10 分钟，已经失效。",

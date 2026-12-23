@@ -67,7 +67,7 @@ Text frames of JSON over one WebSocket at `/v1/herds/<herd id>`.
 | `ack {seq}` | device | It has everything up to `seq`. |
 | `add {device, key, pairing}`, `revoke {device, password}` | device | Only from a signed-in device. `add` uses up a pairing that the device opened. `revoke` needs no password for the device itself. All connected devices hear `added` and `revoked`. |
 | `pair-open {pairing, password}`, `pair {pairing, body}` | device; a new device | Plan 024: a slot that a signed-in device opens, 10 minutes, one use, body up to 4 KB. |
-| `pair-close {pairing}`, `pair-more {pairing, body}` | either side | Added while building: the owner ends a pairing; the second and third message of it (ADR 0132). |
+| `pair-close {pairing}`, `pair-more {pairing, body}` | either side | Added while building: the owner ends a pairing; the second and third message of it (ADR 0132). When the new device's connection ends before `add`, the opener gets `refused {id: pairing, why: "pairing-over"}`. |
 | `here {device, on, seen}` | server | Added: a device came or went. `ready` lists them all. |
 | `ping`, `pong` | device, server | Added: finds a dead connection; answered without waking the Cloudflare object. |
 
