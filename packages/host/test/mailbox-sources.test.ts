@@ -1,6 +1,6 @@
 // How the host looks at mailbox sources, and the 信箱 page through the host (ADR 0099).
 
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -76,7 +76,9 @@ describe("host-verified mailbox readers (#282)", () => {
     }
   });
   it("reads free space and file names without invoking a command", async () => {
-    const cwd = realpathSync(mkdtempSync(join(tmpdir(), "mailbox-files-")));
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), "mailbox-files-")));
+    const cwd =
+      process.platform === "win32" ? folder.replace("mailbox-files-", "Mailbox-Files-") : folder;
     const disk = { ...source, config: { reader: "disk", cwd, belowGB: 999999999 } };
     const low = await check(disk, { low: false });
     expect(low.letters).toHaveLength(1);
@@ -90,6 +92,19 @@ describe("host-verified mailbox readers (#282)", () => {
     expect(next.letters.map((l) => l.title)).toEqual(["新增 文件.PDF"]);
     expect((await check(files, next.state)).letters).toEqual([]);
   });
+  it("rejects links and junctions in the directory or its parents", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "mailbox-files-link-")));
+    const target = mkdtempSync(join(root, "target-"));
+    const child = mkdtempSync(join(target, "child-"));
+    const alias = join(root, "alias");
+    symlinkSync(target, alias, process.platform === "win32" ? "junction" : "dir");
+    for (const cwd of [alias, child.replace(target, alias)]) {
+      await expect(
+        check({ ...source, config: { reader: "files", cwd } }, undefined),
+      ).rejects.toThrow(/symbolic link/);
+    }
+  });
+
   it("caps process output and time", async () => {
     const opts = { cwd: tmpdir(), timeoutMs: 5000, env: process.env };
     await expect(

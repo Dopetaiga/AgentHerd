@@ -5,7 +5,7 @@
 // work, mail and 小红书/知乎 notices are sources too: a timer hands its words to the Herder at its
 // time; a source can offer each letter to the owner or start work itself.
 
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -158,7 +158,7 @@ describe("E2E-MAILBOX-RELIABILITY (#282)", () => {
     const box = herd.mailbox;
     if (!box) throw new Error("no mailbox");
     const cwd = realpathSync(mkdtempSync(join(tmpdir(), "mailbox-script-")));
-    const path = join(cwd, "probe.js");
+    const path = join(cwd, process.platform === "win32" ? "Probe.JS" : "probe.js");
     writeFileSync(path, "console.log('[]')");
     const s = box.add({ kind: "script", name: "files", config: { command: "node probe.js", cwd } });
     await new Promise((r) => setImmediate(r));
@@ -172,6 +172,26 @@ describe("E2E-MAILBOX-RELIABILITY (#282)", () => {
     expect(source.looks).toHaveLength(1);
     expect(box.list()[0]?.paused).toBe(true);
     expect(box.list()[0]?.lastError).toMatch(/Script file changed/);
+  });
+
+  it("never starts a script through a linked parent directory", async () => {
+    const { herd, source, channel } = await setup();
+    const box = herd.mailbox;
+    if (!box) throw new Error("no mailbox");
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "mailbox-script-link-")));
+    const target = mkdtempSync(join(root, "target-"));
+    writeFileSync(join(target, "probe.js"), "console.log('[]')");
+    const cwd = join(root, "alias");
+    symlinkSync(target, cwd, process.platform === "win32" ? "junction" : "dir");
+    box.add({ kind: "script", name: "files", config: { command: "node probe.js", cwd } });
+    await new Promise((r) => setImmediate(r));
+    const card = channel.messages.at(-1)?.view;
+    if (card?.kind !== "ask") throw new Error("approval missing");
+    await box.answer(card.askId, "approve");
+    await herd.checkMailbox();
+    expect(source.looks).toHaveLength(0);
+    expect(box.list()[0]?.paused).toBe(true);
+    expect(box.list()[0]?.lastError).toMatch(/could not be verified/);
   });
 
   it("restores the authorized page baseline only when the owner chose rollback", async () => {

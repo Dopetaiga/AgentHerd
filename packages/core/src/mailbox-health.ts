@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { open, realpath } from "node:fs/promises";
-import { resolve } from "node:path";
+import { lstat, open, realpath } from "node:fs/promises";
+import { dirname, isAbsolute, resolve } from "node:path";
 import { guardCheck } from "@agentherd/rules";
 import type { HerdContext } from "./herd-context.ts";
 import type { OwnerInputSource } from "./inbox.ts";
@@ -61,10 +61,24 @@ function scriptFile(command: string): string | undefined {
   const path = match?.[1] ?? match?.[2] ?? match?.[3];
   return path && /\.(?:[cm]?js|py|ps1|sh|bat|cmd)$/i.test(path) ? path : undefined;
 }
+
+/** Windows realpath can expand a short name or restore the spelling stored on disk.
+ * Check the original components before accepting a different spelling. */
+export async function directMailboxPath(input: string): Promise<string | undefined> {
+  if (!isAbsolute(input)) return undefined;
+  const path = resolve(input);
+  const target = resolve(await realpath(path));
+  if (target === path) return target;
+  if (process.platform !== "win32") return undefined;
+  for (let part = path; dirname(part) !== part; part = dirname(part)) {
+    if ((await lstat(part)).isSymbolicLink()) return undefined;
+  }
+  return target;
+}
+
 async function fileStamp(file: string, cwd: string): Promise<string> {
-  const path = resolve(cwd, file);
-  const target = await realpath(path);
-  if (resolve(target) !== path) throw new Error("Use a direct script path");
+  const target = await directMailboxPath(resolve(cwd, file));
+  if (!target) throw new Error("Use a direct script path");
   const handle = await open(target, "r");
   try {
     const stat = await handle.stat();

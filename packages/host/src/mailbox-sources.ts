@@ -5,12 +5,12 @@
 
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { opendir, realpath, statfs } from "node:fs/promises";
-import { isAbsolute, resolve } from "node:path";
+import { opendir, statfs } from "node:fs/promises";
 import { killTree } from "@agentherd/acp-client";
 import {
   type AppTools,
   type CheckResult,
+  directMailboxPath,
   fetchMail,
   type GhRun,
   type IntakeKind,
@@ -741,9 +741,8 @@ async function readTarget(
         : [],
     };
   }
-  const dir = text(cfg.cwd);
-  if (!isAbsolute(dir) || resolve(await realpath(dir)) !== resolve(dir))
-    throw new Error("Choose an absolute directory without a symbolic link");
+  const dir = await directMailboxPath(text(cfg.cwd));
+  if (!dir) throw new Error("Choose an absolute directory without a symbolic link");
   if (cfg.reader === "disk") {
     const limit = Number(cfg.belowGB);
     if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("Invalid disk threshold");

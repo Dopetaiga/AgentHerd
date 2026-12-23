@@ -28,6 +28,8 @@ owner-confirmed execution. A denial, unanswered card or stale decision grants no
 Local cards cannot be approved remotely. A preview never authorizes the recurring job.
 
 The host readers use a fixed URL without redirects or a direct absolute directory.
+Windows may expand a short name or change the case of a path. When the spelling changes,
+check the original directory or script and its parents for symbolic links and junctions.
 Prefer them to arbitrary commands. A command is **not sandboxed**. A recurring approval
 covers the command, directory, platform, interval and action. For recognized literal
 script arguments the file is checked for changes. Shell expressions and transitive
