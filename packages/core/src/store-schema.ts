@@ -1,4 +1,5 @@
 import { CHANGE_LOG_TABLES_SQL } from "./change-log.ts";
+import { DEVICE_TABLES_SQL } from "./device-store.ts";
 import { MEMORY_TABLES_SQL } from "./memory-store.ts";
 import { ACTIONS_TABLE_SQL } from "./outside-actions.ts";
 
@@ -319,7 +320,7 @@ export function decisionsTableSql(name: string): string {
 export const OPEN_ITEMS_INDEX_SQL = `CREATE INDEX IF NOT EXISTS items_open_created
   ON items(created_at) WHERE state = 'open';`;
 
-export const LATEST_SCHEMA_VERSION = 24;
+export const LATEST_SCHEMA_VERSION = 25;
 
 export const SCHEMA_SQL = `
 CREATE TABLE sessions(
@@ -376,4 +377,5 @@ ${MAILBOX_TABLES_SQL}
 ${MAILBOX_V19_SQL}
 ${ACTIONS_TABLE_SQL}
 ${CHANGE_LOG_TABLES_SQL}
+${DEVICE_TABLES_SQL}
 `;

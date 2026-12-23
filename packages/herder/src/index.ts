@@ -113,7 +113,13 @@ export {
   validateDreamReply,
   WORKER_POLL_MS,
 } from "./memory-jobs.ts";
-export { createModelFetch, modelFetch, type ProxyEnv } from "./model-fetch.ts";
+export {
+  createModelFetch,
+  modelFetch,
+  type ProxyEnv,
+  type ProxyRoutes,
+  proxyRoutes,
+} from "./model-fetch.ts";
 export {
   type ModelTiers,
   placeModels,

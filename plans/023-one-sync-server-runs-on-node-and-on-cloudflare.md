@@ -59,14 +59,17 @@ Text frames of JSON over one WebSocket at `/v1/herds/<herd id>`.
 | --- | --- | --- |
 | `challenge {nonce, server}` | server | First frame. The nonce is the server's, new per connection. |
 | `hello {device, sig, after}` | device | Ed25519 signature over protocol name, herd id, server address and nonce. `after` is the last number it has. |
-| `create {device, key, code, sig}` | device | Instead of `hello`, for a herd that does not exist: needs the access code. |
+| `create {device, key, password, sig}` | device | Instead of `hello`, for a herd that does not exist: needs the server's password (first built as a random access code; ADR 0132). |
 | `ready {last}` | server | Signed in; what came after `after` follows. |
 | `send {id, to?, body}` | device | `to` is one device; without it, every other device. |
 | `stored {id, seq}` | server | Kept. The same `id` again answers with the same `seq`. |
 | `message {seq, id, from, body}` | server | In order of `seq`. |
 | `ack {seq}` | device | It has everything up to `seq`. |
-| `add {device, key}`, `revoke {device}` | device | Only from a signed-in device. |
-| `pair-open {pairing}`, `pair {pairing, body}` | device; a new device | Plan 024: a slot that a signed-in device opens, 10 minutes, one use, body up to 4 KB. |
+| `add {device, key, pairing}`, `revoke {device, password}` | device | Only from a signed-in device. `add` uses up a pairing that the device opened. `revoke` needs no password for the device itself. All connected devices hear `added` and `revoked`. |
+| `pair-open {pairing, password}`, `pair {pairing, body}` | device; a new device | Plan 024: a slot that a signed-in device opens, 10 minutes, one use, body up to 4 KB. |
+| `pair-close {pairing}`, `pair-more {pairing, body}` | either side | Added while building: the owner ends a pairing; the second and third message of it (ADR 0132). |
+| `here {device, on, seen}` | server | Added: a device came or went. `ready` lists them all. |
+| `ping`, `pong` | device, server | Added: finds a dead connection; answered without waking the Cloudflare object. |
 
 - `body` is opaque to the server, at most 256 KB.
 - A message is deleted when every device it is for has acknowledged it, or after 30 days. When `after`

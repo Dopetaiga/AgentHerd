@@ -241,6 +241,20 @@ describe("tools", () => {
     );
   });
 
+  it("identifies the local OS independently of the conversation language", async () => {
+    const { systemPrompt } = await import("../src/prompt.ts");
+    for (const locale of ["zh-CN", "en"] as const) {
+      const windows = systemPrompt(locale, "win32");
+      expect(windows).toContain("Windows (win32)");
+      expect(windows).toContain("cmd.exe");
+      expect(windows).not.toMatch(/\bMac\b/);
+      const mac = systemPrompt(locale, "darwin");
+      expect(mac).toContain("macOS (darwin)");
+      expect(mac).not.toContain("cmd.exe");
+      expect(systemPrompt(locale, "linux")).toContain("linux");
+    }
+  });
+
   it("systemPrompt allows any agent (including Pi) to use apps and platforms", async () => {
     const { systemPrompt } = await import("../src/prompt.ts");
     expect(systemPrompt("zh-CN")).not.toContain("other than Pi");

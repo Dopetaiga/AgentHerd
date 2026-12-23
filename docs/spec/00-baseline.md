@@ -1,8 +1,9 @@
 # 00. Baseline
 
-- Baseline version: 0.3.0
-- Status: Frozen on 2026-11-04 (version 0.2.0); 0.3.0 on 2026-12-21. Approved by the maintainer.
-- Date: 2026-12-21
+- Baseline version: 0.4.0
+- Status: Frozen on 2026-11-04 (version 0.2.0); 0.3.0 on 2026-12-21; 0.4.0 on 2026-12-23. Approved by
+  the maintainer.
+- Date: 2026-12-23
 
 ## What the baseline is
 
@@ -25,11 +26,13 @@ baseline is frozen, a change to a frozen decision needs a new ADR and a baseline
 
 Accepted decisions are in [../adr/README.md](../adr/README.md).
 
-## Frozen defaults (0.3.0)
+## Frozen defaults (0.4.0)
 
 These defaults hold until an ADR changes them.
 
-1. The Herder runs on the user's machine. AgentHerd has no server of its own.
+1. The Herder runs on the user's machine. The project runs no server. An owner with several
+   computers may run a sync server of their own; it passes messages between them and cannot read
+   them ([ADR 0131](../adr/0131-the-owner-chooses-the-sync-server.md)).
 2. When AgentHerd cannot decide, it asks the owner. It never answers "allow" because of an
    error. See [ADR 0007](../adr/0007-tiered-decisions-fail-open-to-human.md).
 3. A new install starts in `observe` mode. AgentHerd suggests decisions and applies none.
@@ -55,6 +58,7 @@ These defaults hold until an ADR changes them.
 
 | Version | Date | Change |
 | --- | --- | --- |
+| 0.4.0 | 2026-12-23 | An owner may connect their computers through a sync server of their own that carries only encrypted messages (ADR 0130, 0131) |
 | 0.3.0 | 2026-12-21 | The desktop pet works without Feishu: the owner answers in the pet or the bound chat, and channel-only approvals stay in the bound chat (ADR 0127) |
 | 0.2.0 | 2026-11-04 | One Herder as secretary on a light model, separate approval pipeline with Reviewer, relay, verbatim rule, board and reports (ADR 0018, 0019) |
 | 0.1.0 | 2026-11-04 | Frozen. Maintainer decisions on platform, decision surface, ACP-only runtime, rule export, resident Herder, model, rule scope, signing |

@@ -49,7 +49,7 @@ export interface DocsOptions {
   home: string;
   pinned(): string[];
   setPinned(ids: string[]): void;
-  changed?(): void;
+  changed?(tree: DocsTree): void;
   /**
    * Articles agents finished since the last look: written outside the page, not a draft,
    * not seen finished before. Articles already there when the host starts are not told.
@@ -244,8 +244,7 @@ export class Docs {
         clearTimeout(this.settle);
         this.settle = setTimeout(() => {
           this.commit("更新文档");
-          this.opts.changed?.();
-          this.tellFinished();
+          this.changed("watcher");
         }, DOCS_SETTLE_MS);
       });
     } catch (err) {
@@ -259,20 +258,18 @@ export class Docs {
   }
 
   /** Ids of articles that are written and not drafts. */
-  private finishedIds(): string[] {
+  private finishedIds(tree?: DocsTree): string[] {
     try {
-      return this.tree()
-        .docs.filter((d) => !d.draft)
-        .map((d) => d.id);
+      return (tree ?? this.tree()).docs.filter((d) => !d.draft).map((d) => d.id);
     } catch {
       return [];
     }
   }
 
   /** Tells about articles finished since the last look (ADR 0108). */
-  tellFinished(): void {
+  tellFinished(tree?: DocsTree): void {
     if (this.told === undefined || this.opts.finished === undefined) return;
-    const fresh = this.tree().docs.filter((d) => !d.draft && !this.told?.has(d.id));
+    const fresh = (tree ?? this.tree()).docs.filter((d) => !d.draft && !this.told?.has(d.id));
     for (const d of fresh) this.told.add(d.id);
     const byAgents = fresh.filter((d) => d.by !== "你");
     if (byAgents.length > 0) this.opts.finished(byAgents);
@@ -310,7 +307,8 @@ export class Docs {
     this.ensure();
     const folders: DocFolder[] = [];
     const docs: DocEntry[] = [];
-    const pinned = new Set(this.opts.pinned());
+    const pins = this.opts.pinned();
+    const pinned = new Set(pins);
     const walk = (dir: string, rel: string): void => {
       let count = 0;
       const entries = readdirSync(dir, { withFileTypes: true }).filter(
@@ -345,7 +343,7 @@ export class Docs {
       root: this.root,
       folders,
       docs,
-      pinned: this.opts.pinned().filter((id) => ids.has(id)),
+      pinned: pins.filter((id) => ids.has(id)),
       versioned: this.versioned(),
     };
   }
@@ -543,13 +541,19 @@ export class Docs {
     try {
       const split = splitDoc(readFileSync(file, "utf8").slice(0, 8000));
       const { meta } = docMeta(split.meta, split.body, titleOf(id));
-      return { ...this.entryFrom(id, folder, meta, file), pinned: pinned.has(id) };
+      return this.entryFrom(id, folder, meta, file, pinned.has(id));
     } catch {
       return undefined;
     }
   }
 
-  private entryFrom(id: string, folder: string, meta: DocMeta, file: string): DocEntry {
+  private entryFrom(
+    id: string,
+    folder: string,
+    meta: DocMeta,
+    file: string,
+    pinned = this.opts.pinned().includes(id),
+  ): DocEntry {
     return {
       id,
       folder,
@@ -559,7 +563,7 @@ export class Docs {
       ...(meta.created === undefined ? {} : { created: meta.created }),
       updated: statSync(file).mtime.toISOString(),
       draft: meta.status === "draft",
-      pinned: this.opts.pinned().includes(id),
+      pinned,
     };
   }
 
@@ -646,9 +650,18 @@ export class Docs {
         this.quiet = false;
       }, 200);
     }
+    this.changed("owner");
+  }
+
+  /** Share one scan between the library update and the finished-article check. */
+  private changed(source: "owner" | "watcher"): void {
+    const tree = this.opts.changed && this.tree();
     // A rename or move is not a new article: what is finished now counts as told.
-    if (this.told !== undefined) for (const id of this.finishedIds()) this.told.add(id);
-    this.opts.changed?.();
+    if (source === "owner" && this.told !== undefined) {
+      for (const id of this.finishedIds(tree)) this.told.add(id);
+    }
+    if (tree !== undefined) this.opts.changed?.(tree);
+    if (source === "watcher") this.tellFinished(tree);
   }
 
   private commitLater(id: string, message: string): void {

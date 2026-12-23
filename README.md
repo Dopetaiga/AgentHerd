@@ -29,6 +29,8 @@ Click the pet in the corner of your screen to tell the Herder what you want. The
 ### The Herder on your desktop
 
 - **Click her to talk.** DeepSeek Chibi, Claude Chibi, Clawd or one of 14 anime figures sits in a corner of your screen. A click opens the conversation with the Herder, with task cards and approvals right there. Drop a file on her to hand it over.
+- **See who is at work.** On the 牧场 (pasture) page the Herder and every task stand on a meadow, one animal per agent. A yellow bubble means it waits for you. Click one to read its report, answer its request or tell it something.
+- **Connect your computers.** Add another computer on the 牧场 page with a link and six digits to compare. It gets a meadow of its own, so you see whether it is online. For now that is all: its tasks and memory stay on it. It needs a [sync server of yours](packages/sync-server/README.md), which carries only encrypted messages.
 - **See what she is doing.** She reads a book while she thinks and hops when a reply arrives; a small dot above her for each running task shows which one waits for you.
 - **Out of sight, still in the loop.** System notifications, an icon in the menu bar for status, and quiet hours at night.
 - **Shortcuts.** Press ⇧⌘Space to chat from any app. Press ⇧⌘Y twice to allow the oldest request you can approve in the pet.
@@ -44,7 +46,7 @@ Click the pet in the corner of your screen to tell the Herder what you want. The
 
 - Local work goes through. A push, a pull request, a merge, a publish, a deploy, a message to someone or a mass delete asks you first, unless your request said to do it.
 - Questions nobody answers close after an hour instead of nagging.
-- Local only: there is no AgentHerd server. Keys and sign-ins stay in `~/.agentherd/secrets.json`.
+- Local only: the project runs no server. Keys and sign-ins stay in `~/.agentherd/secrets.json`.
 
 ### It watches the world around your work
 

@@ -20,8 +20,10 @@ import type {
   ModelSettings,
   ScheduleWhen,
   Task,
+  TaskTold,
   TranscriptEntry,
 } from "@agentherd/core";
+import type { DevicesView as DeviceLinkView } from "@agentherd/devices";
 import type {
   AskView,
   ItemView,
@@ -46,6 +48,7 @@ export type {
   MailboxSource,
   ScheduleWhen,
 } from "@agentherd/core";
+export type { PairingProblem, PairingView } from "@agentherd/devices";
 export type {
   ControlInventory,
   ControlProposal,
@@ -1235,6 +1238,15 @@ export interface DocChange {
   tree: DocsTree;
 }
 
+/** The owner's devices (ADR 0130): this one, the others, and a pairing in progress. */
+export interface DevicesView extends DeviceLinkView {
+  /** False while AgentHerd is not running: nothing to show or change. */
+  ready: boolean;
+}
+
+/** Longest name of a device. */
+export const DEVICE_NAME_MAX = 60;
+
 export interface HostApi {
   status(): HostStatus;
   tasks(): TasksView;
@@ -1382,6 +1394,8 @@ export interface HostApi {
   petPress(target: string, action: string): Promise<PetView>;
   /** The owner stopped a task (the pet's task card): its agent stops, the task stays (ADR 0072). */
   stopTask(taskId: string): Promise<void>;
+  /** The owner wrote to one task on the 牧场: its agent gets the words unchanged (ADR 0043). */
+  tellTask(taskId: string, text: string): Promise<TaskTold>;
   /** The official Claude Code plugin library (ADR 0094). */
   pluginCatalog(): Promise<PluginCatalogEntry[]>;
   plugins(): PluginView[];
@@ -1427,6 +1441,27 @@ export interface HostApi {
   saveDoc(id: string, change: DocEdit): DocView;
   removeDoc(id: string): DocsTree;
   pinDoc(id: string, on: boolean): DocsTree;
+  /**
+   * The owner's other devices (ADR 0130). Only the owner at this computer may call the methods
+   * below: nothing another device sends reaches them. A refusal is an error whose message is a
+   * `PairingProblem` or `bad-address`, `bad-link`, `already-linked`, `not-linked`.
+   */
+  devices(): DevicesView;
+  /** Uses this sync server, with this computer as the first device. The password is not kept. */
+  setSyncServer(address: string, password: string): Promise<DevicesView>;
+  /** Makes a link for one new device; it and the digits come in the view. Needs the server's password. */
+  startPairing(password: string): Promise<DevicesView>;
+  /** The owner compared the digits on the device that made the link. */
+  confirmPairing(same: boolean): Promise<DevicesView>;
+  cancelPairing(): Promise<DevicesView>;
+  /** Joins the devices of the one that made this link. */
+  joinPairing(link: string): Promise<DevicesView>;
+  /** Cuts off one device; the others stay connected. Needs the server and its password. */
+  removeDevice(id: string, password: string): Promise<DevicesView>;
+  /** Takes this computer out; it forgets its keys and the other devices. */
+  leaveDevices(): Promise<DevicesView>;
+  /** What the other devices call this computer; "" goes back to the system's name. */
+  nameDevice(name: string): DevicesView;
 }
 
 export type HostMethod = keyof HostApi;
@@ -1542,6 +1577,7 @@ export const HOST_METHODS: readonly HostMethod[] = [
   "petSay",
   "petPress",
   "stopTask",
+  "tellTask",
   "pluginCatalog",
   "plugins",
   "previewPlugin",
@@ -1578,6 +1614,15 @@ export const HOST_METHODS: readonly HostMethod[] = [
   "saveDoc",
   "removeDoc",
   "pinDoc",
+  "devices",
+  "setSyncServer",
+  "startPairing",
+  "confirmPairing",
+  "cancelPairing",
+  "joinPairing",
+  "removeDevice",
+  "leaveDevices",
+  "nameDevice",
 ];
 
 export type HostEvent =
@@ -1596,7 +1641,8 @@ export type HostEvent =
   | { topic: "pet"; data: PetView }
   | { topic: "plugins"; data: PluginView[] }
   | { topic: "mailbox"; data: MailboxView }
-  | { topic: "docs"; data: DocsTree };
+  | { topic: "docs"; data: DocsTree }
+  | { topic: "devices"; data: DevicesView };
 
 /** The same API, asynchronous, as seen by a client. */
 export type RemoteHost = {

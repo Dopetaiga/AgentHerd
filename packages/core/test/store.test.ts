@@ -291,7 +291,7 @@ describe("Store (file-backed)", () => {
     reopened.close();
   });
 
-  it("indexes the open inbox on upgrade from schema 23 and keeps ties in insertion order", () => {
+  it("indexes the open inbox on upgrade from schema 24 and keeps ties in insertion order", () => {
     const path = join(mkdtempSync(join(tmpdir(), "agentherd-core-")), "herd.db");
     const first = Store.open(path);
     first.insertItem(makeItem({ id: "z" }));
@@ -300,7 +300,7 @@ describe("Store (file-backed)", () => {
 
     const raw = new DatabaseSync(path);
     raw.exec("DROP INDEX items_open_created");
-    raw.exec("UPDATE schema_version SET version = 23");
+    raw.exec("UPDATE schema_version SET version = 24");
     raw.close();
 
     const upgraded = Store.open(path);
