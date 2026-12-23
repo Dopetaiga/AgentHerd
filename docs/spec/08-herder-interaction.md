@@ -294,14 +294,15 @@ view; 任务 stays the place for everything about a task.
   [multi-device design](../design/2026-12-18-one-herder-many-devices-design.md), the phone with P2-a.
 - 「添加设备」 at the top right adds a computer
   ([ADR 0132](../adr/0132-devices-pair-by-link-and-compared-digits.md)):
-  1. 「这是第一台」: the address and access code of the owner's sync server
-     ([how to set one up](../../packages/sync-server/README.md)). Asked once, on the first computer.
+  1. 「这是第一台」: the address and password of the owner's sync server
+     ([how to set one up](../../packages/sync-server/README.md)). The address is asked once, on the
+     first computer; the password again for each device, on any paired computer.
   2. A link to copy. It works once, for 10 minutes, also after the dialog is closed.
   3. On the other computer: 「加入已有的设备」, paste the link.
   4. Both show six digits. The owner says on the first one whether they are the same.
 - 「设备」 next to it, once there is a sync server: the connection, this computer's name and the other
-  devices. 「移除」 cuts one device off and says that the others stay connected. 「退出」 takes this
-  computer out. Both ask again first.
+  devices. 「移除」 asks for the server's password, cuts one device off and says that the others stay
+  connected; it needs the connection. 「退出」 takes this computer out after asking again.
 - The Herder is the large white animal. Each task is one small animal, chosen by its agent
   (`apps/desktop/src/renderer/src/pasture/NOTICE.md`); an agent without one gets the frog.
 - Up to nine tasks stand there: those that wait for the owner, the working, the stuck, then those

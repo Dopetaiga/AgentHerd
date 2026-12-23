@@ -4,7 +4,7 @@
 //   two, many       one other device, or five of them
 //   offline         the sync server cannot be reached
 //   removed         another device removed this one
-// The other computer "pastes" the link after 3 s, and says yes after another 3 s. The access code
+// The other computer "pastes" the link after 3 s, and says yes after another 3 s. The password
 // "bad" is refused; so is a link that does not start with agentherd://.
 
 import type { DevicesView, HostEvent, PairingView, RemoteHost } from "@agentherd/host/api";
@@ -85,12 +85,13 @@ export function fakeDevices(
 
   return {
     devices: () => delay(structuredClone(view)),
-    setSyncServer: (address, code) => {
+    setSyncServer: (address, password) => {
       if (!address.trim().startsWith("https://")) return Promise.reject(new Error("bad-address"));
-      if (code.trim() === "bad") return Promise.reject(new Error("wrong-code"));
+      if (password === "bad") return Promise.reject(new Error("wrong-password"));
       return set({ ...base, self: view.self });
     },
-    startPairing: () => {
+    startPairing: (password) => {
+      if (password === "bad") return Promise.reject(new Error("wrong-password"));
       view = unpaired();
       later(3_000, () => {
         void pairing({ role: "first", step: "compare", digits: "482913", name: "家里 iMac" });
@@ -121,7 +122,10 @@ export function fakeDevices(
       });
       return pairing({ role: "second", step: "link" });
     },
-    removeDevice: (id) => set({ ...view, devices: view.devices.filter((d) => d.id !== id) }),
+    removeDevice: (id, password) =>
+      password === "bad"
+        ? Promise.reject(new Error("wrong-password"))
+        : set({ ...view, devices: view.devices.filter((d) => d.id !== id) }),
     leaveDevices: () => {
       unpaired();
       return set({ ready: true, state: "off", self: { name: view.self.name }, devices: [] });

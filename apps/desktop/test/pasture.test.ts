@@ -248,7 +248,7 @@ describe("what the owner reads about devices", () => {
   });
 
   it("puts refusals into words and leaves other errors as they are", () => {
-    expect(deviceProblem("wrong-code")).toBe("访问码不对。");
+    expect(deviceProblem("wrong-password")).toBe("服务器密码不对。");
     expect(deviceProblem("AgentHerd is not running yet")).toBe("AgentHerd is not running yet");
     expect(digitsText("482913")).toBe("482 913");
   });

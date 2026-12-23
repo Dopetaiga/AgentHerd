@@ -28,7 +28,7 @@ const { cert, key } = createSelfSigned();
 async function server(tls = true): Promise<NodeServer> {
   const s = await startServer({
     data: mkdtempSync(join(tmpdir(), "agentherd-devices-")),
-    code: "code",
+    matches: async () => false,
     host: "127.0.0.1",
     ...(tls ? { tls: { cert, key } } : {}),
   });

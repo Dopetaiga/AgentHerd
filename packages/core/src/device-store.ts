@@ -12,7 +12,8 @@ export const DEVICE_TABLES_SQL = `CREATE TABLE IF NOT EXISTS device_link(
   herd TEXT NOT NULL,
   received INTEGER NOT NULL,
   told TEXT,
-  removed INTEGER NOT NULL DEFAULT 0
+  removed INTEGER NOT NULL DEFAULT 0,
+  removing TEXT
 );
 CREATE TABLE IF NOT EXISTS devices(
   id TEXT PRIMARY KEY,
@@ -46,6 +47,8 @@ export interface HerdLink {
   told?: string;
   /** Another device removed this one. */
   removed?: boolean;
+  /** The device this one asked the server to remove; the others are told once the server did. */
+  removing?: string;
 }
 
 /** Another device of the owner. */
@@ -89,10 +92,10 @@ export class DeviceStore {
   constructor(db: DatabaseSync | HerdDb) {
     this.db = herdDb(db);
     this.stmtLink = this.db.prepare(
-      "SELECT server, herd, received, told, removed FROM device_link WHERE id = 1",
+      "SELECT server, herd, received, told, removed, removing FROM device_link WHERE id = 1",
     );
     this.stmtSetLink = this.db.prepare(
-      "INSERT INTO device_link(id, server, herd, received, told, removed) VALUES (1, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET server = excluded.server, herd = excluded.herd, received = excluded.received, told = excluded.told, removed = excluded.removed",
+      "INSERT INTO device_link(id, server, herd, received, told, removed, removing) VALUES (1, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET server = excluded.server, herd = excluded.herd, received = excluded.received, told = excluded.told, removed = excluded.removed, removing = excluded.removing",
     );
     this.stmtDropLink = this.db.prepare("DELETE FROM device_link");
     this.stmtKnown = this.db.prepare(
@@ -123,14 +126,22 @@ export class DeviceStore {
     };
     if (typeof r.told === "string") link.told = r.told;
     if (Number(r.removed) === 1) link.removed = true;
+    if (typeof r.removing === "string") link.removing = r.removing;
     return link;
   }
 
   setLink(link: HerdLink | undefined): void {
     if (link === undefined) this.stmtDropLink.run();
     else {
-      const { server, herd, received, told, removed } = link;
-      this.stmtSetLink.run(server, herd, received, told ?? null, removed === true ? 1 : 0);
+      const { server, herd, received, told, removed, removing } = link;
+      this.stmtSetLink.run(
+        server,
+        herd,
+        received,
+        told ?? null,
+        removed === true ? 1 : 0,
+        removing ?? null,
+      );
     }
   }
 

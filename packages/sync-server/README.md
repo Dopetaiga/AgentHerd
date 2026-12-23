@@ -31,10 +31,11 @@ own that is always on and that all your computers can reach, for example a small
    node agentherd-sync.mjs --data ~/agentherd-sync --public 203.0.113.7
    ```
 
-   It prints an address and an access code.
+   It asks you to set a password, at least 10 characters, and prints an address.
 
-3. In AgentHerd, on your first computer: 牧场 → 添加设备 → 这是第一台. Enter both.
-4. Add the other computers with the link AgentHerd shows. They do not need the access code.
+3. In AgentHerd, on your first computer: 牧场 → 添加设备 → 这是第一台. Enter the address and the
+   password.
+4. Add the other computers with the link AgentHerd shows. They need neither.
 
 ## Keep it running
 
@@ -62,17 +63,22 @@ sudo useradd --system --shell /usr/sbin/nologin agentherd-sync
 sudo mkdir -p /opt/agentherd-sync
 sudo cp agentherd-sync.mjs /opt/agentherd-sync/
 sudo install -d -m 700 -o agentherd-sync /var/lib/agentherd-sync
+sudo node /opt/agentherd-sync/agentherd-sync.mjs password --data /var/lib/agentherd-sync
 sudo systemctl enable --now agentherd-sync
 sudo journalctl -u agentherd-sync -n 20          # the address
-sudo cat /var/lib/agentherd-sync/access-code     # the access code
 ```
 
 ## Good to know
 
-- **The data folder** holds the access code, the certificate and the waiting messages. Keep the
+- **The data folder** holds the password's hash, the certificate and the waiting messages. Keep the
   certificate: with a new one your computers refuse the server. Losing the messages is harmless.
-- **The access code** only allows someone to use your server for devices of their own. It does not open
-  your messages.
+- **The password** decides who manages devices: you type it to add a device and to remove one. It does
+  not open your messages, and nobody joins your devices with it alone. After five wrong tries the
+  server waits, up to an hour; a restart of the server ends the wait.
+- **Forgot the password, or want another?** Run the `password` command above again. The server uses it
+  at once and your devices stay connected.
+- **Lost all your computers?** With the address and the password a new computer starts over on the same
+  server.
 - **Limits:** 16 devices, 30 days, 200 MB of waiting messages, 256 KB each.
 - **Your own certificate:** `--cert fullchain.pem --key privkey.pem --public sync.example.com`. Behind a
   proxy that adds HTTPS: `--http`.

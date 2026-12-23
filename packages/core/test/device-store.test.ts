@@ -30,6 +30,7 @@ describe("DeviceStore", () => {
       received: 7,
       told: "{}",
       removed: true,
+      removing: "b",
     });
     store.devices.putKnown(device("b"));
     store.devices.putKnown(device("a"));
@@ -45,6 +46,7 @@ describe("DeviceStore", () => {
       received: 7,
       told: "{}",
       removed: true,
+      removing: "b",
     });
     expect(store.devices.known()).toEqual([{ ...device("b", "改了名"), seen: 5 }, device("a")]);
     expect(store.devices.out()).toEqual([

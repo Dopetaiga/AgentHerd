@@ -7,7 +7,7 @@ Applied ADRs: [0003](../adr/0003-herder-on-pi-agent-core.md), [0004](../adr/0004
 [0129](../adr/0129-herd-db-changes-are-kept-in-an-append-only-log.md) (proposed),
 [0130](../adr/0130-each-device-has-its-own-herder.md),
 [0131](../adr/0131-the-owner-chooses-the-sync-server.md),
-[0132](../adr/0132-devices-pair-by-link-and-compared-digits.md) (proposed).
+[0132](../adr/0132-devices-pair-by-link-and-compared-digits.md).
 
 ## 1. Layers
 

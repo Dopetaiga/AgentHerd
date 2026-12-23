@@ -10,7 +10,7 @@ a mistake with the user's shell. This spec lists the rules that keep that power 
 | Chat app → core | Only the owner's id is accepted. Every inbound action names an existing open item; anything else is dropped. |
 | Desktop / CLI → core | Unix socket with mode `600` in a directory with mode `700`, or named pipe `\\.\pipe\agentherd-<id>` on Windows. No TCP listener. |
 | Device → sync server | Outgoing only; nothing listens on the computer. The server learns device ids, sizes and times, never content. It can delay or drop a message, not read or forge one ([ADR 0131](../adr/0131-the-owner-chooses-the-sync-server.md)). `http:` is accepted only for this computer. An address with `#cert=` reaches only the server with that certificate, checked before anything is sent. |
-| Device → device | A message counts only when a device on this device's own list signed it. The server cannot add a device to that list. The methods that pair, remove or leave are in the local API only: no message reaches them ([ADR 0132](../adr/0132-devices-pair-by-link-and-compared-digits.md)). |
+| Device → device | A message counts only when a device on this device's own list signed it. The server alone cannot add a device to that list, and a device cannot add or remove another without the server's password. The methods that pair, remove or leave are in the local API only: no message reaches them ([ADR 0132](../adr/0132-devices-pair-by-link-and-compared-digits.md)). |
 | Agent → core (MCP) | The `agentherd` relay reaches `<home>/run/mcp.sock` (mode `600`; Windows: a named pipe) and must send its task's 32-byte token first; tokens die with the task. No TCP listener ([09-agent-tools.md](09-agent-tools.md)). |
 | Core → agent configs | Exporters write only their own block, after a backup; a rule is never widened. |
 | Renderer → main → core | `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`. The preload exposes typed methods only. |
@@ -30,7 +30,8 @@ a mistake with the user's shell. This spec lists the rules that keep that power 
   built-in guard list (ADR 0029), so the home's file permissions are what keep other accounts
   out. A home moved with `AGENTHERD_HOME` needs the same permissions (02-architecture §5).
 - This device's keys and the herd key are in `secrets.json` under `devices` (ADR 0132). The sync
-  server's access code is used once, to make the herd, and is not kept. A pairing link holds a secret
+  server's password is typed to make the herd, for each new device and for each removal; no computer
+  keeps it and the server keeps only a salted hash. Five wrong tries make it wait, up to an hour. A pairing link holds a secret
   that works once, for 10 minutes; nobody gets in with it until the owner has compared six digits.
   Removing a device changes the herd key: it keeps what it had and cannot read what comes after.
 - Logs, `herd.db`, cards and model prompts are passed through a redaction step: known secret

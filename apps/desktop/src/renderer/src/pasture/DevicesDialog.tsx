@@ -56,6 +56,7 @@ export function DevicesDialog({ view, onClose }: { view: DevicesView; onClose: (
   const [naming, setNaming] = useState(false);
   /** The device the owner is asked about, or "self" for leaving. */
   const [asking, setAsking] = useState<string | undefined>();
+  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
 
@@ -64,21 +65,58 @@ export function DevicesDialog({ view, onClose }: { view: DevicesView; onClose: (
     const why = await changeDevices(run);
     setProblem(why);
     setBusy(false);
+    setPassword("");
     if (why !== undefined) return;
     setAsking(undefined);
     setNaming(false);
   };
 
-  const ask = (text: ReactNode, yes: string, run: (h: RemoteHost) => Promise<DevicesView>) => (
-    <div className="flex items-center gap-3 bg-danger-soft px-4 py-2.5">
-      <p className="min-w-0 flex-1 text-danger-text text-sm">{text}</p>
-      <Button variant="danger" size="sm" disabled={busy} onClick={() => void change(run)}>
-        {yes}
-      </Button>
-      <Button variant="ghost" size="sm" onClick={() => setAsking(undefined)}>
-        取消
-      </Button>
-    </div>
+  const choose = (id: string | undefined) => {
+    setAsking(id);
+    setPassword("");
+    setProblem(undefined);
+  };
+
+  const ask = (
+    text: ReactNode,
+    yes: string,
+    run: (h: RemoteHost) => Promise<DevicesView>,
+    /** Also asks for the server's password. */
+    guarded = false,
+  ) => (
+    <form
+      className="flex flex-col gap-2 bg-danger-soft px-4 py-2.5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void change(run);
+      }}
+    >
+      <p className="text-danger-text text-sm">{text}</p>
+      <div className="flex items-center justify-end gap-2">
+        {guarded && (
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            aria-label="服务器密码"
+            placeholder="服务器密码"
+            autoComplete="off"
+            className={`${inputClass} min-w-0 flex-1`}
+          />
+        )}
+        <Button
+          type="submit"
+          variant="danger"
+          size="sm"
+          disabled={busy || (guarded && password === "")}
+        >
+          {yes}
+        </Button>
+        <Button variant="ghost" size="sm" onClick={() => choose(undefined)}>
+          取消
+        </Button>
+      </div>
+    </form>
   );
 
   const online = view.state === "online";
@@ -88,7 +126,7 @@ export function DevicesDialog({ view, onClose }: { view: DevicesView; onClose: (
       onClose={onClose}
       footer={
         <>
-          <Button variant="danger" className="mr-auto" onClick={() => setAsking("self")}>
+          <Button variant="danger" className="mr-auto" onClick={() => choose("self")}>
             退出
           </Button>
           <Button variant="primary" onClick={onClose}>
@@ -150,7 +188,12 @@ export function DevicesDialog({ view, onClose }: { view: DevicesView; onClose: (
                   }
                   trailing={
                     view.problem !== "removed" && (
-                      <Button size="sm" onClick={() => setAsking(d.id)}>
+                      <Button
+                        size="sm"
+                        disabled={!online}
+                        title={online ? undefined : "要连上服务器才能移除"}
+                        onClick={() => choose(d.id)}
+                      >
                         移除
                       </Button>
                     )
@@ -160,7 +203,8 @@ export function DevicesDialog({ view, onClose }: { view: DevicesView; onClose: (
                   ask(
                     "移除后它就断开了，再也收不到新消息。其他设备照常连着，不用重新配对。",
                     "确认移除",
-                    (h) => h.removeDevice(d.id),
+                    (h) => h.removeDevice(d.id, password),
+                    true,
                   )}
               </div>
             ))}

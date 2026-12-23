@@ -7,6 +7,7 @@
 import type { HerdLink, KnownDevice, OutMessage } from "@agentherd/core";
 import {
   CLOSE,
+  type DeviceFrame,
   type DevicePresence,
   deviceIdOf,
   LIMITS,
@@ -46,7 +47,7 @@ export interface About {
   version: string;
 }
 
-export type OutKind = "about" | "joined" | "welcome" | "key" | "left" | "state-wanted" | "revoke";
+export type OutKind = "about" | "joined" | "welcome" | "key" | "left" | "state-wanted";
 
 /** Kept in herd.db: `DeviceStore` in core. */
 export interface DeviceStorage {
@@ -80,7 +81,8 @@ interface Secret {
 export type DevicesProblem =
   | LocalReason
   | "removed"
-  | "wrong-code"
+  | "wrong-password"
+  | "too-many-tries"
   | "other-host"
   | "used-twice"
   | "full"
@@ -151,7 +153,15 @@ const TOO_OLD_MS = 40 * DAY_MS;
 const NAME_MAX = 60;
 
 type Pairing =
-  | { role: "first"; side: FirstSide; view: PairingView; who?: Introduction; timer: NodeJS.Timeout }
+  | {
+      role: "first";
+      side: FirstSide;
+      view: PairingView;
+      who?: Introduction;
+      /** Id of the new device, once the owner said yes. */
+      device?: string;
+      timer: NodeJS.Timeout;
+    }
   | { role: "second"; view: PairingView; connection?: Connection };
 
 export class DevicesError extends Error {
@@ -173,6 +183,13 @@ export class Devices {
   #state: DevicesView["state"] = "off";
   #problem: DevicesProblem | undefined;
   readonly #online = new Set<string>();
+  /**
+   * The devices the server lets in, while connected. It adds and removes only for someone with the
+   * password, so what a device says about another one counts only when the server agrees.
+   */
+  readonly #listed = new Set<string>();
+  /** What the server was asked and has not answered, by the id it answers with. */
+  readonly #asked = new Map<string, (error?: DevicesError) => void>();
   #retry: NodeJS.Timeout | undefined;
   #failures = 0;
   /** The message the server was given and has not answered yet. */
@@ -206,6 +223,7 @@ export class Devices {
     clearTimeout(this.#pause);
     this.#endPairing();
     this.#endTalk?.();
+    this.#answerAll();
     const connection = this.#connection;
     this.#connection = undefined;
     connection?.close();
@@ -237,7 +255,7 @@ export class Devices {
   }
 
   /** Makes a herd on this server, with this device as its first. */
-  setServer(address: string, code: string): Promise<void> {
+  setServer(address: string, password: string): Promise<void> {
     return this.#queue(async () => {
       if (this.#o.storage.link() !== undefined) throw new DevicesError("already-linked");
       const server = parseAddress(address);
@@ -252,12 +270,11 @@ export class Devices {
             t: "create",
             device: keys.id,
             key: keys.public.sign,
-            code: code.trim(),
+            password,
             sig: await keys.sign(text),
           });
         } else if (frame.t === "ready") done();
-        else if (frame.t === "refused")
-          done(new DevicesError(frame.why === "wrong-code" ? "wrong-code" : "server-error"));
+        else if (frame.t === "refused") done(new DevicesError(problemOf(frame.why)));
       });
       this.#keep({ keys: stored, herdKeys: [await makeHerdKey(1, keys.id)] }, keys);
       this.#o.storage.setLink({ server: formatAddress(server), herd, received: 0 });
@@ -267,8 +284,8 @@ export class Devices {
   }
 
   /** Makes a link for one new device. The view shows it, then the digits. */
-  startPairing(): Promise<void> {
-    return this.#queue(async () => {
+  async startPairing(password: string): Promise<void> {
+    const { side, connection, asked } = await this.#queue(async () => {
       const link = this.#o.storage.link();
       if (link === undefined || this.#keys === undefined) throw new DevicesError("not-linked");
       if (this.#state !== "online") throw new DevicesError("disconnected");
@@ -281,12 +298,22 @@ export class Devices {
         name,
         system,
       });
+      const { pairing } = side.link;
+      return {
+        side,
+        connection: this.#connection,
+        asked: this.#ask(pairing, { t: "pair-open", pairing, password }),
+      };
+    });
+    await asked;
+    await this.#queue(async () => {
+      if (this.#connection !== connection) throw new DevicesError("disconnected");
+      this.#endPairing();
       const until = this.#now() + LIMITS.pairMs;
       const timer = setTimeout(() => this.#failPairing("too-late"), LIMITS.pairMs);
       timer.unref();
       const view: PairingView = { role: "first", step: "link", link: formatLink(side.link), until };
       this.#pairing = { role: "first", side, view, timer };
-      this.#connection?.send({ t: "pair-open", pairing: side.link.pairing });
       this.#o.changed();
     });
   }
@@ -304,7 +331,9 @@ export class Devices {
         return;
       }
       p.view = { ...p.view, step: "joining" };
-      this.#connection?.send({ t: "add", device: await deviceIdOf(p.who.sign), key: p.who.sign });
+      p.device = await deviceIdOf(p.who.sign);
+      const { pairing } = p.side.link;
+      this.#connection?.send({ t: "add", device: p.device, key: p.who.sign, pairing });
       this.#o.changed();
     });
   }
@@ -386,15 +415,17 @@ export class Devices {
    * Removes a device. Only that one is cut off: the others get a new herd key by themselves, stay
    * connected and pair with nobody again.
    */
-  remove(id: string): Promise<void> {
-    return this.#queue(async () => {
-      const device = this.#o.storage.known().find((d) => d.id === id);
-      if (device === undefined) return;
-      await this.#changeKey(id, true);
-      this.#o.audit("devices.removed", { device: id, name: device.name });
-      this.#flush();
-      this.#o.changed();
+  async remove(id: string, password: string): Promise<void> {
+    const { asked } = await this.#queue(async () => {
+      const { storage } = this.#o;
+      const link = storage.link();
+      if (link === undefined || !storage.known().some((d) => d.id === id)) return {};
+      if (this.#state !== "online") throw new DevicesError("disconnected");
+      // Saved first: when the server's answer is lost, the next sign-in shows what it did.
+      storage.setLink({ ...link, removing: id });
+      return { asked: this.#ask(id, { t: "revoke", device: id, password }) };
     });
+    await asked;
   }
 
   /** This device leaves; the others remove it when they hear of it. */
@@ -424,6 +455,8 @@ export class Devices {
       this.#secret = undefined;
       this.#keys = undefined;
       this.#online.clear();
+      this.#listed.clear();
+      this.#answerAll();
       this.#state = "off";
       this.#problem = undefined;
       this.#o.audit("devices.left", {});
@@ -444,6 +477,29 @@ export class Devices {
     const result = this.#tail.then(run);
     this.#tail = result.catch(() => {});
     return result;
+  }
+
+  /** Sends a frame the server answers by name. @returns Settles with the answer. */
+  #ask(id: string, frame: DeviceFrame): Promise<void> {
+    this.#answer(id, new DevicesError("disconnected"));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => this.#answer(id, new DevicesError("silent")), REACH_MS);
+      this.#asked.set(id, (error) => {
+        clearTimeout(timer);
+        this.#asked.delete(id);
+        if (error === undefined) resolve();
+        else reject(error);
+      });
+      this.#connection?.send(frame);
+    });
+  }
+
+  #answer(id: string, error?: DevicesError): void {
+    this.#asked.get(id)?.(error);
+  }
+
+  #answerAll(): void {
+    for (const settle of [...this.#asked.values()]) settle(new DevicesError("disconnected"));
   }
 
   #about(): About {
@@ -550,6 +606,8 @@ export class Devices {
     this.#connection = undefined;
     this.#sending = undefined;
     this.#online.clear();
+    this.#listed.clear();
+    this.#answerAll();
     this.#state = "offline";
     if (reason !== undefined) this.#problem = reason;
     if (code === CLOSE.revoked) this.#wasRemoved();
@@ -592,7 +650,7 @@ export class Devices {
         return;
       }
       case "ready":
-        this.#onReady(connection, link, f);
+        await this.#onReady(connection, link, f);
         return;
       case "here":
         this.#onPresence(f);
@@ -609,17 +667,21 @@ export class Devices {
         this.#flush();
         return;
       case "revoked":
-        for (const m of storage.out())
-          if (m.kind === "revoke" && m.to === f.device) {
-            storage.dropOut(m.id);
-            if (this.#sending === m.id) this.#sending = undefined;
-          }
-        this.#flush();
+        this.#listed.delete(f.device);
+        this.#online.delete(f.device);
+        if (link.removing === f.device) await this.#finishRemoving(link, f.device);
+        this.#o.changed();
+        return;
+      case "pair-opened":
+        this.#answer(f.pairing);
         return;
       case "refused":
         this.#onRefused(connection, f);
         return;
       case "added":
+        this.#listed.add(f.device);
+        this.#onAdded(f.device);
+        return;
       case "pair":
       case "pair-more":
         await this.#onPairing(connection, f);
@@ -627,14 +689,22 @@ export class Devices {
     }
   }
 
-  #onReady(connection: Connection, link: HerdLink, f: Extract<ServerFrame, { t: "ready" }>): void {
+  async #onReady(
+    connection: Connection,
+    link: HerdLink,
+    f: Extract<ServerFrame, { t: "ready" }>,
+  ): Promise<void> {
     const { storage } = this.#o;
     this.#state = "online";
     this.#problem = undefined;
     this.#failures = 0;
     this.#sending = undefined;
     this.#online.clear();
-    for (const d of f.devices) this.#onPresence(d);
+    this.#listed.clear();
+    for (const d of f.devices) {
+      this.#listed.add(d.device);
+      this.#onPresence(d);
+    }
     storage.transaction(() => {
       // A server restored from a copy counts from an older number.
       const received = Math.min(link.received, f.last);
@@ -645,6 +715,11 @@ export class Devices {
           storage.putOut({ id: randomId(), to: d.id, kind: "state-wanted", body: {} });
     });
     if (f.gap) connection.send({ t: "ack", seq: storage.link()?.received ?? 0 });
+    const now = storage.link();
+    if (now?.removing !== undefined) {
+      if (this.#listed.has(now.removing)) this.#dropRemoving(now);
+      else await this.#finishRemoving(now, now.removing);
+    }
     this.#tellAbout();
     this.#flush();
     this.#o.changed();
@@ -664,12 +739,16 @@ export class Devices {
       if (f.why === "not-known") this.#wasRemoved();
       return;
     }
+    if (this.#asked.has(f.id)) {
+      const link = storage.link();
+      if (link?.removing === f.id) this.#dropRemoving(link);
+      this.#answer(f.id, new DevicesError(problemOf(f.why)));
+      return;
+    }
     const p = this.#pairing;
-    if (p?.role === "first" && p.view.step !== "failed") {
-      if (f.id === p.side.link.pairing || f.why === "too-many-devices") {
-        this.#failPairing(f.why === "too-many-devices" ? "too-many-devices" : "over");
-        return;
-      }
+    if (p?.role === "first" && p.view.step === "joining" && p.device === f.id) {
+      this.#failPairing(f.why === "too-many-devices" ? "too-many-devices" : "over");
+      return;
     }
     if (this.#sending !== f.id) return;
     this.#sending = undefined;
@@ -707,10 +786,6 @@ export class Devices {
     // A new device has no herd key until its welcome arrives; what it says to all waits for that.
     if (next.to === undefined && currentKey(this.#secret?.herdKeys ?? []) === undefined) return;
     this.#sending = next.id;
-    if (next.kind === "revoke") {
-      connection.send({ t: "revoke", device: next.to ?? "" });
-      return;
-    }
     void this.#queue(async () => {
       if (this.#connection !== connection || this.#sending !== next.id) return;
       const body = await this.#seal(next);
@@ -800,14 +875,22 @@ export class Devices {
     // Keys are saved first: after a crash the message comes again and finds them there.
     if ((kind === "key" || kind === "welcome") && read.sealed) await this.#takeKeys(body.herdKeys);
     let gone: string | undefined;
+    let removed: string | undefined;
     storage.transaction(() => {
       storage.setLink({ ...link, received: f.seq });
       if (!storage.noteIn(f.id, at)) return;
       if (kind === "about") storage.putKnown({ ...sender, ...aboutOf(body, sender) });
       if (kind === "joined") this.#learn([body.device]);
       if (kind === "welcome" && read.sealed) this.#learn(body.devices);
-      if (kind === "key" && read.sealed && typeof body.removed === "string")
-        storage.dropKnown(body.removed);
+      if (kind === "key" && read.sealed && storage.known().some((d) => d.id === body.removed)) {
+        // Removing takes the password, so the server knows of it. Otherwise it is only a claim.
+        if (this.#listed.has(String(body.removed)))
+          this.#o.audit("devices.removal-doubted", { from: f.from, device: body.removed });
+        else {
+          removed = String(body.removed);
+          storage.dropKnown(removed);
+        }
+      }
       if (kind === "left") gone = sender.id;
       if (kind === "state-wanted") {
         if (body.key === true)
@@ -822,13 +905,14 @@ export class Devices {
       // One of those who stay makes the next key; all of them know which one.
       const stay = storage.known().filter((d) => d.id !== gone);
       const makes = stay.every((d) => keys.id < d.id);
-      if (makes) await this.#changeKey(gone, false);
+      if (makes) await this.#changeKey(gone);
       else storage.dropKnown(gone);
     }
+    if (removed !== undefined) await this.#checkNewest(removed, body.herdKeys);
     this.#o.changed();
   }
 
-  /** Adds devices another one vouches for. Only those whose id fits their key. */
+  /** Adds devices another one vouches for, when the server let them in too. */
   #learn(devices: unknown): void {
     if (!Array.isArray(devices)) return;
     const { storage } = this.#o;
@@ -836,7 +920,7 @@ export class Devices {
     for (const value of devices as Record<string, unknown>[]) {
       const { id, sign, seal } = value;
       if (typeof id !== "string" || typeof sign !== "string" || typeof seal !== "string") continue;
-      if (known.has(id)) continue;
+      if (known.has(id) || !this.#listed.has(id)) continue;
       storage.putKnown({
         id,
         sign,
@@ -853,7 +937,7 @@ export class Devices {
     const herdKeys = [...secret.herdKeys];
     for (const k of value as Partial<HerdKey>[]) {
       if (typeof k.key !== "string" || typeof k.maker !== "string") continue;
-      if (typeof k.version !== "number" || herdKeys.some((h) => h.id === k.id)) continue;
+      if (!isVersion(k.version) || herdKeys.some((h) => h.id === k.id)) continue;
       const id = await herdKeyId(k.key);
       if (id === k.id) herdKeys.push({ id, key: k.key, version: k.version, maker: k.maker });
     }
@@ -861,7 +945,7 @@ export class Devices {
   }
 
   /** The next herd key, for everyone but one device, which is forgotten. */
-  async #changeKey(without: string, revoke: boolean): Promise<void> {
+  async #changeKey(without: string): Promise<void> {
     const { storage } = this.#o;
     const [secret, keys] = [this.#secret, this.#keys];
     if (secret === undefined || keys === undefined) return;
@@ -871,11 +955,39 @@ export class Devices {
     storage.transaction(() => {
       storage.dropKnown(without);
       this.#online.delete(without);
-      // The server closes its connection first.
-      if (revoke) storage.putOut({ id: randomId(), to: without, kind: "revoke", body: {} });
       for (const d of storage.known())
         storage.putOut({ id: randomId(), to: d.id, kind: "key", body: { removed: without } });
     });
+  }
+
+  /**
+   * After a removal the key that came with it has to be the newest one. Another as new may be known to
+   * a removed device: two were removed at the same moment, or that device handed out a key of its own
+   * before. Then this device makes the next key, which none of the removed ever got.
+   */
+  async #checkNewest(removed: string, came: unknown): Promise<void> {
+    const ids = Array.isArray(came) ? came.map((k: Partial<HerdKey>) => k.id) : [];
+    const keys = this.#secret?.herdKeys ?? [];
+    const newest = currentKey(keys.filter((k) => ids.includes(k.id)));
+    if (newest === undefined || !keys.some((k) => k !== newest && k.version >= newest.version))
+      return;
+    await this.#changeKey(removed);
+    this.#flush();
+  }
+
+  /** The server cut the device off: now the others get the next key. */
+  async #finishRemoving(link: HerdLink, id: string): Promise<void> {
+    const name = this.#o.storage.known().find((d) => d.id === id)?.name ?? "";
+    await this.#changeKey(id);
+    this.#dropRemoving(link);
+    this.#o.audit("devices.removed", { device: id, name });
+    this.#answer(id);
+    this.#flush();
+  }
+
+  #dropRemoving(link: HerdLink): void {
+    const { removing: _, ...rest } = link;
+    this.#o.storage.setLink(rest);
   }
 
   #aboutBody(): Record<string, unknown> {
@@ -895,18 +1007,19 @@ export class Devices {
 
   // --- Pairing ---
 
+  #onAdded(device: string): void {
+    const p = this.#pairing;
+    if (p?.role !== "first" || p.who === undefined || p.view.step !== "joining") return;
+    if (p.device === device) this.#letIn(device, p.who);
+  }
+
   async #onPairing(
     connection: Connection,
-    f: Extract<ServerFrame, { t: "added" | "pair" | "pair-more" }>,
+    f: Extract<ServerFrame, { t: "pair" | "pair-more" }>,
   ): Promise<void> {
     const p = this.#pairing;
     if (p?.role !== "first" || p.view.step === "failed") return;
     const { pairing } = p.side.link;
-    if (f.t === "added") {
-      if (p.who === undefined || p.view.step !== "joining") return;
-      if (f.device === (await deviceIdOf(p.who.sign))) this.#letIn(f.device, p.who);
-      return;
-    }
     if (f.pairing !== pairing) return;
     try {
       if (f.t === "pair") {
@@ -987,6 +1100,15 @@ export class Devices {
     clearTimeout(p.timer);
     this.#connection?.send({ t: "pair-close", pairing: p.side.link.pairing });
   }
+}
+
+function problemOf(why: RefusedWhy): "wrong-password" | "too-many-tries" | "server-error" {
+  return why === "wrong-password" || why === "too-many-tries" ? why : "server-error";
+}
+
+/** Also keeps room above: each change of the key adds one. */
+function isVersion(value: unknown): value is number {
+  return Number.isInteger(value) && Number(value) > 0 && Number(value) < 2 ** 40;
 }
 
 /** The owner-visible part of what a device says about itself, cut to a sane length. */

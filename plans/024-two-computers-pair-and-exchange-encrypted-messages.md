@@ -35,11 +35,12 @@ either was off. Shared tasks (P1-c) and memory (P1-e) are sent over this.
 
 ## Keys (proposed; the maintainer confirms before Step 2)
 
-Built 2026-12-23 with these changes; [ADR 0132](../docs/adr/0132-devices-pair-by-link-and-compared-digits.md)
-is the text to review:
+Built 2026-12-23 with these changes; [ADR 0132](../docs/adr/0132-devices-pair-by-link-and-compared-digits.md),
+accepted the same day, is the text that counts:
 
 - The new device commits to a random number before it sees the other side's, so that nobody can try
   keys until the six digits agree. Pairing has three messages instead of one.
+- Making a link and removing a device need the server's password; removing needs the connection.
 - The pages are on the 牧场 (「添加设备」, 「设备」), not in 设置.
 - After a wake-up the connection is back within about a minute, not at once.
 - Not built yet: 「换服务器」, and a guide for Cloudflare.

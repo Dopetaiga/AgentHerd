@@ -1487,12 +1487,12 @@ export class Host implements HostApi {
     return this.devices();
   }
 
-  setSyncServer(address: string, code: string): Promise<DevicesView> {
-    return this.withDevices((d) => d.setServer(address, code));
+  setSyncServer(address: string, password: string): Promise<DevicesView> {
+    return this.withDevices((d) => d.setServer(address, password));
   }
 
-  startPairing(): Promise<DevicesView> {
-    return this.withDevices((d) => d.startPairing());
+  startPairing(password: string): Promise<DevicesView> {
+    return this.withDevices((d) => d.startPairing(password));
   }
 
   confirmPairing(same: boolean): Promise<DevicesView> {
@@ -1507,8 +1507,8 @@ export class Host implements HostApi {
     return this.withDevices((d) => d.joinPairing(link));
   }
 
-  removeDevice(id: string): Promise<DevicesView> {
-    return this.withDevices((d) => d.remove(id));
+  removeDevice(id: string, password: string): Promise<DevicesView> {
+    return this.withDevices((d) => d.remove(id, password));
   }
 
   leaveDevices(): Promise<DevicesView> {

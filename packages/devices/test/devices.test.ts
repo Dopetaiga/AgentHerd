@@ -5,7 +5,9 @@ import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type NodeServer, startServer } from "@agentherd/sync-server/node";
+import { randomId } from "@agentherd/sync-server/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { currentKey, type HerdKey, loadKeys, makeHerdKey, makeKeys } from "../src/crypto.ts";
 import {
   type DeviceSecrets,
   type DeviceStorage,
@@ -14,7 +16,7 @@ import {
   memoryStorage,
 } from "../src/devices.ts";
 
-const CODE = "the-access-code";
+const PASSWORD = "the server password";
 
 let server: NodeServer;
 let data: string;
@@ -22,7 +24,7 @@ let machines: Machine[] = [];
 
 beforeEach(async () => {
   data = mkdtempSync(join(tmpdir(), "agentherd-herd-"));
-  server = await startServer({ data, code: CODE, host: "127.0.0.1" });
+  server = await startServer({ data, matches: async (p) => p === PASSWORD, host: "127.0.0.1" });
 });
 afterEach(async () => {
   await Promise.all(machines.map((m) => m.devices.stop()));
@@ -100,6 +102,16 @@ class Machine {
     return (stored.herdKeys ?? []).map((k) => k.id);
   }
 
+  idOf(name: string): string {
+    return this.view().devices.find((d) => d.name === name)?.id ?? "";
+  }
+
+  /** The herd key it encrypts with. */
+  currentKey(): string | undefined {
+    const stored = JSON.parse(this.secret.get("devices") ?? "{}") as { herdKeys?: HerdKey[] };
+    return currentKey(stored.herdKeys ?? [])?.id;
+  }
+
   settled(): boolean {
     return this.storage.out().length === 0;
   }
@@ -108,7 +120,7 @@ class Machine {
 async function first(name = "公司 Mac"): Promise<Machine> {
   const m = new Machine(name);
   await m.devices.start();
-  await m.devices.setServer(address(), CODE);
+  await m.devices.setServer(address(), PASSWORD);
   await m.online();
   return m;
 }
@@ -116,7 +128,7 @@ async function first(name = "公司 Mac"): Promise<Machine> {
 async function pair(a: Machine, name: string): Promise<Machine> {
   const b = new Machine(name);
   await b.devices.start();
-  await a.devices.startPairing();
+  await a.devices.startPairing(PASSWORD);
   await b.devices.joinPairing(a.view().pairing?.link ?? "");
   await until("digits on both", () => [a, b].every((m) => m.view().pairing?.step === "compare"));
   expect(a.view().pairing).toMatchObject({ name, digits: b.view().pairing?.digits });
@@ -156,7 +168,7 @@ describe("pairing two computers", () => {
     const a = await first();
     const b = new Machine("B");
     await b.devices.start();
-    await a.devices.startPairing();
+    await a.devices.startPairing(PASSWORD);
     await b.devices.joinPairing(a.view().pairing?.link ?? "");
     await until("digits", () => a.view().pairing?.step === "compare");
     await a.devices.confirmPairing(false);
@@ -168,7 +180,7 @@ describe("pairing two computers", () => {
 
   it("a link works once, and a wrong or cancelled one says so", async () => {
     const a = await first();
-    await a.devices.startPairing();
+    await a.devices.startPairing(PASSWORD);
     const link = a.view().pairing?.link ?? "";
     const [b, c] = [new Machine("B"), new Machine("C")];
     for (const m of [b, c]) await m.devices.start();
@@ -185,12 +197,14 @@ describe("pairing two computers", () => {
 });
 
 describe("the server", () => {
-  it("refuses a wrong code and a bad address, and leaves nothing behind", async () => {
+  it("refuses a wrong password and a bad address, and leaves nothing behind", async () => {
     const m = new Machine("A");
     await m.devices.start();
-    await expect(m.devices.setServer(address(), "guess")).rejects.toThrow("wrong-code");
-    await expect(m.devices.setServer("sync.example", CODE)).rejects.toThrow("bad-address");
-    await expect(m.devices.setServer("http://127.0.0.1:1/", CODE)).rejects.toThrow("unreachable");
+    await expect(m.devices.setServer(address(), "guess")).rejects.toThrow("wrong-password");
+    await expect(m.devices.setServer("sync.example", PASSWORD)).rejects.toThrow("bad-address");
+    await expect(m.devices.setServer("http://127.0.0.1:1/", PASSWORD)).rejects.toThrow(
+      "unreachable",
+    );
     expect(m.view().state).toBe("off");
     expect(m.secret.size).toBe(0);
   });
@@ -210,7 +224,7 @@ describe("the server", () => {
     });
     for (const file of readdirSync(data)) {
       const bytes = readFileSync(join(data, file));
-      for (const text of ["公司", "iMac", "改过", "macOS", CODE, ...secrets])
+      for (const text of ["公司", "iMac", "改过", "macOS", PASSWORD, ...secrets])
         expect(bytes.includes(text), `${text} in ${file}`).toBe(false);
     }
   });
@@ -239,7 +253,12 @@ describe("a computer that was off", () => {
     await until("both notice", () => [a, b].every((m) => m.view().state !== "online"));
     a.name = "离线时改的";
     a.devices.aboutChanged();
-    server = await startServer({ data, code: CODE, host: "127.0.0.1", port });
+    server = await startServer({
+      data,
+      matches: async (p) => p === PASSWORD,
+      host: "127.0.0.1",
+      port,
+    });
     await until("b hears it", () => b.names()[0] === "离线时改的");
   });
 
@@ -275,7 +294,7 @@ describe("removing a computer", () => {
     a.states = [];
     c.states = [];
     const gone = a.view().devices.find((d) => d.name === "B")?.id ?? "";
-    await a.devices.remove(gone);
+    await a.devices.remove(gone, PASSWORD);
     await until("b is told", () => b.view().problem === "removed");
     await until("c has the new key", () => c.keyIds().length === old.length + 1);
     expect(c.names()).toEqual(["公司 Mac"]);
@@ -295,23 +314,52 @@ describe("removing a computer", () => {
     expect(b.names()).toContain("公司 Mac");
   });
 
-  it("works while everything is off, and reaches one that was off later", async () => {
+  it("needs the server and its password, and reaches one that was off later", async () => {
     const a = await first();
     const b = await pair(a, "B");
     const c = await pair(a, "C");
     await until("all known", () => [a, b, c].every((m) => m.names().length === 2));
+    await expect(a.devices.remove(a.idOf("B"), "guess")).rejects.toThrow("wrong-password");
+    expect(a.names()).toEqual(["B", "C"]);
+    expect(a.storage.link()?.removing).toBeUndefined();
     await c.devices.stop();
-    const { port } = server;
-    await server.close();
-    await until("a is offline", () => a.view().state !== "online");
-    await a.devices.remove(a.view().devices.find((d) => d.name === "B")?.id ?? "");
+    await a.devices.remove(a.idOf("B"), PASSWORD);
     expect(a.names()).toEqual(["C"]);
-    server = await startServer({ data, code: CODE, host: "127.0.0.1", port });
     await until("b is told", () => b.view().problem === "removed");
     await until("said", () => a.settled());
     await c.restart();
     await until("c has the new key", () => c.keyIds().length === 2);
     expect(c.names()).toEqual(["公司 Mac"]);
+
+    await server.close();
+    await until("a is offline", () => a.view().state !== "online");
+    await expect(a.devices.remove(a.idOf("C"), PASSWORD)).rejects.toThrow("disconnected");
+    expect(a.names()).toEqual(["C"]);
+  });
+
+  it("is finished after a restart when the server did it, and dropped when it did not", async () => {
+    const a = await first();
+    const b = await pair(a, "B");
+    const c = await pair(a, "C");
+    await until("all known", () => [a, b, c].every((m) => m.names().length === 2));
+    const [idB, idC] = [a.idOf("B"), a.idOf("C")];
+    await a.devices.stop();
+    await c.devices.remove(c.idOf("B"), PASSWORD);
+    const link = a.storage.link();
+    if (link === undefined) throw new Error("no link");
+    a.storage.setLink({ ...link, removing: idB });
+    await a.restart();
+    await until("a finished it", () => a.names().join() === "C");
+    await until("one key again", () => a.currentKey() === c.currentKey());
+    expect(b.keyIds()).not.toContain(a.currentKey());
+    expect(a.storage.link()?.removing).toBeUndefined();
+
+    await a.devices.stop();
+    a.storage.setLink({ ...(a.storage.link() ?? link), removing: idC });
+    await a.restart();
+    await a.online();
+    expect(a.names()).toEqual(["C"]);
+    expect(a.storage.link()?.removing).toBeUndefined();
   });
 
   it("one that leaves is gone for the others, and can pair again", async () => {
@@ -328,5 +376,62 @@ describe("removing a computer", () => {
     machines = machines.filter((m) => m !== b);
     await pair(a, "B 回来了");
     await until("c learns", () => c.names().includes("B 回来了"));
+  });
+});
+
+describe("a stolen computer, without the password", () => {
+  it("adds nobody, and cannot talk the others into removing or adding one", async () => {
+    const a = await first();
+    const b = await pair(a, "B");
+    const c = await pair(a, "C");
+    await until("all known", () => [a, b, c].every((m) => m.names().length === 2));
+    await expect(b.devices.startPairing("guess")).rejects.toThrow("wrong-password");
+    expect(b.view().pairing).toBeUndefined();
+    await expect(b.devices.remove(b.idOf("C"), "guess")).rejects.toThrow("wrong-password");
+
+    const made = await loadKeys(await makeKeys());
+    const device = { id: made.id, ...made.public, name: "假的", system: "macOS", version: "1" };
+    b.storage.putOut({ id: randomId(), kind: "joined", body: { device } });
+    const removed = b.idOf("公司 Mac");
+    b.storage.putOut({ id: randomId(), to: b.idOf("C"), kind: "key", body: { removed } });
+    b.devices.aboutChanged();
+    await until("c heard it", () => c.audits.some((x) => x.kind === "devices.removal-doubted"));
+    expect(c.names()).toEqual(["B", "公司 Mac"]);
+    expect(a.names()).toEqual(["B", "C"]);
+  });
+
+  it("cannot go on reading with a key it handed out before", async () => {
+    const a = await first();
+    const b = await pair(a, "B");
+    const c = await pair(a, "C");
+    await until("all known", () => [a, b, c].every((m) => m.names().length === 2));
+    await b.devices.stop();
+    const secret = JSON.parse(b.secret.get("devices") ?? "{}") as { herdKeys: HerdKey[] };
+    const own = await makeHerdKey(999, b.view().self.id ?? "");
+    secret.herdKeys.push(own);
+    b.secret.set("devices", JSON.stringify(secret));
+    b.storage.putOut({ id: randomId(), to: b.idOf("C"), kind: "key", body: {} });
+    await b.restart();
+    await until("c uses it", () => c.currentKey() === own.id);
+
+    await a.devices.remove(a.idOf("B"), PASSWORD);
+    await until("a new key", () => c.currentKey() !== own.id && a.currentKey() === c.currentKey());
+    expect(b.keyIds()).not.toContain(a.currentKey());
+  });
+
+  it("two removals at the same moment end with a key neither of the removed has", async () => {
+    const a = await first();
+    const b = await pair(a, "B");
+    const c = await pair(a, "C");
+    const d = await pair(a, "D");
+    const all = [a, b, c, d];
+    await until("all known", () => all.every((m) => m.names().length === 3));
+    await Promise.all([
+      a.devices.remove(a.idOf("C"), PASSWORD),
+      b.devices.remove(b.idOf("D"), PASSWORD),
+    ]);
+    await until("both are gone", () => [a, b].every((m) => m.names().length === 1));
+    await until("one key", () => a.currentKey() === b.currentKey() && a.settled() && b.settled());
+    for (const gone of [c, d]) expect(gone.keyIds()).not.toContain(a.currentKey());
   });
 });

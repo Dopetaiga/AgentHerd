@@ -1,6 +1,6 @@
-// 「添加设备」 on the 牧场 (plan 024): the first computer names a sync server and gets a link; the
-// other one is given the link; both show six digits and the owner says on the first whether they
-// are the same.
+// 「添加设备」 on the 牧场 (ADR 0132): the first computer names a sync server; the server's password
+// makes a link; the other computer is given the link; both show six digits and the owner says on the
+// first whether they are the same.
 
 import type { DevicesView, PairingView, RemoteHost } from "@agentherd/host/api";
 import { Check, Copy, Link2, Loader2, Plus } from "lucide-react";
@@ -89,9 +89,10 @@ export function AddDevice({ view, onClose }: { view: DevicesView; onClose: () =>
   /** What the owner chose on a computer that is not connected to any other. */
   const [way, setWay] = useState<"first" | "join" | undefined>();
   /** Make a link as soon as the server is reached. */
-  const [wanted, setWanted] = useState(linked && pairing === undefined);
+  const [wanted, setWanted] = useState(false);
   const [address, setAddress] = useState("");
-  const [code, setCode] = useState("");
+  /** Typed for each device; it is nowhere kept. */
+  const [password, setPassword] = useState("");
   const [link, setLink] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
@@ -111,8 +112,13 @@ export function AddDevice({ view, onClose }: { view: DevicesView; onClose: () =>
   useEffect(() => {
     if (!wanted || view.state !== "online") return;
     setWanted(false);
-    void changeDevices((h) => h.startPairing()).then(setProblem);
-  }, [wanted, view.state]);
+    setBusy(true);
+    void changeDevices((h) => h.startPairing(password)).then((why) => {
+      setBusy(false);
+      setProblem(why);
+      setPassword("");
+    });
+  }, [wanted, view.state, password]);
 
   // A pairing that is gone after a yes went well; one that did not stays as "failed".
   const before = useRef<PairingView | undefined>(undefined);
@@ -135,7 +141,6 @@ export function AddDevice({ view, onClose }: { view: DevicesView; onClose: () =>
     setDone(undefined);
     setProblem(undefined);
     if (pairing !== undefined) await changeDevices((h) => h.cancelPairing());
-    if (linked) setWanted(true);
   };
 
   const confirm = (same: boolean) => {
@@ -203,24 +208,43 @@ export function AddDevice({ view, onClose }: { view: DevicesView; onClose: () =>
 
   if (pairing !== undefined) return wrap(<Waiting>正在找那台电脑…</Waiting>);
 
-  if (linked)
+  const passwordField = (
+    <Field label="服务器密码" hint="装服务器时你自己设的。忘了可以在服务器上重设。">
+      <input
+        type="password"
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+        autoComplete="off"
+        className={inputClass}
+      />
+    </Field>
+  );
+
+  if (linked) {
+    if (view.state === "offline")
+      return wrap(<p className="text-ink-muted text-md">{linkText(view)}</p>);
+    if (wanted || busy || view.state !== "online") return wrap(<Waiting>正在生成链接…</Waiting>);
     return wrap(
-      view.state === "online" ? (
-        <Waiting>正在生成链接…</Waiting>
-      ) : (
-        <p className="text-ink-muted text-md">{linkText(view)}</p>
-      ),
-      problem === undefined ? undefined : (
-        <Button variant="primary" onClick={() => void again()}>
-          再试一次
-        </Button>
-      ),
+      <form
+        id="new-link"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setProblem(undefined);
+          if (password !== "") setWanted(true);
+        }}
+      >
+        {passwordField}
+      </form>,
+      <Button variant="primary" type="submit" form="new-link" disabled={password === ""}>
+        生成链接
+      </Button>,
     );
+  }
 
   if (way === "first") {
-    const ready = address.trim() !== "" && code.trim() !== "" && !busy;
+    const ready = address.trim() !== "" && password !== "" && !busy;
     const send = async () => {
-      if (await change((h) => h.setSyncServer(address, code))) setWanted(true);
+      if (await change((h) => h.setSyncServer(address, password))) setWanted(true);
     };
     return wrap(
       <form
@@ -240,15 +264,7 @@ export function AddDevice({ view, onClose }: { view: DevicesView; onClose: () =>
             className={`${inputClass} font-mono`}
           />
         </Field>
-        <Field label="访问码">
-          <input
-            type="password"
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-            autoComplete="off"
-            className={`${inputClass} font-mono`}
-          />
-        </Field>
+        {passwordField}
       </form>,
       <>
         <Button onClick={() => setWay(undefined)}>返回</Button>

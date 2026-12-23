@@ -13,7 +13,7 @@ import { secretFile } from "../src/config.ts";
 import { Host } from "../src/host.ts";
 import { computerName } from "../src/this-computer.ts";
 
-const CODE = "the-access-code";
+const PASSWORD = "the server password";
 
 let server: NodeServer;
 let address: string;
@@ -23,7 +23,7 @@ beforeEach(async () => {
   const { cert, key } = createSelfSigned();
   server = await startServer({
     data: mkdtempSync(join(tmpdir(), "ah-sync-")),
-    code: CODE,
+    matches: async (password) => password === PASSWORD,
     host: "127.0.0.1",
     tls: { cert, key },
   });
@@ -67,7 +67,7 @@ const names = (h: Host): string[] => h.devices().devices.map((d) => d.name);
 const soon = (check: () => unknown) => expect.poll(check, { timeout: 8_000, interval: 10 });
 
 async function pair(a: Host, b: Host): Promise<void> {
-  const { pairing } = await a.startPairing();
+  const { pairing } = await a.startPairing(PASSWORD);
   await b.joinPairing(pairing?.link ?? "");
   await soon(() => a.devices().pairing?.step).toBe("compare");
   await soon(() => b.devices().pairing?.step).toBe("compare");
@@ -83,8 +83,8 @@ describe("E2E-DEVICES-PAIR", () => {
     const a = await makeHost("公司 Mac");
     let b = await makeHost("家里 iMac");
     expect(a.host.devices()).toMatchObject({ ready: true, state: "off", devices: [] });
-    await expect(a.host.setSyncServer(address, "guess")).rejects.toThrow("wrong-code");
-    await a.host.setSyncServer(address, `${CODE}\n`);
+    await expect(a.host.setSyncServer(address, "guess")).rejects.toThrow("wrong-password");
+    await a.host.setSyncServer(address, PASSWORD);
     await soon(() => a.host.devices().state).toBe("online");
 
     await pair(a.host, b.host);
@@ -106,7 +106,7 @@ describe("E2E-DEVICES-PAIR", () => {
 
     // Removed: cut off, and it says so.
     const id = a.host.devices().devices[0]?.id ?? "";
-    await a.host.removeDevice(id);
+    await a.host.removeDevice(id, PASSWORD);
     expect(names(a.host)).toEqual([]);
     await soon(() => b.host.devices().problem).toBe("removed");
     // It can start over.
@@ -118,7 +118,7 @@ describe("E2E-DEVICES-PAIR", () => {
   it("keeps keys in secrets.json only, and connects again after 重新连接", async () => {
     const a = await makeHost("A");
     const b = await makeHost("B");
-    await a.host.setSyncServer(address, CODE);
+    await a.host.setSyncServer(address, PASSWORD);
     await soon(() => a.host.devices().state).toBe("online");
     await pair(a.host, b.host);
     await a.host.reconnect();
@@ -135,7 +135,7 @@ describe("E2E-DEVICES-PAIR", () => {
       secret.keys.sign.d,
       secret.keys.seal.d,
       ...secret.herdKeys.map((k) => k.key),
-      CODE,
+      PASSWORD,
     ];
     for (const file of ["herd.db", "config.json"]) {
       const bytes = readFileSync(join(home, file));
@@ -153,7 +153,7 @@ describe("E2E-DEVICES-PAIR", () => {
       createChannel: () => new FakeChannel(),
     });
     expect(host.devices()).toMatchObject({ ready: false, state: "off" });
-    await expect(host.startPairing()).rejects.toThrow("not running");
+    await expect(host.startPairing(PASSWORD)).rejects.toThrow("not running");
   });
 });
 
