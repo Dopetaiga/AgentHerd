@@ -65,6 +65,8 @@ export interface Script {
   loadSession?: boolean;
   /** Take messages during a running turn (AgentHerd's steer extension, ADR 0063). */
   steer?: boolean;
+  /** Reads the note AgentHerd may send with a refusal (ADR 0139) and replies "Note: <text>". */
+  notes?: boolean;
   /**
    * The models `session/new` offers, as one group of the `model` config option (like DSH's,
    * ADR 0106); none when absent.
@@ -277,6 +279,9 @@ export function parseScript(text: string): Script {
   if (doc.steer !== undefined && typeof doc.steer !== "boolean") {
     throw new ScriptError("steer: expected true or false");
   }
+  if (doc.notes !== undefined && typeof doc.notes !== "boolean") {
+    throw new ScriptError("notes: expected true or false");
+  }
   let models: ScriptModel[] | undefined;
   if (doc.models !== undefined) {
     if (!Array.isArray(doc.models)) throw new ScriptError("models: expected a list");
@@ -328,6 +333,7 @@ export function parseScript(text: string): Script {
     ...(models === undefined ? {} : { models }),
     ...(doc.load_session === true ? { loadSession: true } : {}),
     ...(doc.steer === true ? { steer: true } : {}),
+    ...(doc.notes === true ? { notes: true } : {}),
     ...(typeof setMode === "string" ? { setMode: setMode as Script["setMode"] & string } : {}),
     ...(typeof doc.set_mode_delay_ms === "number" ? { setModeDelayMs: doc.set_mode_delay_ms } : {}),
     ...(typeof doc.set_mode_notify_delay_ms === "number"

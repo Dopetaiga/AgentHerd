@@ -942,6 +942,38 @@ describe("Herder voice (ADR 0053)", () => {
     expect(rec.turns.filter((t) => t.role === "herder")).toEqual([]);
   });
 
+  it("knows what AgentHerd pushed, also when the agent says it was refused (#318)", async () => {
+    const { herder, faux } = voiced();
+    const seen: string[] = [];
+    faux.setResponses([
+      (context) => {
+        seen.push(JSON.stringify(context.messages.at(-1)?.content));
+        return fauxAssistantMessage("改好了，已经推到 fix-login");
+      },
+    ]);
+    await herder.voice({
+      ...request,
+      kind: "notice",
+      result: "waiting",
+      reply: "推送被拒绝了",
+      published: ["git push origin fix-login"],
+    });
+    expect(seen[0]).toMatch(/AgentHerd's own records[^"]*git push origin fix-login/);
+  });
+
+  it("does not have a push to main tried again (ADR 0139)", async () => {
+    const { herder, faux } = voiced();
+    const seen: string[] = [];
+    faux.setResponses([
+      (context) => {
+        seen.push(JSON.stringify(context.messages.at(-1)?.content));
+        return fauxAssistantMessage("改好了，main 要你自己推");
+      },
+    ]);
+    await herder.voice({ ...request, check, ownerPushes: true });
+    expect(seen[0]).toMatch(/never pushes to main[^"]*never send the task back for it/);
+  });
+
   it("names what the owner refused as settled", async () => {
     const { herder, faux } = voiced();
     const seen: string[] = [];

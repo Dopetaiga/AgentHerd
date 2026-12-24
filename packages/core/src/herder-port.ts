@@ -107,6 +107,10 @@ export interface VoiceRequest {
   sentBack?: number;
   /** The owner has not heard of the task's replies before this one yet. */
   untold?: true;
+  /** Pushes AgentHerd made for the task since the owner's last words to it (ADR 0139). */
+  published?: string[];
+  /** The task tried to push to a branch only the owner pushes to: main, or their current one. */
+  ownerPushes?: true;
 }
 
 /** Words a task got from the owner, or from the Herder for the owner. */

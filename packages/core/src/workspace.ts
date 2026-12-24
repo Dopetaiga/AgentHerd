@@ -390,6 +390,12 @@ export class Workspaces {
     if (pushUrl !== undefined) return { dir, remote, branch, pushUrl };
   }
 
+  /** A branch no task may push to: a default branch, or the one the owner has checked out. */
+  async isOwnerBranch(ws: TaskWorkspace, branch: string): Promise<boolean> {
+    if (branch === "main" || branch === "master") return true;
+    return ws.top !== undefined && branch === (await this.currentBranch(ws.top));
+  }
+
   async publish(
     ws: TaskWorkspace,
     options: PublishTarget & {
@@ -441,8 +447,7 @@ export class Workspaces {
           allowExitOne: true,
         });
         if (validRef.trim() !== ref) return held("unsupported-form");
-        if (branch === "main" || branch === "master" || branch === (await this.currentBranch(top)))
-          return held("owner-branch");
+        if (await this.isOwnerBranch(ws, branch)) return held("owner-branch");
         const previous =
           ws.published?.remote === remote && ws.published.branch === branch
             ? ws.published

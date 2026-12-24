@@ -19,7 +19,7 @@ import {
   summaryPrompt,
   withFiles,
 } from "./report.ts";
-import { canSendBack, checkOf } from "./result-check.ts";
+import { canSendBack, checkOf, pushFacts } from "./result-check.ts";
 import { stageOf } from "./tasks.ts";
 import type { Alarm } from "./watchdog.ts";
 
@@ -93,6 +93,7 @@ export function applyReport(ctx: HerdContext, f: Following, report: HerdReport):
       report,
       ...(f.sentBack === undefined ? {} : { sentBack: f.sentBack }),
       ...(joined(f.untold ?? []) === "" ? {} : { untold: true }),
+      ...pushFacts(ctx, f.task.id),
     });
     if (words === "") return;
     await say(
@@ -204,6 +205,13 @@ async function writeReport(
   toOwner: boolean,
 ): Promise<SendBack | undefined> {
   restage(ctx, f);
+  // A push that could not run, and an agent that was not told why during its turn (ADR 0139).
+  const pushNote = f.pushNote;
+  delete f.pushNote;
+  if (pushNote !== undefined && f.finished && canSendBack(f)) {
+    f.untold = [...(f.untold ?? []), reply];
+    return sendBack(ctx, f, { missing: ctx.texts.pushAgain, prompt: pushNote });
+  }
   // The agent's own report of a turn that ended normally speaks first (ADR 0049).
   const own = ask !== null && f.report !== undefined && f.report.state !== "progress";
   // A turn its pull request woke that the task handled on its own goes on the board, not to the
@@ -253,6 +261,7 @@ async function writeReport(
       ...(check === undefined ? {} : { check }),
       ...(f.sentBack === undefined ? {} : { sentBack: f.sentBack }),
       ...(joined(before) === "" ? {} : { untold: true }),
+      ...pushFacts(ctx, f.task.id),
     };
     let words = await voice(ctx, request);
     if (typeof words === "object" && check !== undefined) {

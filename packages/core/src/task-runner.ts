@@ -1410,7 +1410,8 @@ export class TaskRunner {
     f.queue.unshift({
       text: prompt,
       images: [],
-      from: "herder",
+      // A turn its pull request woke keeps its limits (ADR 0064).
+      from: f.turnFrom === "pull-request" ? "pull-request" : "herder",
       sendBack: true,
       resolve: () => {},
       reject: () => {},
