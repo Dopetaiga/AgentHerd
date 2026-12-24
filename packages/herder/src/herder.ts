@@ -12,6 +12,7 @@ import type {
   LiveOwnerTurn,
   OwnerImage,
   Schedule,
+  VoiceAnswer,
   VoiceRequest,
 } from "@agentherd/core";
 import { countTokens, dataHomes, REVIEW_JOB } from "@agentherd/core";
@@ -39,6 +40,7 @@ import type { TierPlacement } from "./model-guide.ts";
 import {
   accountsPrompt,
   eventsPrompt,
+  HERDER_LABEL,
   intakePrompt,
   lettersLine,
   lettersPrompt,
@@ -108,7 +110,7 @@ type Job = (
   | { kind: "intake"; text: string; auto: boolean; trial?: boolean }
   | { kind: "scheduled"; schedule: Schedule }
   | { kind: "letters"; delivery: LetterDelivery }
-  | { kind: "voice"; request: VoiceRequest; done: (words: string | undefined) => void }
+  | { kind: "voice"; request: VoiceRequest; done: (words: VoiceAnswer) => void }
 ) & {
   recorded?: boolean;
   /** The owner's message or answer kept in herd.db until its turn ran (ADR 0062). */
@@ -416,9 +418,10 @@ export class Herder implements HerderPort {
 
   /**
    * Tells the owner a task's result in the Herder's words (ADR 0053), after the turns queued
-   * before it. "" when it chose to say nothing; undefined when it could not speak.
+   * before it. "" when it chose to say nothing; undefined when it could not speak. A result that
+   * misses something the owner asked for goes back to the task instead (ADR 0136).
    */
-  voice(request: VoiceRequest): Promise<string | undefined> {
+  voice(request: VoiceRequest): Promise<VoiceAnswer> {
     if (this.stopped) return Promise.resolve(undefined);
     return new Promise((done) => this.enqueue({ kind: "voice", request, done }));
   }
@@ -558,7 +561,9 @@ export class Herder implements HerderPort {
       if (!job.recorded) this.host.recordTurn("owner", job.text);
       prompt = ownerMessagePrompt(job.text, images, this.host.texts);
     } else if (job.kind === "voice") {
-      // Nothing the owner said: the turn may look things up but change nothing.
+      // Nothing the owner said: the turn may look things up but change nothing, except send the
+      // result back to its own task (ADR 0136).
+      const { check, taskId } = job.request;
       this.turn = {
         kind: "event",
         ownerText: "",
@@ -567,6 +572,7 @@ export class Herder implements HerderPort {
         asked: false,
         notified: false,
         pickedDirs: [],
+        ...(check?.canSendBack === true ? { sendBack: { taskId } } : {}),
       };
       prompt = voicePrompt(job.request);
     } else if (job.kind === "scheduled") {
@@ -675,6 +681,12 @@ export class Herder implements HerderPort {
     this.countForReview(prompt, done ? this.lastReply() : "");
     if (!done) {
       if (job.kind === "voice") job.done(undefined);
+      return;
+    }
+    const missing = this.turn.sendBack?.text;
+    if (job.kind === "voice" && missing !== undefined) {
+      this.save();
+      job.done({ missing, prompt: `${HERDER_LABEL}\n${missing}` });
       return;
     }
     const raw = this.turn.asked ? "" : this.lastReply();

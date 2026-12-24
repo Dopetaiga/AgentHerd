@@ -73,6 +73,9 @@ export type {
   HerderTurnRole,
   LiveOwnerTurn,
   OwnerImage,
+  ResultCheck,
+  SendBack,
+  VoiceAnswer,
   VoiceRequest,
 } from "./herder-port.ts";
 export {
@@ -273,6 +276,7 @@ export {
   summaryPrompt,
   withFiles,
 } from "./report.ts";
+export { CONTEXT_LABEL, HERDER_LABEL, OWNER_LABEL } from "./result-check.ts";
 export type { Schedule, ScheduleWhen } from "./schedules.ts";
 export { checkWhen, describeWhen, EVERY_HOURS_MAX, EVERY_HOURS_MIN, nextRun } from "./schedules.ts";
 export type { SocialKind, SocialNotice, SocialPlatform, SocialSource } from "./social-watch.ts";
