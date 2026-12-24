@@ -29,7 +29,14 @@ import { onPermission } from "./permission.ts";
 import type { Relay } from "./relay.ts";
 import { REPLY_HINT_CHARS, replyHint } from "./report.ts";
 import type { TranscriptEntry } from "./store.ts";
-import { askSummary, flushReply, notice, sendReport, setReport } from "./task-report.ts";
+import {
+  askSummary,
+  flushReply,
+  notice,
+  sendReport,
+  setReport,
+  withUntold,
+} from "./task-report.ts";
 import { projectName, taskTitle } from "./tasks.ts";
 import type { CoreTexts } from "./texts.ts";
 import type { TaskWorkspace } from "./workspace.ts";
@@ -903,6 +910,7 @@ export class TaskRunner {
     if (this.relay.stored()?.taskId === taskId) {
       await this.relay.end("the task ended");
     }
+    await this.tellUntold(f);
     await this.handBack(f, unread, why);
     await ctx.board.flush();
   }
@@ -939,7 +947,7 @@ export class TaskRunner {
     const stopping = why === ctx.texts.agentherdStopped;
     for (const queued of unread) {
       const from = queued.from ?? "owner";
-      if (queued.wake === true || from === "pull-request") continue;
+      if (queued.wake === true || queued.sendBack === true || from === "pull-request") continue;
       const text = from === "herder" ? promptWords(queued.text) : queued.text.trim();
       const herder = ctx.herder();
       const event = {
@@ -1158,7 +1166,11 @@ export class TaskRunner {
     f.busy = true;
     f.idleTimer?.cancel();
     // AgentHerd's own prompts (background checks, pull request activity) are not the owner's asks.
-    if (next.wake !== true && next.from !== "pull-request") f.ownerTurns = (f.ownerTurns ?? 0) + 1;
+    if (next.wake !== true && next.sendBack !== true) {
+      if (next.from !== "pull-request") f.ownerTurns = (f.ownerTurns ?? 0) + 1;
+      // A new request: its result may go back to the task again (ADR 0136).
+      delete f.sentBack;
+    }
     f.steered = [];
     const turn = this.runTurn(
       f,
@@ -1182,7 +1194,10 @@ export class TaskRunner {
       this.turns.delete(f);
       f.busy = false;
     }
-    if (f.ended) return;
+    if (f.ended) {
+      await this.tellUntold(f);
+      return;
+    }
     if (f.queue.length > 0) {
       void this.pump(f);
       return;
@@ -1191,6 +1206,11 @@ export class TaskRunner {
     f.idleTimer = this.ctx.clock.after(minutes * 60_000, () => {
       this.endLater(f.task.id, `no prompt for ${minutes} minutes`);
     });
+  }
+
+  /** A task that ended before it made up for what was missing: what it had done still goes out. */
+  private async tellUntold(f: Following): Promise<void> {
+    if (f.untold !== undefined && !f.busy) await sendReport(this.ctx, f, "", null);
   }
 
   /**
@@ -1372,6 +1392,19 @@ export class TaskRunner {
     void this.pump(f);
   }
 
+  /** The result goes back to the task as its next prompt, before pull request news (ADR 0136). */
+  private queueSendBack(f: Following, prompt: string): void {
+    if (f.ended) return;
+    f.queue.unshift({
+      text: prompt,
+      images: [],
+      from: "herder",
+      sendBack: true,
+      resolve: () => {},
+      reject: () => {},
+    });
+  }
+
   private stopBackground(f: Following): void {
     f.background?.timer?.cancel();
     delete f.background;
@@ -1482,13 +1515,14 @@ export class TaskRunner {
       await ctx.inbox.expireSession(sessionId, ctx.texts.turnEnded);
       const reply = f.turn.text;
       if (this.relay.current()?.taskId === sessionId) {
+        const whole = withUntold(f, reply);
         setReport(ctx, f, ctx.texts.relayed(firstLine(reply)));
-        await say(ctx, reply.trim() === "" ? ctx.texts.noReply : reply, f.task.title);
+        await say(ctx, whole.trim() === "" ? ctx.texts.noReply : whole, f.task.title);
         ctx.store.audit("relay.reply", { taskId: sessionId, stopReason });
       } else if (!this.stillRunning(f, wake)) {
         // The owner already got the agent's own report of this turn when it came.
         const told = f.report !== undefined && f.notified === f.report;
-        await sendReport(
+        const back = await sendReport(
           ctx,
           f,
           reply,
@@ -1504,6 +1538,7 @@ export class TaskRunner {
             ),
           !told,
         );
+        if (back !== undefined) this.queueSendBack(f, back.prompt);
       }
       await this.tellConflicts(f, conflicts);
       // Pull requests the agent opened or wrote on are looked at (ADR 0047).

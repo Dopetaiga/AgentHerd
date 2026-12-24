@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { VoiceRequest } from "@agentherd/core";
+import type { ResultCheck, VoiceRequest } from "@agentherd/core";
 import {
   type FauxProviderRegistration,
   fauxAssistantMessage,
@@ -20,7 +20,7 @@ import {
   PENDING_STATE_KEY,
   SESSION_ID_STATE_KEY,
 } from "../src/herder.ts";
-import { QUIET } from "../src/prompt.ts";
+import { HERDER_LABEL, QUIET } from "../src/prompt.ts";
 import { fakeHost, task } from "./helpers.ts";
 
 let faux: FauxProviderRegistration[] = [];
@@ -818,10 +818,10 @@ describe("new work from GitHub (ADR 0052)", () => {
 });
 
 describe("Herder voice (ADR 0053)", () => {
-  function voiced() {
+  function voiced(opts: Parameters<typeof fakeHost>[0] = {}) {
     const registration = registerFauxProvider();
     faux.push(registration);
-    const { host, rec } = fakeHost();
+    const { host, rec } = fakeHost({ tasks: [task(request.taskId, request.title)], ...opts });
     const herder = new Herder({
       host,
       model: registration.getModel(),
@@ -903,6 +903,113 @@ describe("Herder voice (ADR 0053)", () => {
     expect(await herder.voice(request)).toBe("查完了");
     expect(rec.said).toEqual([]);
     expect(rec.started).toEqual([]);
+  });
+
+  const check: ResultCheck = {
+    asked: [{ by: "owner", text: "修好登录 401，跑一下测试，然后提 PR" }],
+    ran: [
+      { what: "rg 401 src", status: "completed" },
+      { what: "pnpm build", status: "failed" },
+    ],
+    ranCut: 0,
+    refused: [],
+    canSendBack: true,
+  };
+  const toTask = (text: string, id = "abcdef12") =>
+    fauxAssistantMessage([fauxToolCall("session_prompt", { task: id, text })], {
+      stopReason: "toolUse",
+    });
+
+  it("checks a result against the owner's words and sends it back for what is missing (ADR 0136)", async () => {
+    const { herder, rec, faux } = voiced();
+    const seen: string[] = [];
+    faux.setResponses([
+      (context) => {
+        seen.push(JSON.stringify(context.messages.at(-1)?.content));
+        return toTask("测试还没跑，PR 也没提，做完把测试结果和 PR 链接发来");
+      },
+      fauxAssistantMessage("sent"),
+    ]);
+    expect(await herder.voice({ ...request, reply: "已修好", check })).toEqual({
+      missing: "测试还没跑，PR 也没提，做完把测试结果和 PR 链接发来",
+      prompt: `${HERDER_LABEL}\n测试还没跑，PR 也没提，做完把测试结果和 PR 链接发来`,
+    });
+    expect(seen[0]).toContain("修好登录 401，跑一下测试，然后提 PR");
+    expect(seen[0]).toContain("[failed] pnpm build");
+    // AgentHerd sends it, with its own limit; nothing goes to the owner or straight to the task.
+    expect(rec.prompted).toEqual([]);
+    expect(rec.said).toEqual([]);
+    expect(rec.turns.filter((t) => t.role === "herder")).toEqual([]);
+  });
+
+  it("names what the owner refused as settled", async () => {
+    const { herder, faux } = voiced();
+    const seen: string[] = [];
+    faux.setResponses([
+      (context) => {
+        seen.push(JSON.stringify(context.messages.at(-1)?.content));
+        return fauxAssistantMessage("README 改好了，没有推送");
+      },
+    ]);
+    await herder.voice({ ...request, check: { ...check, refused: ["Run git push"] } });
+    expect(seen[0]).toMatch(/refused or left unanswered[^"]*Run git push/);
+  });
+
+  it("tells a result with nothing missing as before", async () => {
+    const { herder, faux } = voiced();
+    faux.setResponses([fauxAssistantMessage("401 修好了，测试通过")]);
+    expect(await herder.voice({ ...request, check })).toBe("401 修好了，测试通过");
+  });
+
+  it("sends back only to the task whose result it is, once, and only when it may", async () => {
+    const other = "99999999-0000";
+    const { herder, rec, faux } = voiced({
+      tasks: [task(request.taskId, "修登录"), task(other, "别的")],
+    });
+    faux.setResponses([toTask("跑测试", "99999999"), fauxAssistantMessage("修好了，测试没跑")]);
+    expect(await herder.voice({ ...request, check })).toBe("修好了，测试没跑");
+
+    faux.setResponses([toTask("跑测试"), fauxAssistantMessage("修好了，测试没跑")]);
+    expect(
+      await herder.voice({ ...request, check: { ...check, canSendBack: false }, sentBack: 2 }),
+    ).toBe("修好了，测试没跑");
+
+    faux.setResponses([toTask("跑测试"), fauxAssistantMessage("修好了")]);
+    expect(await herder.voice(request)).toBe("修好了");
+
+    faux.setResponses([toTask("跑测试"), toTask("再提个 PR"), fauxAssistantMessage("sent")]);
+    expect(await herder.voice({ ...request, check })).toEqual(
+      expect.objectContaining({ missing: "跑测试" }),
+    );
+    expect(rec.prompted).toEqual([]);
+  });
+
+  it("a check does not open other tools: no new work, no questions, no memory", async () => {
+    const { herder, rec, faux } = voiced();
+    faux.setResponses([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("session_start", { name: "x", ownerText: "x" }),
+          fauxToolCall("ask", { question: "要我补吗？", options: ["补"] }),
+          fauxToolCall("session_cancel", { task: "abcdef12" }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("修好了"),
+    ]);
+    expect(await herder.voice({ ...request, check })).toBe("修好了");
+    expect(rec.started).toEqual([]);
+    expect(rec.asked).toEqual([]);
+    expect(rec.cancelled).toEqual([]);
+  });
+
+  it("when the model fails after sending back, the result is told as if it could not speak", async () => {
+    const { herder, faux } = voiced();
+    faux.setResponses([
+      toTask("跑测试"),
+      fauxAssistantMessage("", { stopReason: "error", errorMessage: "401 invalid api key" }),
+    ]);
+    expect(await herder.voice({ ...request, check })).toBeUndefined();
   });
 
   it("when every model fails it gives up quietly: no alert, no held message", async () => {

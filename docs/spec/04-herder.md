@@ -12,7 +12,8 @@ Applied ADRs: [0133](../adr/0133-mailbox-checks-and-receipts.md), [0003](../adr/
 [0116](../adr/0116-the-herders-answers-name-their-sources.md),
 [0119](../adr/0119-the-herders-prompt-says-each-thing-once.md),
 [0125](../adr/0125-qwen-code-the-owners-own-install.md),
-[0126](../adr/0126-oh-my-pi.md).
+[0126](../adr/0126-oh-my-pi.md),
+[0136](../adr/0136-the-herder-checks-a-result-before-telling-it.md).
 
 AgentHerd has three roles:
 
@@ -176,7 +177,7 @@ Every call is written to the audit log.
 ### When the Herder runs
 
 The Herder runs only when the owner writes to it or answers its question (ADR 0033), when a
-schedule the owner made is due (ADR 0055), or to tell a task's result (ADR 0053). Task
+schedule the owner made is due (ADR 0055), or to check and tell a task's result (ADR 0053, 0136). Task
 reports and watchdog alarms reach the owner by themselves; the Herder gets them, quoted as agent
 data under "[Already sent to the owner]", in front of the owner's next message (the last 10), so
 it knows what happened without repeating it. What went only on the task board or nowhere comes
@@ -331,6 +332,26 @@ sends nothing. A `herd_report` that needs the owner (waiting, blocked, failed) i
 way. When the Herder fails or takes over `VOICE_TIMEOUT_MS` (3 minutes) the body is
 「主管暂时说不了话，agent 的原话在下面。」 (a notice falls back to the agent's summary).
 Approval cards and other notices are not voiced.
+
+**The check** ([ADR 0136](../adr/0136-the-herder-checks-a-result-before-telling-it.md)). The result
+of a task the Herder started is first compared, in the same turn, with what the owner asked: the
+request carries their words to the task (never GitHub news or AgentHerd's own prompts), the
+latest 40 steps it ran, and the steps they refused or left unanswered since. When something they asked for was left out, or the Herder cannot tell, it
+calls `session_prompt` once for that task; AgentHerd sends it, labeled as the Herder's. The owner
+is not told yet, the board says 「主管让它补：…」, and the new result is checked again.
+
+- Twice at most per request (`SEND_BACK_MAX`); then the owner is told what is still missing.
+- A turn that ended without a word is asked for its result first, with a fixed prompt; this counts.
+- Not missing: what the owner said to leave alone or did not ask for, more polish or sources, a
+  step that waits for them or that they refused. What the Herder finds beyond the request it only
+  mentions.
+- The report that goes out at last holds every reply since the last one. When the task ends, is
+  stopped or moves into a relay, or the Herder fails, the replies still go out.
+- If the owner wrote to the task meanwhile, their words go first and nothing is sent back.
+- Not checked: tasks the owner started without the Herder, turns a pull request woke, results that
+  are not `done`. ZCode, Qwen Code and Oh My Pi tasks are checked but never sent back.
+- It allows nothing: a push or publish the owner did not allow still waits for their card.
+
 A reply holding tool-call syntax written as text (DeepSeek's DSML, `<｜DSML｜…`) is never sent:
 a voice reply falls back as if the Herder failed; an owner reply keeps the text before it, or
 alerts `herderFailed` when nothing is left (audited `herder.reply.markup`).
@@ -418,7 +439,7 @@ owner changes a level by asking the Herder (`notice_level`); `session_list` show
 state `notice.levels` keeps the kinds that differ from the default.
 
 Prompts carry who asked for the turn: `owner` (the owner's own message), `herder`
-(`session_start`, `session_prompt`) or `pull-request`; a background check belongs to whoever
+(`session_start`, `session_prompt`, a result sent back) or `pull-request`; a background check belongs to whoever
 asked for the work.
 
 **Unread messages.** When a task ends with prompts it never read, they are not dropped: the

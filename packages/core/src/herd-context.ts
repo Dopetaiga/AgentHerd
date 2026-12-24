@@ -237,6 +237,10 @@ export interface Following {
   report?: HerdReport;
   /** Tool calls of the turn when `report` came: later calls mean the agent went on working. */
   reportAt?: number;
+  /** Times the Herder sent the current result back to the task (ADR 0136). */
+  sentBack?: number;
+  /** Replies of turns whose result the owner was not told yet: they go out with the next report. */
+  untold?: string[];
   /** The report already sent to the owner when it came (waiting, blocked, failed). */
   notified?: HerdReport;
   /** The agent sent its `herd_ack` line in this turn. */
@@ -293,6 +297,8 @@ export interface QueuedPrompt {
   from?: PromptFrom;
   /** AgentHerd's own prompt asking about background work, not the owner's. */
   wake?: boolean;
+  /** The result went back to the task for what is missing (ADR 0136); not a new request. */
+  sendBack?: boolean;
   /** The owner's message this prompt answers. */
   trigger?: MessageRef;
   /**

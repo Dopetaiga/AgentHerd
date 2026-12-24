@@ -424,6 +424,29 @@ export class Store {
     return `${this.transcriptEpoch}:${version}:${this.toolRevisions.get(taskId) ?? 0}:${taskId}`;
   }
 
+  /** Every prompt a task got, oldest first, however long its conversation is. */
+  prompts(taskId: string): { at: string; text: string }[] {
+    return this.db
+      .prepare("SELECT at, text FROM transcript WHERE task_id = ? AND role = 'prompt' ORDER BY id")
+      .all(taskId)
+      .map((r) => ({ at: String(r.at), text: String(r.text) }));
+  }
+
+  /**
+   * Steps of a task that were last answered with a no since `after`, or not answered in time:
+   * by the owner, or by a rule or the Reviewer for them.
+   */
+  refusedSteps(taskId: string, after = ""): string[] {
+    const last = new Map<string, boolean>();
+    const rows = this.db
+      .prepare(
+        "SELECT i.title, d.action FROM decisions d JOIN items i ON i.id = d.item_id WHERE i.session_id = ? AND d.created_at >= ? ORDER BY d.rowid",
+      )
+      .all(taskId, after);
+    for (const r of rows) last.set(String(r.title), r.action === "deny");
+    return [...last].filter(([, refused]) => refused).map(([title]) => title);
+  }
+
   /** Up to the last {@link TRANSCRIPT_MAX_ENTRIES} lines after an entry, oldest first. */
   transcript(taskId: string, after = 0): TranscriptEntry[] {
     const rows = this.db

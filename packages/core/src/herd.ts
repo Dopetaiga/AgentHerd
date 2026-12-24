@@ -452,6 +452,8 @@ export class Herd {
   busy(): boolean {
     for (const f of this.ctx.following.values()) {
       if (f.reporting === true || f.starting === true || f.task.stage === "queued") return true;
+      // Sent back to the task: its report has not gone out yet (ADR 0136).
+      if (f.untold !== undefined) return true;
       const state = this.ctx.registry.get(f.task.id)?.state;
       if (state === "starting" || state === "working" || state === "waiting-approval") return true;
     }

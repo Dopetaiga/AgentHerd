@@ -284,6 +284,10 @@ export interface CoreTexts {
   replyHint(chars: number): string;
   /** The hint when the Herder tells the owner about each turn (ADR 0053). */
   voicedReplyHint: string;
+  /** Asks a task that ended its turn without a word what came out of it (ADR 0136). */
+  askResult: string;
+  /** Board line while a task makes up for what the Herder found missing (ADR 0136). */
+  sentBack(missing: string): string;
   /** Report body when the Herder could not speak; the agent's reply is one tap below. */
   herderUnvoiced: string;
   /** Asks for the report body in at most `words` words (ADR 0049). */
@@ -522,6 +526,9 @@ const zh: CoreTexts = {
   modelSwitched: (from, to, why) => `${from} 出错（${why}），还没动手，换成 ${to} 重跑`,
   voicedReplyHint:
     "[AgentHerd] 你的回复由 AgentHerd 的主管读，再由它用自己的话告诉负责人。每一轮结束时写清楚：做了什么或发现了什么、结果在哪（文件、提交、PR 链接）、还剩什么或需要负责人做什么。不要贴长代码或日志。推送、开或合并 PR、评论、发布、部署、给别人发消息都要等负责人点头；被拒或没人回就跳过那一步、接着做别的，最后说明。下面是任务原文。",
+  askResult:
+    "（AgentHerd）你上一轮结束时没有写任何回复。请用几句话说明结果：做了什么或发现了什么、结果在哪、还剩什么。不用重做已经做完的事。",
+  sentBack: (m) => `主管让它补：${m}`,
   herderUnvoiced: "主管暂时说不了话，agent 的原话在下面。",
   replyHint: (n) =>
     `[AgentHerd] 你的回复会在手机上阅读。每条回复不超过 ${n} 字，先写结论；细节写进文件或提交说明，不要贴长代码或日志。下面是任务原文。`,
@@ -770,6 +777,9 @@ const en: CoreTexts = {
     `${from} failed (${why}) before doing anything; running again with ${to}`,
   voicedReplyHint:
     "[AgentHerd] AgentHerd's Herder reads your reply and tells the owner about it in its own words. End each turn with a complete, plain account: what you did or found, where the results are (files, commits, pull request links), and what is left or needs the owner. Do not paste long code or logs. Pushing, opening or merging pull requests, comments, publishing, deploying and messages to people wait for the owner's OK; if one is refused or not answered, skip that step, go on with the rest, and say so at the end. The owner's task follows.",
+  askResult:
+    "(AgentHerd) Your last turn ended without a reply. Say in a few sentences what came out of it: what you did or found, where the results are, and what is left. Do not redo what is already done.",
+  sentBack: (m) => `Sent back for: ${m}`,
   herderUnvoiced: "The Herder cannot speak right now; the agent's own words are below.",
   replyHint: (n) =>
     [
