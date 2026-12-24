@@ -276,6 +276,8 @@ export interface CoreTexts {
   priorConversation(history: string): string;
   /** Put before the first prompt to a task AgentHerd cut off in the middle of its work (ADR 0062). */
   cutOffCheck: string;
+  /** Before a task's next prompt: files others changed after its last turn (#316). */
+  filesMoved(paths: readonly string[], more: number): string;
   agentCouldNotStart: string;
   agentExited: string;
   turnFailed: string;
@@ -518,6 +520,8 @@ const zh: CoreTexts = {
       : `接着做：重新启动了 ${agent}，之前的会话没能恢复，下一条消息会带上之前的对话记录`,
   priorConversation: (history) =>
     `[这是接着之前的任务。你之前的会话没能恢复，下面是之前的对话记录，仅供参考：]\n${history}\n[之前的对话到此为止。下面是新的要求：]`,
+  filesMoved: (paths, more) =>
+    `（AgentHerd）你上一轮之后，下面这些文件被别人改过或删掉了，你记得的内容已经过时。要改它们，先重新读一遍，别把这些新改动覆盖掉：\n${paths.map((p) => `- ${p}`).join("\n")}${more === 0 ? "" : `\n- 还有 ${more} 个，用到哪个先读哪个`}`,
   cutOffCheck:
     "（AgentHerd）这个任务上次做到一半，AgentHerd 停了（重启或者崩溃）。接着做之前，先看看项目文件、git status、分支和 PR 现在是什么样；已经做过的事（提交、推送、开 PR、评论）不要再做一遍。",
   agentCouldNotStart: "Agent 启动失败",
@@ -768,6 +772,8 @@ const en: CoreTexts = {
       : `Continuing: restarted ${agent}; its earlier session could not be opened, so the next prompt carries the earlier conversation`,
   priorConversation: (history) =>
     `[This continues an earlier task. Your earlier session could not be opened; the conversation so far, for reference:]\n${history}\n[End of the earlier conversation. The new request follows:]`,
+  filesMoved: (paths, more) =>
+    `(AgentHerd) After your last turn, others changed or deleted the files below, so what you remember of them is out of date. Read them again before you change them, and do not overwrite the newer changes:\n${paths.map((p) => `- ${p}`).join("\n")}${more === 0 ? "" : `\n- and ${more} more; read any file again before you change it`}`,
   cutOffCheck:
     "(AgentHerd) AgentHerd stopped (a restart or a crash) while this task was in the middle of its work. Before going on, look at the project files, git status, the branch and any pull request as they are now; do not do again what is already done (commits, pushes, pull requests, comments).",
   agentCouldNotStart: "the agent could not start",

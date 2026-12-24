@@ -329,6 +329,11 @@ The `cwd` a task's agent gets ([ADR 0043](../adr/0043-tasks-work-on-hidden-copie
 - At each turn start the owner's changes since the last sync go into the copy; at each turn end
   the task's changes go into the owner's folder as uncommitted edits. A file both changed
   differently keeps the owner's version; the owner gets one message with 「用任务的版本」.
+- A task that goes on is told once which files in its copy others changed or deleted since its
+  last turn, while it ran or while it was ended, and to read them again before it changes them.
+  Without it an agent wrote a file from memory and undid the newer change
+  ([#316](https://github.com/zszz3/AgentHerd/issues/316)). At most 30 are named, the rest counted.
+  Tasks that run in the folder itself have no copy to compare and are not told.
 - The copy is removed when the task ends and made again (from `refs/agentherd/tasks/<id>`) when
   it is continued. No branch is created and the owner's git index is never touched.
 - `agentherd run` runs in the given folder.
