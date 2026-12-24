@@ -99,12 +99,9 @@ describe("E2E-TASK-PUBLISH (ADR 0111)", () => {
   const T = CORE_TEXTS.en;
   const cards = (c: FakeChannel) => c.ofKind("item");
 
+  // Every form is tested with taskPushPlan (packages/rules); a run takes 8 s on Windows CI.
   it.each([
     ["git add -A && git commit -m x && git push origin task", "unsupported-form"],
-    ["git push -u origin task", "unsupported-form"],
-    ["git push origin task 2>&1 | tail -5", "unsupported-form"],
-    ["git push", "unsupported-form"],
-    ["git push origin HEAD:task", "unsupported-form"],
     ["git push origin main", "owner-branch"],
     // Told only about the form, a task put its commits on the owner's main to push that.
     ["git push origin HEAD:main", "owner-branch"],
@@ -125,11 +122,11 @@ describe("E2E-TASK-PUBLISH (ADR 0111)", () => {
       expect(store.refusedSteps(taskId)).toEqual([]);
       expect(remoteRefs()).toBe("");
     },
-    20_000,
+    60_000,
   );
 
   it("the task then pushes the right way, and learns that it went out (#317, #318)", {
-    timeout: 20_000,
+    timeout: 60_000,
   }, async () => {
     const { project, git, remoteRefs } = publishFixture();
     const voiced: VoiceRequest[] = [];
@@ -151,7 +148,7 @@ describe("E2E-TASK-PUBLISH (ADR 0111)", () => {
   });
 
   it("the Herder learns that a push to main is the owner's to make, until they ask anew", {
-    timeout: 20_000,
+    timeout: 60_000,
   }, async () => {
     const { project } = publishFixture();
     const voiced: VoiceRequest[] = [];
@@ -192,7 +189,7 @@ describe("E2E-TASK-PUBLISH (ADR 0111)", () => {
   });
 
   it("an agent that cannot read the note gets it as its next prompt; the owner hears once", {
-    timeout: 20_000,
+    timeout: 60_000,
   }, async () => {
     const { project, remoteRefs } = publishFixture();
     const voiced: VoiceRequest[] = [];
@@ -209,7 +206,8 @@ describe("E2E-TASK-PUBLISH (ADR 0111)", () => {
     expect(channel.ofKind("report")).toHaveLength(0);
     writeFileSync(join(store.task(taskId)?.workspace?.root as string, "task.txt"), "change\n");
     await channel.tap((card.view as ItemView).itemId, "allow");
-    await vi.waitFor(() => expect(channel.ofKind("report")).toHaveLength(1));
+    // Publishing runs many git commands, slow on Windows CI.
+    await vi.waitFor(() => expect(channel.ofKind("report")).toHaveLength(1), { timeout: 30_000 });
     expect(cards(channel)).toHaveLength(1);
     expect(remoteRefs()).toContain("refs/heads/task");
     // It still thinks the push was refused; the Herder knows better.
