@@ -73,7 +73,11 @@ export function modelValue(choices: readonly ModelChoice[], wanted: string): str
   return byName?.value ?? wanted;
 }
 
-export type PermissionAnswer = { kind: "allow" } | { kind: "deny" } | { kind: "cancelled" };
+export type PermissionAnswer =
+  | { kind: "allow" }
+  /** `note`: why, or what became of the call, for an agent that reads it (ADR 0139). */
+  | { kind: "deny"; note?: string }
+  | { kind: "cancelled" };
 
 /**
  * `allow` → the `allow_once` option, never `allow_always`: an "always" rule lives in AgentHerd,

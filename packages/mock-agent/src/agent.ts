@@ -213,6 +213,17 @@ export function createMockAgent(script: Script, options: MockAgentOptions = {}):
             exit(3);
             return "refusal";
           }
+          const note = (response._meta as { agentherd?: { note?: unknown } } | null | undefined)
+            ?.agentherd?.note;
+          if (script.notes === true && typeof note === "string") {
+            await client.notify(methods.client.session.update, {
+              sessionId,
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: `Note: ${note}\n` },
+              },
+            });
+          }
           if (outcome === "cancelled") throw new Cancelled();
           if (outcome === "deny" && step.onReject === "end_turn") return "end_turn";
           break;
@@ -264,7 +275,16 @@ export function createMockAgent(script: Script, options: MockAgentOptions = {}):
       protocolVersion: PROTOCOL_VERSION,
       agentCapabilities: {
         loadSession: script.loadSession === true,
-        ...(script.steer === true ? { _meta: { agentherd: { steer: true } } } : {}),
+        ...(script.steer === true || script.notes === true
+          ? {
+              _meta: {
+                agentherd: {
+                  ...(script.steer === true ? { steer: true } : {}),
+                  ...(script.notes === true ? { permissionNote: true } : {}),
+                },
+              },
+            }
+          : {}),
       },
       agentInfo: { name: script.name, version: script.agentVersion ?? "0.0.0" },
       authMethods: [],
