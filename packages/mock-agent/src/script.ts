@@ -63,6 +63,11 @@ export interface Script {
   turns: Step[][];
   /** Offer `session/load`; a loaded session plays the turns from the start. */
   loadSession?: boolean;
+  /** Initial modes in the RPC results, independent of `current_mode_update`. */
+  newMode?: string;
+  loadMode?: string;
+  /** A separate mode option in both session replies, even when modes is absent. */
+  configMode?: string;
   /** Take messages during a running turn (AgentHerd's steer extension, ADR 0063). */
   steer?: boolean;
   /** Reads the note AgentHerd may send with a refusal (ADR 0139) and replies "Note: <text>". */
@@ -332,6 +337,9 @@ export function parseScript(text: string): Script {
   return {
     ...(models === undefined ? {} : { models }),
     ...(doc.load_session === true ? { loadSession: true } : {}),
+    ...(doc.new_mode === undefined ? {} : { newMode: str(doc.new_mode, "new_mode") }),
+    ...(doc.load_mode === undefined ? {} : { loadMode: str(doc.load_mode, "load_mode") }),
+    ...(doc.config_mode === undefined ? {} : { configMode: str(doc.config_mode, "config_mode") }),
     ...(doc.steer === true ? { steer: true } : {}),
     ...(doc.notes === true ? { notes: true } : {}),
     ...(typeof setMode === "string" ? { setMode: setMode as Script["setMode"] & string } : {}),
