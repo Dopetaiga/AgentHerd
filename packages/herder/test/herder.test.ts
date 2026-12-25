@@ -1240,6 +1240,33 @@ describe("Herder schedules (ADR 0055)", () => {
       });
     });
 
+    it("the check of the timer's own reply knows the work was handed on, the result's does not", async () => {
+      const { herder, rec, faux } = setup({
+        mailbox: [],
+        models: [{ ref: "site/default", agents: ["mock"] }],
+        tasks: [task(TASK, "早查")],
+      });
+      const checks: string[] = [];
+      const check = (context: object) => {
+        checks.push(JSON.stringify(context));
+        return fauxAssistantMessage("QUIET");
+      };
+      const start = { name: "早查", profile: "mock", ownerText: schedule.prompt };
+      faux.setResponses([
+        fauxAssistantMessage([fauxToolCall("session_start", start)], { stopReason: "toolUse" }),
+        fauxAssistantMessage("早查已经启动，有结果我再告诉你"),
+        check,
+      ]);
+      herder.scheduled(schedule);
+      await herder.idle();
+      expect(rec.said).toEqual([]);
+      faux.setResponses([fauxAssistantMessage("这次没有合适的"), check]);
+      await herder.voice(result());
+      expect(
+        checks.map((c) => c.includes("In this turn the secretary gave work to an agent")),
+      ).toEqual([true, false]);
+    });
+
     it("is told when it found something", async () => {
       const { herder, rec, faux } = await started();
       faux.setResponses([

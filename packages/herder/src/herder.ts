@@ -750,7 +750,10 @@ export class Herder implements HerderPort {
       return;
     }
     // The owner said when to keep quiet; code checks the reply against that once more (ADR 0102).
-    if (job.kind === "scheduled" && (await this.heldBack(job.schedule.prompt, text))) {
+    if (
+      job.kind === "scheduled" &&
+      (await this.heldBack(job.schedule.prompt, text, this.turn.gaveWork !== undefined))
+    ) {
       this.host.audit("schedule.quiet", { id: job.schedule.id, by: "check" });
       this.save();
       return;
@@ -837,7 +840,7 @@ export class Herder implements HerderPort {
    * Whether a timer's reply goes against the owner's own words for it (「没有就不用说」): one small
    * request with no tools (ADR 0102). Only when those words say when to keep quiet.
    */
-  private async heldBack(words: string, reply: string): Promise<boolean> {
+  private async heldBack(words: string, reply: string, handedOn = false): Promise<boolean> {
     if (reply === "" || !asksForQuiet(words)) return false;
     const model = this.current.model;
     const apiKey = this.current.apiKey ?? (await this.ownKey?.(model.provider));
@@ -847,6 +850,7 @@ export class Herder implements HerderPort {
       ...(apiKey === undefined ? {} : { apiKey }),
       words,
       reply,
+      handedOn,
     });
   }
 
