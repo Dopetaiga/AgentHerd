@@ -3,6 +3,7 @@ import { DEVICE_TABLES_SQL } from "./device-store.ts";
 import { MEMORY_TABLES_SQL } from "./memory-store.ts";
 import { ACTIONS_TABLE_SQL } from "./outside-actions.ts";
 import { PROJECT_TABLES_SQL } from "./projects.ts";
+import { SHARED_TASK_TABLES_SQL } from "./shared-task-store.ts";
 
 // herd.db schema text and version. The Store applies it on open.
 
@@ -343,7 +344,7 @@ CREATE INDEX IF NOT EXISTS mailbox_reminder_status ON mailbox_deliveries(source_
 export const OPEN_ITEMS_INDEX_SQL = `CREATE INDEX IF NOT EXISTS items_open_created
   ON items(created_at) WHERE state = 'open';`;
 
-export const LATEST_SCHEMA_VERSION = 27;
+export const LATEST_SCHEMA_VERSION = 28;
 
 export const SCHEMA_SQL = `
 CREATE TABLE sessions(
@@ -403,4 +404,5 @@ ${ACTIONS_TABLE_SQL}
 ${CHANGE_LOG_TABLES_SQL}
 ${DEVICE_TABLES_SQL}
 ${PROJECT_TABLES_SQL}
+${SHARED_TASK_TABLES_SQL}
 `;
