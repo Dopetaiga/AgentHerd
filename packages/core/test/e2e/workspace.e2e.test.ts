@@ -93,6 +93,40 @@ describe("E2E-TASK-FILES-MOVED (#316)", () => {
   }, 60000);
 });
 
+describe("E2E-PROJECT-IDS (#320)", () => {
+  it("a folder gets its project when a task starts there, and saved tasks' folders at the next start", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "agentherd-project-"));
+    const store = Store.open(":memory:");
+    const first = herdOn(store).herd;
+    await first.start();
+    const { taskId, turn } = await first.startTask("mock", folder, "看看");
+    await turn;
+    expect(store.projects.folders()).toHaveLength(1);
+    await first.stop();
+
+    // As a task saved before projects had ids, and one whose folder is gone.
+    const saved = store.task(taskId);
+    if (saved === undefined) throw new Error("the task was not saved");
+    const older = mkdtempSync(join(tmpdir(), "agentherd-older-"));
+    for (const [id, project] of [
+      ["older", older],
+      ["gone", join(older, "gone")],
+    ] as const) {
+      store.saveTask({
+        ...saved,
+        task: { ...saved.task, id },
+        workspace: { kind: "inplace", cwd: project, project },
+      });
+    }
+    const second = herdOn(store).herd;
+    await second.start();
+    await expect.poll(() => store.projects.folders().length).toBe(2);
+    await second.stop();
+    expect(store.projects.projects()).toHaveLength(2);
+    expect(store.auditRows("project.error")).toEqual([]);
+  }, 60000);
+});
+
 describe("projects that are not git repositories", () => {
   it("run in place, and work without a project gets a folder of its own", async () => {
     const plain = mkdtempSync(join(tmpdir(), "agentherd-plain-"));
