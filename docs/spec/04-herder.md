@@ -13,7 +13,8 @@ Applied ADRs: [0133](../adr/0133-mailbox-checks-and-receipts.md), [0003](../adr/
 [0119](../adr/0119-the-herders-prompt-says-each-thing-once.md),
 [0125](../adr/0125-qwen-code-the-owners-own-install.md),
 [0126](../adr/0126-oh-my-pi.md),
-[0136](../adr/0136-the-herder-checks-a-result-before-telling-it.md).
+[0136](../adr/0136-the-herder-checks-a-result-before-telling-it.md),
+[0139](../adr/0139-a-task-learns-what-became-of-its-push.md).
 
 AgentHerd has three roles:
 
@@ -682,7 +683,9 @@ board are not limited.
 - Every prompt AgentHerd sends to a session gets a labeled note (ADR 0036; was the first only).
   With a Herder (ADR 0053): the Herder reads the reply and tells the owner; end each turn with
   what was done or found, where the results are, and what is left or needs the owner; no long
-  code or logs. Without one: replies go to a phone; keep each under `replyHintChars` (default
+  code or logs. A step that leaves the computer and that the task asks for is run at once, and
+  AgentHerd asks the owner then; told only that such steps "wait for the owner", agents stopped
+  and asked in their reply instead (ADR 0139). Without one: replies go to a phone; keep each under `replyHintChars` (default
   300); conclusion first; details in files or commit messages; no long code or logs.
 
 ### Style
@@ -836,7 +839,10 @@ words of the command.
 Git push requests from a task-copy session ask the owner even when `allowedSteps` includes
 `push` or the command changes directories. Existing owner deny rules still apply
 ([ADR 0111](../adr/0111-a-task-push-publishes-a-clean-branch.md)), including when a guard asks.
-Use `git push <remote> <branch>` from inside the copy. Before approval, the card shows the
+Use `git push <remote> <branch>` from inside the copy. A push in another form, from outside the
+copy, or to main, master or the owner's current branch can never go out: it is refused without a
+card, and the task is told what to do ([ADR 0139](../adr/0139-a-task-learns-what-became-of-its-push.md)).
+An agent that cannot be told keeps the card. Before approval, the card shows the
 destination resolved from the command's directory in that copy. AgentHerd checks it again from
 the same directory before pushing. If the destination cannot be confirmed, has changed, or the
 turn is cancelled before the push starts, AgentHerd does not push. The commit starts from the

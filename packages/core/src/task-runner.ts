@@ -42,6 +42,8 @@ import type { CoreTexts } from "./texts.ts";
 import type { TaskWorkspace } from "./workspace.ts";
 
 export const SESSION_IDLE_MINUTES = 60;
+/** Files named to a task as changed by others; the rest are only counted. */
+const MOVED_SHOWN = 30;
 /** Minutes between checks on work an agent left running in the background. */
 export const BACKGROUND_CHECK_MINUTES = 5;
 /** Checks before the task is reported anyway (about half an hour). */
@@ -338,6 +340,16 @@ export class TaskRunner {
         message: (error as Error).message,
       });
     }
+  }
+
+  /** Names the files others changed since the agent last looked; nothing before its first turn. */
+  private movedNote(f: Following, goesOn: boolean): string | undefined {
+    if (f.workspace === undefined) return undefined;
+    const moved = this.ctx.workspaces.takeMoved(f.workspace);
+    if (moved.length === 0 || !goesOn) return undefined;
+    this.ctx.store.audit("task.files-moved", { taskId: f.task.id, count: moved.length });
+    const shown = moved.slice(0, MOVED_SHOWN);
+    return this.ctx.texts.filesMoved(shown, moved.length - shown.length);
   }
 
   /**
@@ -1398,7 +1410,8 @@ export class TaskRunner {
     f.queue.unshift({
       text: prompt,
       images: [],
-      from: "herder",
+      // A turn its pull request woke keeps its limits (ADR 0064).
+      from: f.turnFrom === "pull-request" ? "pull-request" : "herder",
       sendBack: true,
       resolve: () => {},
       reject: () => {},
@@ -1463,6 +1476,7 @@ export class TaskRunner {
     else f.trigger = trigger;
     f.turn = { text: "", toolCalls: 0 };
     f.pending = "";
+    const goesOn = ctx.store.prompts(sessionId).length > 0;
     // Read before this prompt is added, so the history holds only the earlier conversation.
     const history = f.needsHistory === true ? historyText(ctx.store.transcript(sessionId)) : "";
     f.needsHistory = false;
@@ -1471,6 +1485,8 @@ export class TaskRunner {
     f.alarm = false;
     // An agent that takes no images gets where they are saved instead.
     let prompt = connection.acceptsImages ? text : withImagePaths(text, images, ctx.texts);
+    const moved = this.movedNote(f, goesOn);
+    if (moved !== undefined) prompt = `${moved}\n\n${prompt}`;
     // What a stop cut off may be half done, pushed or commented on already (ADR 0062).
     if (f.cutOff === true) {
       prompt = `${ctx.texts.cutOffCheck}\n\n${prompt}`;

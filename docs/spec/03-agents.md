@@ -78,6 +78,7 @@ add any ACP command. Claude Code's CLI may not be redistributed, so it is not in
 | `session/load` (if supported) | Continue an ended task, also after a restart (ADR 0039); Pi supports it through pi-acp |
 | `session/set_mode`, confirmed by a `session/update` `current_mode_update` naming the requested mode | Before the first prompt of a new, loaded or replaced session of a profile with `mode`: establish the permission mode, or fail the task without sending work (ADR 0112). A mode the agent reports on its own, a pending session or a fallback default is not confirmation |
 | `_agentherd/steer` (extension; offered with `agentCapabilities._meta.agentherd.steer: true`) | The owner's or the Herder's message for a running turn; `{ delivered: true }` once the agent's model saw it, `false` when the turn ended first (then it is the next prompt). Pi supports it through pi-acp ([ADR 0063](../adr/0063-messages-reach-a-working-pi-task.md)) |
+| `_meta.agentherd.note` in the answer to `session/request_permission` (extension; offered with `agentCapabilities._meta.agentherd.permissionNote: true`) | Why a call was refused, or what AgentHerd did instead; the agent's model reads it as the call's result. Pi supports it through pi-acp ([ADR 0139](../adr/0139-a-task-learns-what-became-of-its-push.md)) |
 
 Permission requests may carry a partial tool call: ACP sends a tool call once and later only
 changed fields, and some agents' `request_permission` carries only the `toolCallId`. The ACP client
@@ -329,6 +330,11 @@ The `cwd` a task's agent gets ([ADR 0043](../adr/0043-tasks-work-on-hidden-copie
 - At each turn start the owner's changes since the last sync go into the copy; at each turn end
   the task's changes go into the owner's folder as uncommitted edits. A file both changed
   differently keeps the owner's version; the owner gets one message with 「用任务的版本」.
+- A task that goes on is told once which files in its copy others changed or deleted since its
+  last turn, while it ran or while it was ended, and to read them again before it changes them.
+  Without it an agent wrote a file from memory and undid the newer change
+  ([#316](https://github.com/zszz3/AgentHerd/issues/316)). At most 30 are named, the rest counted.
+  Tasks that run in the folder itself have no copy to compare and are not told.
 - The copy is removed when the task ends and made again (from `refs/agentherd/tasks/<id>`) when
   it is continued. No branch is created and the owner's git index is never touched.
 - `agentherd run` runs in the given folder.
@@ -337,8 +343,9 @@ The `cwd` a task's agent gets ([ADR 0043](../adr/0043-tasks-work-on-hidden-copie
 - The copy keeps the owner's uncommitted work. AgentHerd applies the Git push policy to the
   task-copy session even if the command changes directories. The owner can approve AgentHerd
   publishing changes from inside the copy using a clean baseline. AgentHerd denies the original
-  push. Overlaps and unclear file ownership go back to the owner
-  ([ADR 0111](../adr/0111-a-task-push-publishes-a-clean-branch.md)).
+  push and tells the task what became of it. Overlaps and unclear file ownership go back to the
+  owner ([ADR 0111](../adr/0111-a-task-push-publishes-a-clean-branch.md),
+  [ADR 0139](../adr/0139-a-task-learns-what-became-of-its-push.md)).
 
 ### Session states
 
@@ -433,6 +440,8 @@ is a list of steps:
 A script with `steer: true` offers `_agentherd/steer`; a `read_steers: <ms>` step waits up to
 `ms` for messages sent into the running turn, reads them all and writes `Read: <text>` for each.
 Messages it never read are answered `false` when the turn ends.
+
+A script with `notes: true` offers to read notes on refused calls and writes `Note: <text>`.
 
 A script with `set_mode: confirm` answers `session/set_mode` and reports the requested mode back
 (`current_mode_update`), like ZCode (ADR 0112); `silent` answers without a report, `wrong`

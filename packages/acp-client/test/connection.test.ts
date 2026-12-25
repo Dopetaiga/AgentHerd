@@ -125,6 +125,19 @@ describe("startAgent with the mock agent", () => {
     expect(conn.stderr().join("\n")).toContain('"outcome":"deny"');
   });
 
+  it("a refusal can say why to an agent that reads it (ADR 0139)", async () => {
+    const script = (notes: string) =>
+      `${notes}turns:\n  - - request_permission:\n        toolCall: { id: t1, title: x, kind: execute, command: x }\n        on_reject: continue\n    - end_turn: end_turn\n`;
+    for (const reads of [true, false]) {
+      const { conn, updates, sessionId } = await start(script(reads ? "notes: true\n" : ""));
+      expect(conn.takesNotes).toBe(reads);
+      conn.on("permission", (p) => p.respond({ kind: "deny", note: "done for you" }));
+      await conn.prompt(sessionId, "go");
+      const said = updates.map((u) => u.text ?? "").join("");
+      expect(said).toBe(reads ? "Note: done for you\n" : "");
+    }
+  });
+
   it("only the first respond counts", async () => {
     const { conn, sessionId } = await start(PERMISSION);
     const asked = nextPermission(conn);
