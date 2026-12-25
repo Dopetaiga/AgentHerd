@@ -574,7 +574,7 @@ the same 信箱 ([ADR 0099](../adr/0099-a-mailbox-for-the-herder.md),
 - **Timers.** `config.when`: `daily` at `HH:MM` (optional `days`, 1 Monday … 7 Sunday), `every`
   N hours (1–168), or `once` at `YYYY-MM-DD HH:MM`, in the Mac's local time. At its time the
   Herder gets a scheduled turn with the timer's sentence as the owner's words: it may answer,
-  start a task or reply `[quiet]`; when the timer's words say when to keep quiet (「没有就不用说」), code asks the model once more, with no tools, whether the reply breaks them, and holds it back on a clear QUIET ([ADR 0102](../adr/0102-code-keeps-what-the-prompt-did-not.md)); a scheduled turn cannot change sources or memory. Times missed
+  start a task or reply `[quiet]`; when the timer's words say when to keep quiet (「没有就不用说」), code asks the model once more, with no tools, whether the reply breaks them, and holds it back on a clear QUIET ([ADR 0102](../adr/0102-code-keeps-what-the-prompt-did-not.md)); a reply that only says such work was given to a task is held back too, and the result of a task the timer started or messaged gets the same check when it comes back, unless it failed, is stuck, needs the owner, or the owner has given that task other work since; what could not be looked at (a missing or unreadable file, folder, project or page) is told; a held-back result shows only on the board; a scheduled turn cannot change sources or memory. Times missed
   while AgentHerd was off run once on start; a `once` timer is removed after it ran. 「现在做一次」
   runs it without moving the next time.
 - **Adding.** 「每天早上 9 点看看 PI-Desktop 有没有新 issue」「导师来邮件提醒我」「有人请我 review

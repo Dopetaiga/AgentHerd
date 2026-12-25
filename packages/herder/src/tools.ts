@@ -78,6 +78,8 @@ export interface TurnContext {
   agentRequest?: AgentRequest;
   /** Set before calling the host, even when the host may fail to start or promptly return. */
   agentDispatched?: boolean;
+  /** Tasks this turn started or messaged (ADR 0102). */
+  gaveWork?: Set<string>;
   folderConfirmation?: {
     id: string;
     folders: ReadonlyMap<string, string>;
@@ -852,6 +854,7 @@ export function herderTools(
             : t.images.length === 0
               ? await host.startTask(profile, cwd, title, prompt, model)
               : await host.startTask(profile, cwd, title, prompt, model, t.images);
+        gaveWork(t, taskId);
         const switched =
           picked?.switched === undefined
             ? ""
@@ -915,6 +918,7 @@ export function herderTools(
           host.promptTask(task.id, text, t.images.length === 0 ? undefined : t.images, true);
         } else if (t.images.length === 0) host.promptTask(task.id, text);
         else host.promptTask(task.id, text, t.images);
+        gaveWork(t, task.id);
         const reopened = host.openTasks().some((o) => o.id === task.id)
           ? ""
           : " (it had ended; AgentHerd starts its agent again first)";
@@ -1111,6 +1115,12 @@ export function herderTools(
   }
   all.push(...mailboxTools(host, turn));
   return all;
+}
+
+/** Notes that this turn gave a task work, so a timer's words can follow it (ADR 0102). */
+function gaveWork(t: TurnContext, taskId: string): void {
+  t.gaveWork ??= new Set();
+  t.gaveWork.add(taskId);
 }
 
 /** Keeps what the task must make up for; AgentHerd counts and sends it (ADR 0136). */
