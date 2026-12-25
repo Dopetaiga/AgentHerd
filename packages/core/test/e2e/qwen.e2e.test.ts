@@ -55,7 +55,14 @@ const stream = ndJsonStream(
   Writable.toWeb(process.stdout),
   Readable.toWeb(process.stdin),
 );
-const connection = createMockAgent(script, { log }).connect(stream);
+// The mock logs loads but not new sessions. Both processes can issue the same session id.
+const readable = stream.readable.pipeThrough(new TransformStream({
+  transform(frame, out) {
+    if (frame.method === "session/new") log("session/new");
+    out.enqueue(frame);
+  },
+}));
+const connection = createMockAgent(script, { log }).connect({ readable, writable: stream.writable });
 await connection.closed;
 `,
   );
@@ -246,9 +253,9 @@ describe("E2E-AGENT-QWEN-ACCOUNT", () => {
     return id === "qwen" ? agent : { ...agent, id, name: "Pi", ownModels: false };
   }
 
-  async function savedTask(home: string, id: string) {
+  async function savedTask(home: string, id: string, model?: string) {
     const first = await boot(home, [profile(home, id)]);
-    const { taskId, turn } = await first.herd.startTask(id, home, "Fix it");
+    const { taskId, turn } = await first.herd.startTask(id, home, "Fix it", undefined, model);
     await turn;
     await first.herd.endTask(taskId, "done");
     await first.herd.stop();
@@ -283,6 +290,82 @@ describe("E2E-AGENT-QWEN-ACCOUNT", () => {
     expect(store.auditRows("task.reopened").at(-1)?.data).toMatchObject({ profileId: "qwen" });
     expect(logLines(join(home, "pi.log"))).toEqual([]);
   });
+
+  const sessions = [
+    { session: "saved", failLoad: false },
+    { session: "replacement", failLoad: true },
+  ];
+
+  async function restartQwen(failLoad: boolean, model: "accept" | "refuse") {
+    const home = mkdtempSync(join(tmpdir(), "agentherd-qwen-"));
+    const taskId = await savedTask(home, "qwen", "native-model");
+    // Only record calls made after the restart. The owner does not name the model again.
+    const log = join(home, "reopen.log");
+    const script = `
+load_session: true
+fail_load: ${failLoad}
+reject_model: ${model === "refuse"}
+turns:
+  - - echo_prompt: true
+`;
+    // Pi could run the same model. Recovery must still stay on the owner's Qwen account.
+    const second = await boot(home, [mockProfile(home, script, log), profile(home, "pi")], {
+      list: () => [{ ref: "native-model", agents: ["pi"] }],
+      launchFor: () => ({ env: {} }),
+    });
+    const saved = second.store.task(taskId);
+    const sessionId = saved?.agentSessionId;
+    expect(saved?.task.model).toBe("native-model");
+    expect(sessionId).toBeDefined();
+    const setup = failLoad ? [`load refused: ${sessionId}`, "session/new"] : [`load ${sessionId}`];
+    return { ...second, taskId, log, piLog: join(home, "pi.log"), setup };
+  }
+
+  it.each(sessions)(
+    "sets the original Qwen model before prompting the $session session",
+    async ({ failLoad }) => {
+      const { herd, store, taskId, log, piLog, setup } = await restartQwen(failLoad, "accept");
+      await herd.promptTask(taskId, "Add a test");
+
+      const reopened = store.auditRows("task.reopened").at(-1)?.data;
+      expect(reopened).toMatchObject({ taskId, profileId: "qwen", loaded: !failLoad });
+      expect(logLines(log)).toEqual([
+        ...setup,
+        "config model=native-model",
+        `prompt ${reopened?.agentSessionId}`,
+      ]);
+      // A loaded session already knows the first turn. Only a replacement needs its history.
+      const echo = herd
+        .transcript(taskId)
+        .entries.find((e) => e.role === "agent" && e.text.includes("Add a test"));
+      expect(echo).toBeDefined();
+      expect(echo?.text.includes("Fix it")).toBe(failLoad);
+      expect(echo?.text.includes("you: Done")).toBe(failLoad);
+      expect(logLines(piLog)).toEqual([]);
+    },
+  );
+
+  it.each(sessions)(
+    "stops when the $session Qwen session refuses the original model",
+    async ({ failLoad }) => {
+      const { herd, store, channel, taskId, log, piLog, setup } = await restartQwen(
+        failLoad,
+        "refuse",
+      );
+      await expect(herd.promptTask(taskId, "Add a test")).rejects.toThrow(/no model native-model/);
+
+      // A refusal after a successful load must not cause a retry in a new session.
+      expect(logLines(log)).toEqual([...setup, "config refused: no model native-model"]);
+      expect(logLines(piLog)).toEqual([]);
+      expect(herd.openTasks()).toEqual([]);
+      expect(store.auditRows("task.reopened")).toEqual([]);
+      expect(store.auditRows("task.reopen-failed")).toHaveLength(1);
+      expect(channel.ofKind("report").at(-1)?.view).toMatchObject({
+        taskId,
+        body: expect.stringContaining("no model native-model"),
+      });
+    },
+  );
 
   it.each([
     { original: "pi", other: "omp" },
