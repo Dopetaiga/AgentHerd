@@ -97,6 +97,8 @@ export class Herd {
   private readonly clock: Clock;
   private readonly texts: CoreTexts;
   private started = false;
+  /** Giving the folders of saved tasks their projects; stopping waits for it. */
+  private savedProjects: Promise<void> | undefined;
   private herder: HerderPort | undefined;
   private readonly github: GitHubWatch | undefined;
   /**
@@ -512,6 +514,9 @@ export class Herd {
       void this.runner.cleanupWorkspaces().catch((error: Error) => {
         this.store.audit("workspace.error", { step: "cleanup", message: error.message });
       });
+      this.savedProjects = this.runner.noteSavedProjects().catch((error: Error) => {
+        this.store.audit("project.error", { message: error.message });
+      });
     }
   }
 
@@ -821,6 +826,7 @@ export class Herd {
     }
     await this.runner.settle(STOP_SETTLE_MS);
     await this.runner.settleLaunches();
+    await this.savedProjects;
     if (cut.length > 0) this.store.setState(INTERRUPTED_STATE, cut);
     await this.ctx.inbox.stop();
     this.ctx.outbox.stop();

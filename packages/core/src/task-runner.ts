@@ -1,7 +1,7 @@
 // Task lifecycle: start an agent, run prompts one turn at a time, end the task.
 
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import {
   type AgentConnection,
   InitialModeError,
@@ -172,11 +172,12 @@ export class TaskRunner {
     const sessionId = randomUUID();
     signal.throwIfAborted();
     const workspace = await this.workspaceFor(sessionId, cwd);
+    const now = ctx.clock.now().toISOString();
+    if (workspace.project !== undefined) await this.noteProject(workspace.project, now);
     if (signal.aborted) {
       await ctx.workspaces.remove(workspace);
       signal.throwIfAborted();
     }
-    const now = ctx.clock.now().toISOString();
     const f: Following = {
       task: {
         id: sessionId,
@@ -328,6 +329,30 @@ export class TaskRunner {
       });
       if (cwd === undefined) throw error;
       return { kind: "inplace", cwd, project: cwd };
+    }
+  }
+
+  /** Gives the folder's project its id (D16). A task never fails over it. */
+  private async noteProject(dir: string, at: string): Promise<void> {
+    try {
+      await this.ctx.store.projects.use(dir, at);
+    } catch (error) {
+      this.ctx.store.audit("project.error", { message: (error as Error).message });
+    }
+  }
+
+  /** The folders of tasks saved before projects had ids get theirs. */
+  async noteSavedProjects(): Promise<void> {
+    const { store } = this.ctx;
+    const known = new Set(store.projects.folders().map((f) => f.path));
+    for (const t of store.tasks(TASKS_RESTORED)) {
+      if (this.stopping) return;
+      const dir = t.workspace?.project;
+      if (dir === undefined || !existsSync(dir)) continue;
+      const path = realpathSync.native(dir);
+      if (known.has(path)) continue;
+      known.add(path);
+      await this.noteProject(path, t.task.updatedAt);
     }
   }
 
