@@ -5,41 +5,51 @@ following the [scope suggested in the issue](https://github.com/zszz3/AgentHerd/
 See [ADR 0141](../adr/0141-the-host-uses-a-credential-for-one-operation.md).
 Implementation needs separate approval in the issue.
 
-## What the owner sees
+## The first connector reads GitHub Actions runs on GitHub.com
 
-> Ask Codex which stage failed in build 42.
+> Ask Codex whether workflow run ID 123456789 passed.
 
-Suppose the Host has a built-in CI connector for the project `paint`. The pet on the
-computer running the task offers **Review locally**. Its private window shows the task,
-agent, project, destination `https://ci.example.org`, operation **Read build status**,
-build **42**, credential type and expiry. The owner enters a token in a masked field and
-clicks **Approve this read and use the token once**. Codex gets
-`{"status":"failed","stage":"test"}`. The owner can also click **Deny** or close the
-window without submitting. The Host saves no credential. Build 43 needs a new request.
+Only the owner can set or change the service address and repository for a project in
+local settings on the computer running the task. For this first connector the only
+address is `https://api.github.com`. Suppose the owner maps this project to the private
+repository `example/paint`. The Host uses the task's project id to look up that mapping.
+The agent cannot choose or override it. A missing or ambiguous mapping stops the call.
+
+The pet offers **Review locally**. Its private window shows the task, agent, project,
+token type, expiry and the exact request.
+
+`GET https://api.github.com/repos/example/paint/actions/runs/123456789`
+
+The owner enters a fine-grained token in the masked field and clicks **Approve this read
+and use the token once**. The token needs read access to Actions in this repository.
+The owner can also deny or close the window. The Host saves no token.
+
+Codex gets, for example, `{"status":"completed","conclusion":"failure"}`. An unfinished
+run can return `{"status":"in_progress","conclusion":null}`. There is no polling or
+lookup of jobs, steps or logs.
 
 ## Request protocol
 
 1. **Task → Host.** During a live ACP turn the task calls
-   `tool_call("CI_BUILD_STATUS", {"build":42})` through the
-   [task gateway](../spec/09-agent-tools.md). This example catalog entry takes only a
-   positive integer. The connector fixes the HTTPS origin, project, method, path template
-   and authentication scheme. Reject extra fields, batches, direct calls and plugins. The Herder
-   can delegate the read to a task but cannot request or approve credential use.
+   `tool_call("GITHUB_ACTIONS_READ_RUN", {"run_id":123456789})` through the
+   [task gateway](../spec/09-agent-tools.md). The only argument is the positive integer
+   [run ID](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#github-context).
+   Never substitute the workflow's run number. Reject extra fields, batches, direct calls
+   and plugins. The Herder can delegate the read but cannot request or approve credential use.
 2. **Host → pet.** Keep the call open. The Host binds a fresh private ID to the authenticated
    task, session, turn and call, the owner, channel binding, task home, connector revision,
-   destination, operation and exact arguments. Keep this in memory. The inbox timeout runs
-   from creation, including time in the queue. Opening the window or sending a reminder
-   never resets it. Render the full operation from the data used for dispatch. If any
-   detail would be cut or redacted, refuse the call.
+   project mapping, operation and exact arguments. Keep this in memory. Render the full
+   operation from the data used for dispatch. Refuse a truncated or redacted preview.
 3. **Owner → Host.** Only the current private window may submit the password or token.
    Electron main checks its visible top-level document and sends the decision over a private
    port to the Host utility process it started. The Host checks the request ID, window
-   generation and one-time nonce. No private port means no dispatch. The agent receives
-   no private ID or credential handle.
-4. **Host → service → task.** Immediately before sending, recheck the binding, permissions,
-   live turn, call, document and deadline. Atomically claim the pending request once and
-   hand it to the connector with no intervening wait. Only the Host sends the credential.
-   Return only validated status and stage codes from fixed lists, or a fixed error code.
+   generation and one-time nonce. Clear the field on submission. No private port means
+   no dispatch. The agent receives no private ID or credential handle.
+4. **Host → service → task.** Recheck the mapping, binding, permissions, turn, call,
+   document and deadline. The built-in Host connector atomically claims the request and
+   immediately calls [Get a workflow run](https://docs.github.com/en/rest/actions/workflow-runs#get-a-workflow-run)
+   once. Reject replays. Validate both result fields against fixed lists, allowing a null
+   conclusion. Return a fixed error code on failure.
 
 ## Who can decide
 
@@ -59,21 +69,37 @@ The pet and bound Feishu chat share eligible ordinary items under the
 answer closes all copies of that item. Deny or skip ends the whole request. If an ordinary
 allow wins, discard any stale combined submission and ask locally for credential use alone.
 
-No rule, Reviewer, task grant, chat reply, shortcut or bulk answer can give that consent.
-Never ask for a password in chat. A [relay](../adr/0019-relay-verbatim-board-and-reports.md)
-can pass text through verbatim.
+When only the credential is missing, an eligible bound Feishu chat shows “Continue in
+the pet on the computer running this task.” The notice has no input or approval button.
+Never ask for a credential in chat. A [relay](../adr/0019-relay-verbatim-board-and-reports.md)
+can pass text through verbatim. No rule, Reviewer, task grant, reply, shortcut or bulk
+answer can consent to credential use.
 
-## Cancellation and results
+## If the agent stops waiting
 
-Before dispatch, refusal, cancellation or expiry means `not-sent`. Cancel if the window
-closes or reloads, the binding or policy changes, the gateway or private port is lost, or
-the task or turn ends. Match cancellation to the socket and typed call ID. Close the item
-and window together. Ignore replays. Clear the field on submission or close. Drop values
-on every exit.
+Start the [inbox timeout](../spec/05-channels.md) (default 60 minutes) when the Host
+creates the request, including queue time. Shorten it to leave time for the read and
+reply before an earlier client deadline. Opening the window or sending a reminder never
+extends the wait.
 
-An explicit service rejection is `rejected`. A lost reply after dispatch means `unsure`,
-even on cancellation. Tell the owner to check the service. Never follow redirects, retry
-automatically or restore a pending request.
+**Before implementation (verify).** How long does each real agent and bridge version
+wait for a tool call? Measure the limit and check whether expiry signals cancellation,
+closes the connection or ends the turn. A client can silently stop waiting. The Host
+cannot detect that, so the item and window may remain open until the cutoff. Only enable
+clients for which the Host can set a safe limit.
+
+**Before dispatch.** Invalidate the request (`not-sent`) on a reported timeout,
+cancellation, disconnect, local expiry or the end of the task or turn. Match cancellation
+by socket and typed call ID. Close the pending item and private window, clear the field
+and reject late submissions. Show the reason in the pet and update any Feishu notice,
+for example “The tool call timed out. Nothing was sent to GitHub.” Also cancel on refusal,
+a window reload or close, loss of the private port, or a change to the mapping, binding
+or policy.
+
+**After dispatch.** Cancellation cannot recall the read. Report a known result to the
+owner, including an explicit rejection (`rejected`). If the service reply is lost,
+report `unsure` and ask the owner to check GitHub. Drop credentials on every exit. Never
+follow redirects, retry automatically or restore a pending request.
 
 [ADR 0115](../adr/0115-outside-actions-are-recorded.md) excludes read-only app calls.
 This proposal adds a local attempt record for the read with only task ID, action, decision
@@ -93,9 +119,9 @@ Without a record, the Host cannot reconstruct the outcome.
   [redaction helper](../spec/06-security.md#2-secrets) before display, logging or storage.
   Keep secrets and private window data out of prompts, transcripts, cards, notifications,
   reports, memory, logs, `herd.db`, its change log and snapshots.
-- **Other devices.** Keep private requests and decisions off the
-  [device link](../spec/02-architecture.md#8-several-devices), including its queues.
-  Future shared tasks may carry a safe report. Only the task's home can use the credential.
+- **Other devices.** [Shared task state](../spec/02-architecture.md#8-several-devices)
+  can include a report and pending approvals. Exclude private requests, previews and
+  consent from `task.state` and device queues. Only the task's home can use the credential.
   The private window cannot protect a compromised desktop or prove a human clicked.
 
 ## Proposed E2E scenarios
@@ -105,10 +131,14 @@ calls. Generate a harmless marker in memory. These are acceptance criteria for l
 
 | Exercise | Expected observation |
 | --- | --- |
-| Approve build 42 twice concurrently, then replay the answer for 43 or a new turn | One call for 42, only the two result codes returned. No other call. |
+| Confirm the same run twice concurrently, then replay for another ID or turn | One GET for the displayed repository and run ID. Only status and conclusion return. A pending run keeps its null conclusion. |
+| Send a repository or URL override, omit the local mapping or change it during review | Zero calls. The old preview cannot authorize a different target. |
 | Race a Feishu refusal against local confirmation in both orders | Refusal first gives zero calls. Local confirmation first gives one. Both copies close. |
 | Combine a guard hit with a deny rule. Then remove the deny and set the action to run without asking | The deny blocks. The guard still escalates in the second case. |
 | Try the wrong owner, a paired device, the local API and a retired window. Try a channel-only approval from the pet | Zero calls. A valid bound-channel approval still waits for private input. |
-| Allow the read without private consent, skip, expire in the queue, change the destination, close the window or cancel during review | Zero calls, even after a late confirmation or restart. |
-| Reject the token, redirect, or drop the connection after receipt | One attempt each. No second destination or retry. An unsettled attempt is unsure on restart. |
+| Allow the read in Feishu, then signal an early tool timeout, cancel or disconnect before submission | Feishu points to the task computer. The item and window close. Both entries show nothing was sent. A late submission gives zero calls. |
+| Stop waiting silently with the socket open | The item and window close at the shorter cutoff. Zero calls after a late answer. |
+| Expire in the queue, skip or close the window | Zero calls, including after a reminder or restart. |
+| Cancel after dispatch, then return a rejection or lose the reply | One attempt. The owner sees rejected or unsure respectively. No retry, even on restart. |
+| Return a redirect | No call to the second destination. |
 | Echo the marker in split responses and errors. Inspect agent output, prompts, first and retried deliveries, logs, database, snapshots and device queues | No marker or raw service text in any of them. |

@@ -10,19 +10,21 @@
 
 ## Context
 
-A task needs a token to check one build. A reply in chat can reach a model or a saved
-transcript. Giving the token to the task also lets it use the token for another build.
+A task needs a token to check one workflow run. A reply in chat can reach a model or a saved
+transcript. Giving the token to the task also lets it use the token for another run.
 The owner wants to see and authorize a single use.
 
 ## Decision
 
-Let a task request a fixed operation through the tool catalog. Only a connector built into
-the Host on the computer running the task may send the credential to the named service.
-The owner enters it in the pet's private window. The agent gets a small, typed result.
+Only the owner can set or change a project's service address and repository on the
+computer running the task. A task can request a fixed operation through the tool catalog.
+The owner enters the credential in the pet's private window. Only a built-in Host
+connector can send it to the configured service. The agent gets a small, typed result.
 
 Keep permission for the operation separate from consent to use the credential. One click
 can cover both only where the pet may already approve the operation. Bind consent to the
-current task, session, turn, service, operation and exact arguments. Spend it at dispatch.
+current task, session, turn, destination, operation and exact arguments. Spend it at
+dispatch. A change of destination or an expired call invalidates pending consent.
 
 ## Alternatives
 
