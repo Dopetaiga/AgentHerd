@@ -21,6 +21,7 @@ import { type AgentProfile, type ToolCallInfo, ZCODE_PROFILE } from "@agentherd/
 import { redact } from "@agentherd/rules";
 import { commandLine, killTree } from "./command.ts";
 import {
+  initialModeProblem,
   type ModelChoice,
   modelChoices,
   modelValue,
@@ -81,6 +82,11 @@ export class AgentSpawnError extends Error {
     super(message);
     this.name = "AgentSpawnError";
   }
+}
+
+/** The session opened, but it cannot be used. This is not a missing saved session. */
+export class InitialModeError extends Error {
+  override readonly name = "InitialModeError";
 }
 
 /** An image for a prompt; `data` is base64. */
@@ -378,6 +384,17 @@ export async function startAgent(
   const tracker = new ToolCallTracker();
   // Each session's model choices, to turn a model the owner names into the agent's id (ADR 0106).
   const models = new Map<string, ModelChoice[]>();
+  const checkInitialMode = (reply: unknown) => {
+    if (profile.initialMode === undefined) return;
+    const problem = initialModeProblem(reply, profile.initialMode);
+    if (problem !== undefined) {
+      throw new InitialModeError(
+        sanitize(
+          `${profile.name} did not confirm approval mode "${profile.initialMode}" (${problem} mode report).`,
+        ),
+      );
+    }
+  };
   /** The session a pending `prepareSession` waits to confirm its mode (ADR 0112). */
   let modeWait: {
     sessionId: string;
@@ -555,12 +572,14 @@ export async function startAgent(
       const res: { configOptions?: unknown } | null | undefined = await whileAlive(
         agent.request(methods.agent.session.load, { sessionId, cwd, mcpServers }),
       );
+      checkInitialMode(res);
       models.set(sessionId, modelChoices(res?.configOptions));
     },
     async newSession(cwd, mcpServers = []) {
       const res: NewSessionResponse = await whileAlive(
         agent.request(methods.agent.session.new, { cwd, mcpServers }),
       );
+      checkInitialMode(res);
       models.set(res.sessionId, modelChoices(res.configOptions));
       return res.sessionId;
     },

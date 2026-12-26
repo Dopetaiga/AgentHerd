@@ -5,6 +5,7 @@ import {
   type AgentApp,
   type AgentContext,
   agent,
+  type LoadSessionResponse,
   methods,
   type PermissionOptionKind,
   PROTOCOL_VERSION,
@@ -15,6 +16,29 @@ import {
 } from "@agentclientprotocol/sdk";
 import { callTool } from "./mcp-call.ts";
 import type { Expectation, Script, ScriptToolCall, Step } from "./script.ts";
+
+function sessionModes(
+  mode: string | undefined,
+  configMode: string | undefined,
+): LoadSessionResponse {
+  const result: LoadSessionResponse = {};
+  if (mode !== undefined) {
+    result.modes = { currentModeId: mode, availableModes: [{ id: mode, name: mode }] };
+  }
+  if (configMode !== undefined) {
+    result.configOptions = [
+      {
+        id: "mode",
+        name: "Mode",
+        category: "mode",
+        type: "select",
+        currentValue: configMode,
+        options: [{ value: configMode, name: configMode }],
+      },
+    ];
+  }
+  return result;
+}
 
 export interface MockAgentOptions {
   /** Called by a `crash` step. Defaults to `process.exit`. */
@@ -291,6 +315,7 @@ export function createMockAgent(script: Script, options: MockAgentOptions = {}):
     }))
     .onRequest(methods.agent.session.new, async ({ params, client }) => {
       const sessionId = `mock-${nextSession++}`;
+      if (script.newMode !== undefined || script.configMode !== undefined) log(`new ${sessionId}`);
       const mcpServers = stdioServers(params.mcpServers, log);
       sessions.set(sessionId, { turn: 0, abort: null, mcpServers, steers: [] });
       // A mode the agent reports before any client request (never a confirmation, ADR 0112).
@@ -300,11 +325,13 @@ export function createMockAgent(script: Script, options: MockAgentOptions = {}):
           update: { sessionUpdate: "current_mode_update", currentModeId: script.modeReport },
         });
       }
-      if (script.models === undefined) return { sessionId };
+      const session = { sessionId, ...sessionModes(script.newMode, script.configMode) };
+      if (script.models === undefined) return session;
       // Grouped like DSH's (ADR 0106): values are the agent's own ids, names are for people.
       return {
-        sessionId,
+        ...session,
         configOptions: [
+          ...(session.configOptions ?? []),
           {
             id: "model",
             name: "Model",
@@ -325,7 +352,7 @@ export function createMockAgent(script: Script, options: MockAgentOptions = {}):
       log(`load ${params.sessionId}`);
       const mcpServers = stdioServers(params.mcpServers, log);
       sessions.set(params.sessionId, { turn: 0, abort: null, mcpServers, steers: [] });
-      return {};
+      return sessionModes(script.loadMode, script.configMode);
     })
     .onRequest(methods.agent.session.setConfigOption, ({ params }) => {
       // Like Antigravity (ADR 0104): the session's model is picked by the agent's own name.

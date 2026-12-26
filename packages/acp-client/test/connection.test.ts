@@ -451,6 +451,54 @@ describe("ZCode model confirmation", () => {
   });
 });
 
+describe("initial approval mode (ADR 0140)", () => {
+  it("checks both session replies independently and never includes an agent-supplied mode in the error", async () => {
+    const p = wireProfile(
+      `
+      const configOptions = [{ id: "mode", category: "mode", type: "select", currentValue: "default" }];
+      if (method === "session/new") return reply(id, {
+        sessionId: "s", modes: { currentModeId: "default" }, configOptions,
+      });
+      if (method === "session/load") return reply(id, {
+        modes: { currentModeId: "untrusted-mode-text" }, configOptions,
+      });
+    `,
+      "qwen",
+    );
+    const conn = await startAgent({ ...p, initialMode: "default" }, { cwd: dir });
+    open.push(conn);
+    const id = await conn.newSession(dir);
+    const load = conn.loadSession(id, dir);
+    await expect(load).rejects.toThrow(/approval mode.*default.*conflicting/i);
+    await expect(load).rejects.not.toThrow(/untrusted-mode-text/);
+  });
+
+  it("rejects a config-only load even after the same session previously reported default", async () => {
+    const p = profile("load_session: true\nnew_mode: default\nconfig_mode: default\nturns: []\n");
+    const conn = await startAgent({ ...p, initialMode: "default" }, { cwd: dir });
+    open.push(conn);
+    const id = await conn.newSession(dir);
+    await expect(conn.loadSession(id, dir)).rejects.toThrow(/approval mode.*default.*missing/i);
+  });
+
+  it("does not use an unsolicited mode update as a missing initial report", async () => {
+    const p = profile("mode_report: default\nturns: []\n");
+    const conn = await startAgent({ ...p, initialMode: "default" }, { cwd: dir });
+    open.push(conn);
+    await expect(conn.newSession(dir)).rejects.toThrow(/approval mode.*default.*missing/i);
+  });
+
+  it("leaves a custom qwen launch without a mode requirement alone", async () => {
+    const conn = await startAgent(
+      { ...profile("load_session: true\nturns: []\n"), id: "qwen" },
+      { cwd: dir },
+    );
+    open.push(conn);
+    const id = await conn.newSession(dir);
+    await expect(conn.loadSession(id, dir)).resolves.toBeUndefined();
+  });
+});
+
 describe("prepareSession (ADR 0112)", () => {
   it("counts the mode as established when the session confirms it after the request", async () => {
     const { conn, sessionId } = await start("set_mode: confirm\nturns: []\n");

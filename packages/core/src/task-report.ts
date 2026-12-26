@@ -89,6 +89,7 @@ export function applyReport(ctx: HerdContext, f: Following, report: HerdReport):
       taskId: f.task.id,
       title: f.task.title,
       result: state,
+      ...(f.turnFrom === undefined ? {} : { from: f.turnFrom }),
       reply: f.turn.text,
       report,
       ...(f.sentBack === undefined ? {} : { sentBack: f.sentBack }),
@@ -256,6 +257,7 @@ async function writeReport(
       taskId: f.task.id,
       title: f.task.title,
       result,
+      ...(f.turnFrom === undefined ? {} : { from: f.turnFrom }),
       reply: reply.trim() === "" ? (before.at(-1) ?? "") : reply,
       ...(own && f.report !== undefined ? { report: f.report } : {}),
       ...(check === undefined ? {} : { check }),
@@ -264,7 +266,7 @@ async function writeReport(
       ...pushFacts(ctx, f.task.id),
     };
     let words = await voice(ctx, request);
-    if (typeof words === "object" && check !== undefined) {
+    if (typeof words === "object" && "prompt" in words && check !== undefined) {
       // Newer words of the owner wait for the task: they may change what is missing, so they go
       // first and the next result is checked against all of them.
       if (!f.ended && f.queue.some((q) => q.wake !== true && q.from !== "pull-request")) {
@@ -282,7 +284,9 @@ async function writeReport(
       }
     }
     // Silence means the owner knows it already, which cannot be so for a result that went back.
-    if (words === "" && f.sentBack === undefined && before.length === 0) {
+    // Their own words for a timer hold also then (ADR 0102).
+    const heldBack = typeof words === "object" && "heldBack" in words;
+    if (heldBack || (words === "" && f.sentBack === undefined && before.length === 0)) {
       ctx.store.audit("report.silent", { taskId: f.task.id });
       setReport(ctx, f, ctx.texts.reported(firstLine(reply)));
       return undefined;
