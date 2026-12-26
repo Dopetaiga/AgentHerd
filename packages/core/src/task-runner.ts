@@ -2,7 +2,12 @@
 
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { type AgentConnection, type StdioMcpServer, startAgent } from "@agentherd/acp-client";
+import {
+  type AgentConnection,
+  InitialModeError,
+  type StdioMcpServer,
+  startAgent,
+} from "@agentherd/acp-client";
 import type { AgentProfile, MessageRef, ToolCallInfo } from "@agentherd/protocol";
 import { bridgeVersionError } from "@agentherd/protocol";
 import type { OutboundStep } from "@agentherd/rules";
@@ -69,14 +74,14 @@ function mcpServers(ctx: HerdContext, f: Following, connection: AgentConnection)
   const profile = connection.profile;
   if (make === undefined || profile.mcp === false) return [];
   const ready =
-    profile.mode === undefined
+    profile.mode === undefined && profile.initialMode === undefined
       ? undefined
       : () =>
           !f.ended &&
           f.modeConfirmed === true &&
           f.connection === connection &&
           f.agentSessionId !== undefined &&
-          connection.sessionMode(f.agentSessionId) === profile.mode;
+          (profile.mode === undefined || connection.sessionMode(f.agentSessionId) === profile.mode);
   return [make(ctx.mcp.register(f.task.id, ready))];
 }
 
@@ -776,7 +781,8 @@ export class TaskRunner {
           } catch (error) {
             signal.throwIfAborted();
             ctx.store.audit("task.load-failed", { taskId, message: (error as Error).message });
-            if (loadedOk) throw error;
+            // A rejected initial mode means load succeeded. Never replay in a fresh session.
+            if (loadedOk || error instanceof InitialModeError) throw error;
           }
         }
         const loaded = sessionId !== undefined;
