@@ -54,6 +54,8 @@ export function isRepost(link: string): boolean {
 const LINK = /https?:\/\/[^\s<>"'`「」『』（）【】，。；、！？]+/g;
 const TRAILING = /[.,;:!?'"*_~]+$/;
 const HEAD = /^\s*(?:[*_]{1,2})?出处(?:[*_]{1,2})?\s*[：:]\s*(.*)$/;
+// A model read an old placeholder 「title」 as an HTML tag and wrote 「<title>Page</title>」.
+const TITLE_TAG = /<\/?title(?:\s[^>]*)?>/gi;
 const ITEM = /^\s*(?:[-*•]|\d+[.)、])\s+/;
 const FENCE = /^\s*(```|~~~)/;
 
@@ -252,7 +254,8 @@ export function checkSources(
   const dropped: string[] = [];
   const unread: string[] = [];
   /** The line without made-up links' sources, a note on a listed one; undefined to take it out. */
-  const check = (line: string): string | undefined => {
+  const check = (original: string): string | undefined => {
+    const line = original.replace(TITLE_TAG, "");
     const links = linksIn(line);
     const unseen = links.filter((l) => !seen.read.has(linkKey(l)) && !seen.listed.has(linkKey(l)));
     if (unseen.length > 0) {
