@@ -147,6 +147,30 @@ describe("E2E-TASK-PUBLISH (ADR 0111)", () => {
     expect(voiced.at(-1)?.published).toEqual(["git push origin task"]);
   });
 
+  it("a push Codex wraps in PowerShell asks the owner and goes out after their yes", {
+    timeout: 60_000,
+  }, async () => {
+    const { project, remoteRefs } = publishFixture();
+    const wrapped = (command: string) =>
+      `"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe" -Command '${command}'`;
+    const { channel, herd, store } = await setup(
+      `notes: true\nturns:\n${turn(wrapped("git push origin main"), wrapped("git push origin task"))}`,
+    );
+    const { taskId, turn: done } = await herd.startTask("mock", project, "fix it and push");
+    const card = await channel.waitFor(isOpenItem);
+    expect((card.view as ItemView).body).toContain("Publish to origin/task (");
+    expect(remoteRefs()).toBe("");
+    writeFileSync(join(store.task(taskId)?.workspace?.root as string, "task.txt"), "change\n");
+    await channel.tap((card.view as ItemView).itemId, "allow");
+    await done;
+    expect(cards(channel)).toHaveLength(1);
+    expect(store.auditRows("publish.held").map((r) => r.data)).toEqual([
+      { taskId, reason: "owner-branch", asked: false },
+    ]);
+    expect(remoteRefs()).toContain("refs/heads/task");
+    expect(remoteRefs()).not.toContain("refs/heads/main");
+  });
+
   it("the Herder learns that a push to main is the owner's to make, until they ask anew", {
     timeout: 60_000,
   }, async () => {

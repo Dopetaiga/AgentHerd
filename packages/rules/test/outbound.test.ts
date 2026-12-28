@@ -321,6 +321,71 @@ describe("taskPushPlan", () => {
   });
 });
 
+describe("a command inside a Windows shell", () => {
+  const ctx = { cwd: "C:\\p\\app", home: "C:\\Users\\me" };
+  // As Codex sends it.
+  const codex = (command: string) =>
+    `"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe" -Command '${command}'`;
+  const encoded = (command: string) =>
+    `powershell -EncodedCommand ${Buffer.from(command, "utf16le").toString("base64")}`;
+
+  it.each([
+    [codex("git push origin main"), "push"],
+    [codex("git add -A; git commit -m x; git push origin task"), "push"],
+    [codex("if ($?) { git push origin task }"), "push"],
+    [codex("gh pr merge 1"), "merge"],
+    [encoded("npm publish"), "publish"],
+    ['cmd /c "gh pr create --fill"', "pull-request"],
+    ["echo 'git push' | powershell -", "push"],
+    [codex("git status"), undefined],
+    [codex("Get-ChildItem | ForEach-Object { $_.Name }"), undefined],
+  ])("outboundCheck reads %s", (command, step) => {
+    expect(outboundCheck(run(command))?.step).toBe(step);
+  });
+
+  it("names the actions inside, and does not vouch for what it cannot read", () => {
+    expect(callActions(run(codex("lark-cli im +send --text hi")))).toMatchObject({
+      actions: [{ key: "lark:im:write", step: "send" }],
+      uncovered: false,
+    });
+    expect(callActions(run(codex("lark-cli im +send --text hi; git push")))).toMatchObject({
+      uncovered: true,
+    });
+    expect(callActions(run(codex("if ($?) { lark-cli im +send --text hi }")))).toMatchObject({
+      actions: [],
+      uncovered: true,
+      unreadLark: true,
+    });
+  });
+
+  it("pushPlans follows the folder in and out of the shell", () => {
+    expect(
+      pushPlans(
+        "powershell -WorkingDirectory ..\\other -Command 'cd sub; git push origin a' && git push origin b",
+        ctx,
+      ),
+    ).toMatchObject([
+      { dir: "C:\\p\\other\\sub", branches: ["a"] },
+      { dir: "C:\\p\\app", branches: ["b"] },
+    ]);
+    expect(pushPlans(codex("if ($?) { git push origin a }"), ctx)).toBeUndefined();
+  });
+
+  it("taskPushPlan takes the one push inside, and nothing more", () => {
+    const plain = taskPushPlan("git push origin task", ctx);
+    expect(plain).toMatchObject({ dir: "C:\\p\\app", branches: ["task"] });
+    expect(taskPushPlan(codex("git push origin task"), ctx)).toEqual(plain);
+    expect(taskPushPlan(encoded("git push origin task"), ctx)).toEqual(plain);
+    for (const command of [
+      codex("git push -u origin task"),
+      codex("git push origin task; git push origin other"),
+      codex("git push origin $branch"),
+      `${codex("git push origin task")} && git push origin other`,
+    ])
+      expect(taskPushPlan(command, ctx), command).toBeUndefined();
+  });
+});
+
 describe("stepsSaidIn (ADR 0064)", () => {
   it("finds the steps the owner's words ask for", () => {
     expect(stepsSaidIn("修好登录超时，做完推上去开个PR")).toEqual(["push", "pull-request"]);

@@ -770,7 +770,7 @@ inside `/tmp` or the
 system's temporary folder, ADR 0029), the owner's
 `extraGuards` entries, and a step that leaves the Mac (`packages/rules/src/outbound.ts`: push,
 pull-request, merge, comment, publish, deploy, send — git push, gh pr create/merge, gh issue
-comment, npm publish, deploy CLIs, mail, app tools that send). Steps the owner's request asked
+comment, npm publish, deploy CLIs, mail, app tools that send, also inside `cmd` or PowerShell). Steps the owner's request asked
 for pass for that task (`session_start` `allowed`, kept as `tasks.allowed_steps_json`); an
 owner's deny rule beats the check; allow rules do not. Everything else is approved. The built-in
 guard list below applies to the Herder's own tool calls.
@@ -833,13 +833,15 @@ directory). Rules come from:
 Matching is conservative ([plan 001](../../plans/001-workspace-protocol-and-rules.md)):
 `deny` wins over `allow`; an `allow` rule with a command pattern never matches a compound
 command (`pnpm test && git push`) or a command the parser cannot read (command substitution,
-unbalanced quotes); a path scope checks both the paths the agent reported and the path-like
+unbalanced quotes); a `deny` rule also matches a command that `cmd` or PowerShell runs; a path scope
+checks both the paths the agent reported and the path-like
 words of the command.
 
 Git push requests from a task-copy session ask the owner even when `allowedSteps` includes
 `push` or the command changes directories. Existing owner deny rules still apply
 ([ADR 0111](../adr/0111-a-task-push-publishes-a-clean-branch.md)), including when a guard asks.
-Use `git push <remote> <branch>` from inside the copy. A push in another form, from outside the
+Use `git push <remote> <branch>` from inside the copy. When `cmd` or PowerShell runs it, as Codex
+does on Windows, the command inside counts. A push in another form, from outside the
 copy, or to main, master or the owner's current branch can never go out: it is refused without a
 card, and the task is told what to do ([ADR 0139](../adr/0139-a-task-learns-what-became-of-its-push.md)).
 An agent that cannot be told keeps the card. Before approval, the card shows the

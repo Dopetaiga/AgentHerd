@@ -4,8 +4,16 @@
 // owner.
 
 import type { ToolCallInfo } from "@agentherd/protocol";
+import { type ShellInner, shellInner } from "./mass-delete.ts";
 import { type PathContext, resolveWord } from "./paths.ts";
-import { basename, programWords, splitCommand, UnparsedCommandError } from "./shell.ts";
+import {
+  basename,
+  programWords,
+  type RichSegment,
+  splitCommand,
+  splitCommandRich,
+  UnparsedCommandError,
+} from "./shell.ts";
 
 /** Kinds of steps that leave the Mac. The owner can allow each for one task. */
 export const OUTBOUND_STEPS = [
@@ -184,23 +192,29 @@ const larkCli = (args: readonly string[]): OutboundResult | undefined => larkSte
 /** Whether a tool call's effect leaves the owner's Mac, and which kind of step it is. */
 export function outboundCheck(call: ToolCallInfo): OutboundResult | undefined {
   if (call.kind === "app") return appOutbound(call.command ?? "");
-  if (call.command === undefined || call.command.trim() === "") return undefined;
-  let segments: ReturnType<typeof splitCommand>;
+  return call.command === undefined ? undefined : commandOutbound(call.command);
+}
+
+function commandOutbound(command: string): OutboundResult | undefined {
+  if (command.trim() === "") return undefined;
   try {
-    segments = splitCommand(call.command);
+    const segments = splitCommandRich(command);
+    for (const [i, { tokens }] of segments.entries()) {
+      const inner = shellInner(segments, i, command);
+      const found =
+        inner === undefined
+          ? segmentHit(programWords(tokens.map((t) => t.value)))
+          : commandOutbound(inner.text);
+      if (found !== undefined) return found;
+    }
   } catch (error) {
     if (!(error instanceof UnparsedCommandError)) throw error;
     // A command we cannot read: ask only when it mentions a step that leaves the Mac.
-    if (/\bgit\b[^\n]*\bpush\b/i.test(call.command)) return hit("push", "pushes to a remote");
-    if (/\bgh(?:\.exe)?\s+pr\s+merge\b/i.test(call.command)) {
+    if (/\bgit\b[^\n]*\bpush\b/i.test(command)) return hit("push", "pushes to a remote");
+    if (/\bgh(?:\.exe)?\s+pr\s+merge\b/i.test(command)) {
       return hit("merge", "merges a pull request");
     }
-    if (/\bpublish\b/i.test(call.command)) return hit("publish", "publishes");
-    return undefined;
-  }
-  for (const segment of segments) {
-    const found = segmentHit(programWords(segment.words));
-    if (found !== undefined) return found;
+    if (/\bpublish\b/i.test(command)) return hit("publish", "publishes");
   }
   return undefined;
 }
@@ -246,20 +260,33 @@ export function callActions(call: ToolCallInfo): CallActions {
       unreadLark: false,
     };
   }
-  const command = call.command ?? "";
+  return commandActions(call.command ?? "");
+}
+
+function commandActions(command: string): CallActions {
   if (command.trim() === "") return { actions: [], uncovered: false, unreadLark: false };
-  let segments: ReturnType<typeof splitCommand>;
+  const actions: CallAction[] = [];
+  let uncovered = false;
+  let unreadLark = false;
+  let segments: RichSegment[];
+  let inners: (ShellInner | undefined)[];
   try {
-    segments = splitCommand(command);
+    segments = splitCommandRich(command);
+    inners = segments.map((_, i) => shellInner(segments, i, command));
   } catch (error) {
     if (!(error instanceof UnparsedCommandError)) throw error;
     return { actions: [], uncovered: true, unreadLark: /\blark-cli\b/.test(command) };
   }
-  const actions: CallAction[] = [];
-  let uncovered = false;
-  let unreadLark = false;
-  for (const segment of segments) {
-    const words = programWords(segment.words);
+  for (const [i, { tokens }] of segments.entries()) {
+    const inner = inners[i];
+    if (inner !== undefined) {
+      const inside = commandActions(inner.text);
+      actions.push(...inside.actions);
+      uncovered ||= inside.uncovered;
+      unreadLark ||= inside.unreadLark;
+      continue;
+    }
+    const words = programWords(tokens.map((t) => t.value));
     const program = basename(words[0] ?? "");
     if (program === "lark-cli") {
       const step = larkStep(words.slice(1));
@@ -396,17 +423,26 @@ function gitPush(args: readonly string[], here: string | null, ctx: PathContext)
  * line cannot be read.
  */
 export function pushPlans(command: string, ctx: PathContext): PushPlan[] | undefined {
-  let segments: ReturnType<typeof splitCommand>;
   try {
-    segments = splitCommand(command);
+    return readPushPlans(command, ctx, ctx.cwd);
   } catch (error) {
     if (error instanceof UnparsedCommandError) return undefined;
     throw error;
   }
-  let here: string | null = ctx.cwd;
+}
+
+function readPushPlans(command: string, ctx: PathContext, start: string | null): PushPlan[] {
+  const segments = splitCommandRich(command);
+  let here = start;
   const plans: PushPlan[] = [];
-  for (const segment of segments) {
-    const words = programWords(segment.words);
+  for (const [i, { tokens }] of segments.entries()) {
+    const inner = shellInner(segments, i, command);
+    if (inner !== undefined) {
+      // A `cd` in there ends with that shell.
+      plans.push(...readPushPlans(inner.text, ctx, innerDir(inner.dir, here, ctx)));
+      continue;
+    }
+    const words = programWords(tokens.map((t) => t.value));
     const program = basename(words[0] ?? "");
     const args = words.slice(1);
     if (program === "cd" || program === "chdir" || program === "set-location") {
@@ -419,6 +455,11 @@ export function pushPlans(command: string, ctx: PathContext): PushPlan[] | undef
     if (plan !== null) plans.push(plan);
   }
   return plans;
+}
+
+/** Where a shell started with `-WorkingDirectory` runs. */
+function innerDir(dir: string | undefined, here: string | null, ctx: PathContext): string | null {
+  return dir === undefined || here === null ? here : resolveWord(dir, { ...ctx, cwd: here });
 }
 
 /** A hint for a push hidden in an unsupported shell form. It can only cause an approval. */
@@ -438,12 +479,21 @@ export function mentionsGitPush(command: string): boolean {
   }
 }
 
-/** A standalone push that explicitly names one configured remote and one branch. */
+/**
+ * A standalone push that explicitly names one configured remote and one branch. On Windows Codex
+ * runs each command as `powershell.exe -Command '…'`: what counts is the command inside.
+ */
 export function taskPushPlan(command: string, ctx: PathContext): PushPlan | undefined {
   try {
-    const segments = splitCommand(command);
-    const words = segments[0]?.words ?? [];
-    if (segments.length !== 1 || basename(words[0] ?? "") !== "git") return undefined;
+    const segments = splitCommandRich(command);
+    if (segments.length !== 1) return undefined;
+    const inner = shellInner(segments, 0, command);
+    if (inner !== undefined) {
+      const cwd = innerDir(inner.dir, ctx.cwd, ctx);
+      return cwd === null ? undefined : taskPushPlan(inner.text, { ...ctx, cwd });
+    }
+    const words = segments[0]?.tokens.map((t) => t.value) ?? [];
+    if (basename(words[0] ?? "") !== "git") return undefined;
     let i = 1;
     while (words[i] === "-C" && words[i + 1]) i += 2;
     if (words[i] !== "push" || words.length !== i + 3) return undefined;
