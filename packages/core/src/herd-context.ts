@@ -241,8 +241,11 @@ export interface Following {
   sentBack?: number;
   /** Replies of turns whose result the owner was not told yet: they go out with the next report. */
   untold?: string[];
-  /** What to tell an agent, after its turn, about a push that did not run (ADR 0139). */
-  pushNote?: string;
+  /**
+   * What an agent that reads no notes is told after its turn about its push (ADR 0139), and for
+   * what the board says it goes on. Gone when the owner stops or interrupts the turn.
+   */
+  pushNote?: { prompt: string; missing: string };
   /** The report already sent to the owner when it came (waiting, blocked, failed). */
   notified?: HerdReport;
   /** The agent sent its `herd_ack` line in this turn. */

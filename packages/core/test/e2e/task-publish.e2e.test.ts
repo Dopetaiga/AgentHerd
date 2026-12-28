@@ -238,6 +238,71 @@ describe("E2E-TASK-PUBLISH (ADR 0111)", () => {
     expect(voiced.map((v) => v.published)).toEqual([["git push origin task"]]);
   });
 
+  /** Codex: reads no notes, and any refusal cancels its turn. */
+  const codexTurn = (command: string) => turn(command).replace("continue", "cancel");
+
+  it("a push that went out does not leave a task failed when the refusal cancels its turn", {
+    timeout: 60_000,
+  }, async () => {
+    const { project, git, remoteRefs } = publishFixture();
+    const { channel, herd, store } = await setup(
+      `turns:\n${codexTurn("git push -u origin task")}${codexTurn("git push origin task")}  - - message: "all done"\n    - end_turn: end_turn\n`,
+    );
+    const { taskId, turn: first } = await herd.startTask("mock", project, "push it");
+    expect((await first).stopReason).toBe("cancelled");
+    const card = await channel.waitFor(isOpenItem);
+    writeFileSync(join(store.task(taskId)?.workspace?.root as string, "task.txt"), "change\n");
+    await channel.tap((card.view as ItemView).itemId, "allow");
+    await vi.waitFor(() => expect(channel.ofKind("report")).toHaveLength(1), { timeout: 30_000 });
+    expect(remoteRefs()).toContain("refs/heads/task");
+    const commit = git("ls-remote", "origin", "refs/heads/task").slice(0, 7);
+    expect(store.prompts(taskId).map((p) => p.text)).toEqual([
+      "push it",
+      T.pushNotRun("unsupported-form"),
+      `${T.pushDone("origin", "task", 1, commit)}\n${T.pushGoOn}`,
+    ]);
+    expect(replies(store, taskId)).toContain("all done");
+    expect(store.task(taskId)?.task.stage).toBe("done");
+  });
+
+  it("a task that cannot be told of its push is done, not failed", {
+    timeout: 60_000,
+  }, async () => {
+    const { project, remoteRefs } = publishFixture();
+    // A task on the owner's own account goes on only from the owner's message (ADR 0112).
+    const { channel, herd, store } = await setup(`turns:\n${codexTurn("git push origin task")}`, {
+      profileId: "qwen",
+    });
+    const { taskId, turn: done } = await herd.startTask("qwen", project, "push it");
+    const card = await channel.waitFor(isOpenItem);
+    writeFileSync(join(store.task(taskId)?.workspace?.root as string, "task.txt"), "change\n");
+    await channel.tap((card.view as ItemView).itemId, "allow");
+    expect((await done).stopReason).toBe("cancelled");
+    expect(remoteRefs()).toContain("refs/heads/task");
+    expect(store.prompts(taskId)).toHaveLength(1);
+    expect(store.task(taskId)?.task.stage).toBe("done");
+  });
+
+  it("a task the owner stops after its push does not go on by itself", {
+    timeout: 60_000,
+  }, async () => {
+    const { project } = publishFixture();
+    const { channel, herd, store } = await setup(
+      `turns:\n${turn("git push origin task").replace('- message: "over"', "- sleep: 60000")}`,
+    );
+    const { taskId, turn: done } = await herd.startTask("mock", project, "push it");
+    const card = await channel.waitFor(isOpenItem);
+    writeFileSync(join(store.task(taskId)?.workspace?.root as string, "task.txt"), "change\n");
+    await channel.tap((card.view as ItemView).itemId, "allow");
+    await vi.waitFor(() => expect(store.auditRows("publish.pushed")).toHaveLength(1), {
+      timeout: 30_000,
+    });
+    await herd.cancelTurn(taskId);
+    expect((await done).stopReason).toBe("cancelled");
+    expect(store.prompts(taskId)).toHaveLength(1);
+    expect(store.auditRows("report.sent-back")).toHaveLength(0);
+  });
+
   it("an agent that cannot be told keeps the card", { timeout: 20_000 }, async () => {
     const { project } = publishFixture();
     // A task on the owner's own account goes on only from the owner's message (ADR 0112).

@@ -852,7 +852,9 @@ owner's committed tree and includes only changes attributed to the task, with ig
 files left out. AgentHerd holds unsupported pushes, pushes outside the copy, overlapping changes,
 file and directory conflicts, unresolved conflicts, protected branches, and existing branches
 it cannot verify as its own. AgentHerd always denies the original push and shows the result on
-the card.
+the card. An agent that reads no notes, such as Codex, gets the result as its next prompt. Codex
+also cancels its turn on a refusal; after such a push the task goes on and does not count as
+failed. A turn the owner stops or interrupts gets no such prompt.
 If the task reverts its last published change, another publish updates the remote branch.
 
 ### Reviewer

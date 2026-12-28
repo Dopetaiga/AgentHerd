@@ -248,7 +248,9 @@ export function createMockAgent(script: Script, options: MockAgentOptions = {}):
               },
             });
           }
-          if (outcome === "cancelled") throw new Cancelled();
+          if (outcome === "cancelled" || (outcome === "deny" && step.onReject === "cancel")) {
+            throw new Cancelled();
+          }
           if (outcome === "deny" && step.onReject === "end_turn") return "end_turn";
           break;
         }
