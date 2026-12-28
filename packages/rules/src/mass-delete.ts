@@ -653,6 +653,43 @@ function checkSegment(
   return false;
 }
 
+export interface ShellInner {
+  text: string;
+  /** `-WorkingDirectory`, as written. */
+  dir?: string;
+}
+
+/**
+ * The command that segment `idx` of `command` hands to `cmd`, `powershell` or `pwsh`; undefined
+ * when it runs none. Throws `UnparsedCommandError` when what runs inside cannot be known.
+ */
+export function shellInner(
+  segments: readonly RichSegment[],
+  idx: number,
+  command: string,
+): ShellInner | undefined {
+  const segment = segments[idx] as RichSegment;
+  const tokens = programTokens(segment.tokens);
+  if (tokens.length === 0) return undefined;
+  const { program, args } = resolveProgram(tokens[0] as Token, tokens.slice(1), true);
+  const inner = unwrapWindowsShell(
+    program,
+    args,
+    segment.joinedBy,
+    command,
+    segments.length === 1,
+    idx === 0,
+  );
+  if (inner.kind === "none") return undefined;
+  // `if ($?) { … }`: the splitter does not read what is in a block.
+  if (
+    inner.kind === "escalate" ||
+    (inner.dialect === "powershell" && hasUnquotedDelimiter(inner.text, "{"))
+  )
+    throw new UnparsedCommandError("shell in a shell");
+  return { text: inner.text, ...(inner.dir === undefined ? {} : { dir: inner.dir }) };
+}
+
 function hasUnquotedDelimiter(text: string, ch: string): boolean {
   let inSingle = false;
   let inDouble = false;

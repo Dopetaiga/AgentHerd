@@ -48,6 +48,15 @@ describe("globMatch", () => {
   });
 });
 
+describe("a command inside a Windows shell", () => {
+  const command = `powershell.exe -Command 'git add -A; git push origin task'`;
+  it("is stopped by a deny rule, and not let through by an allow rule", () => {
+    const deny = rule("deny", { command: "git push*" });
+    expect(matchRules([deny], item({ command }), HOME)?.action).toBe("deny");
+    expect(matchRules([rule("allow", { command: "git *" })], item({ command }), HOME)).toBeNull();
+  });
+});
+
 describe("matchRules fields", () => {
   it("matches every field it sets", () => {
     const r = rule("allow", {

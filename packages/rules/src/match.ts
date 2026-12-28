@@ -3,9 +3,10 @@
 
 import type { Item, PathScope, Rule } from "@agentherd/protocol";
 import { globMatch } from "./glob.ts";
+import { shellInner } from "./mass-delete.ts";
 import { normalizeCommand } from "./normalize.ts";
 import { isInside, isWinPath, pathCandidates, resolveWord } from "./paths.ts";
-import { type Segment, splitCommand, UnparsedCommandError } from "./shell.ts";
+import { type Segment, splitCommand, splitCommandRich, UnparsedCommandError } from "./shell.ts";
 
 export interface RuleHit {
   rule: Rule;
@@ -27,15 +28,36 @@ export function matchRules(rules: readonly Rule[], item: Item, home: string): Ru
 type ParsedCommand =
   | { kind: "none" }
   | { kind: "unparsed" }
-  | { kind: "ok"; normalized: string; segments: Segment[] };
+  | { kind: "ok"; normalized: string; segments: Segment[]; inside: string[] };
 
 function parseItemCommand(item: Item): ParsedCommand {
   const command = item.toolCall?.command;
   if (command === undefined || command.trim() === "") return { kind: "none" };
   try {
-    return { kind: "ok", normalized: normalizeCommand(command), segments: splitCommand(command) };
+    return {
+      kind: "ok",
+      normalized: normalizeCommand(command),
+      segments: splitCommand(command),
+      inside: insideShells(command),
+    };
   } catch (error) {
     if (error instanceof UnparsedCommandError) return { kind: "unparsed" };
+    throw error;
+  }
+}
+
+/** The commands a `cmd` or PowerShell in `command` runs; what cannot be read is left out. */
+function insideShells(command: string): string[] {
+  try {
+    const segments = splitCommandRich(command);
+    return segments.flatMap((_, i) => {
+      const inner = shellInner(segments, i, command);
+      if (inner === undefined) return [];
+      const texts = splitCommand(inner.text).map((s) => normalizeCommand(s.words.join(" ")));
+      return [...texts, ...insideShells(inner.text)];
+    });
+  } catch (error) {
+    if (error instanceof UnparsedCommandError) return [];
     throw error;
   }
 }
@@ -59,8 +81,8 @@ function commandMatches(
     // allow rule.
     return parsed.segments.length === 1 && globMatch(glob, parsed.normalized, opts);
   }
-  return (
-    globMatch(glob, parsed.normalized, opts) || segmentTexts.some((t) => globMatch(glob, t, opts))
+  return [parsed.normalized, ...segmentTexts, ...parsed.inside].some((t) =>
+    globMatch(glob, t, opts),
   );
 }
 
