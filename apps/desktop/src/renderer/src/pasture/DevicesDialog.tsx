@@ -208,10 +208,10 @@ export function DevicesDialog({ view, onClose }: { view: DevicesView; onClose: (
                 {view.problem !== "removed" && (
                   <Row
                     className="pl-14"
-                    description="让它看任务和等你批的事，也能派活、停任务"
+                    description="能在它上面看任务、派活、停任务和审批"
                     trailing={
                       <Switch
-                        label={`让「${d.name}」看任务、给这台电脑派活`}
+                        label={`能在「${d.name}」上看任务、派活和审批`}
                         checked={d.tasks}
                         disabled={busy}
                         onChange={(on) => void change((h) => h.allowDeviceTasks(d.id, on))}

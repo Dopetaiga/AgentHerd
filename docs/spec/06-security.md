@@ -25,7 +25,8 @@ A script preview executes with the owner's privileges. Only an owner turn or the
 owner's setup flow may request it. Before preview or recurring work, run the guard check
 and ask the owner through an existing decision channel. A guard hit permits only a single
 owner-confirmed execution. A denial, unanswered card or stale decision grants nothing.
-Local cards cannot be approved remotely. A preview never authorizes the recurring job.
+These cards cannot be approved from the chat when they are local, nor from another device, which
+never sees them. A preview never authorizes the recurring job.
 
 The host readers use a fixed URL without redirects or a direct absolute directory.
 Windows may expand a short name or change the case of a path. When the spelling changes,
@@ -52,11 +53,12 @@ discarded. Already running commands can still have effects. See
 - Another device hears about the tasks on this computer only while the owner's switch for it is on.
   The switch is off by default and only the local API changes it; no message can. What is sent is
   redacted first (02 §8).
-- With that switch on, the device can also give this computer work (ADR 0137). Guard list, rules and
-  approvals are those of any task, no step is allowed beforehand, and a device can answer no approval.
-  Who holds such a device unlocked can have code run here until the owner removes it or turns the
-  switch off. The upgrade that brought this turned every switch off, because it had only meant seeing
-  the tasks.
+- With that switch on, the device can also give this computer work and answer the approvals of its
+  tasks, one at a time (ADR 0137). Guard list and rules are those of any task, and no step is allowed
+  beforehand. An answer counts only for the text the owner saw. What must be allowed in the chat
+  channel cannot be allowed from a device, only refused. Who holds such a device unlocked can have
+  code run here, also what the guard list stopped, until the owner removes it or turns the switch
+  off. Each upgrade that let the switch do more turned every switch off, so the owner decides again.
 - This device's keys and the herd key are in `secrets.json` under `devices` (ADR 0132). The sync
   server's password is typed to make the herd, for each new device and for each removal; no computer
   keeps it and the server keeps only a salted hash. Five wrong tries make it wait, up to an hour. A pairing link holds a secret

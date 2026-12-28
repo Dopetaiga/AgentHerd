@@ -1,5 +1,5 @@
-// E2E-TASKS-START, E2E-TASKS-LATE and E2E-TASKS-STOP (issue #320): work the owner gives this
-// computer from another device. The connection itself is tested in packages/devices.
+// E2E-TASKS-START, E2E-TASKS-LATE, E2E-TASKS-STOP and E2E-TASKS-APPROVE (issue #320): work the owner
+// gives this computer from another device. The connection itself is tested in packages/devices.
 
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FakeClock } from "../../src/clock.ts";
 import type { CommandAnswer } from "../../src/device-commands.ts";
 import { Herd } from "../../src/herd.ts";
+import type { SharedTask } from "../../src/shared-tasks.ts";
 import { Store } from "../../src/store.ts";
 
 const BIN = fileURLToPath(new URL("../../../mock-agent/bin/mock-agent.ts", import.meta.url));
@@ -22,11 +23,14 @@ afterEach(async () => {
   herds = [];
 });
 
-async function setup(before: (store: Store, folder: string) => void = () => {}) {
+async function setup(
+  before: (store: Store, folder: string) => void = () => {},
+  turns = "turns: []\n",
+) {
   const clock = new FakeClock();
   const home = mkdtempSync(join(tmpdir(), "agentherd-home-"));
   const script = join(home, "script.yaml");
-  writeFileSync(script, "turns: []\n");
+  writeFileSync(script, turns);
   const store = Store.open(":memory:");
   for (const id of ["phone", "other"])
     store.devices.putKnown({
@@ -39,13 +43,15 @@ async function setup(before: (store: Store, folder: string) => void = () => {}) 
       seen: 0,
     });
   store.sharedTasks.allowTasks("phone", true);
+  store.sharedTasks.noteAbilities("phone", { type: "phone", can: ["tasks/1"] });
   const folder = mkdtempSync(join(tmpdir(), "agentherd-command-"));
   const folderId = (await store.projects.use(folder, clock.now().toISOString())).id;
   before(store, folderId);
+  const channel = new FakeChannel("owner");
   const herd = new Herd({
     home,
     userHome: "/Users/me",
-    channel: new FakeChannel("owner"),
+    channel,
     binding: { channelId: "fake", ownerId: "owner", data: {} },
     mode: "assist",
     profiles: [
@@ -64,6 +70,12 @@ async function setup(before: (store: Store, folder: string) => void = () => {}) 
   herds.push(herd);
   await herd.start();
   const answers: (CommandAnswer & { to: string })[] = [];
+  /** The approvals on the phone now. */
+  let waits: SharedTask["waits"] = [];
+  herd.sharedTasks.start((_to, kind, body) => {
+    if (kind === "task.state") waits = (body as unknown as SharedTask).waits;
+    return true;
+  });
   const agent = { choose: async () => ({ profile: "mock" }) };
   herd.deviceCommands.start(
     (to, kind, body) => {
@@ -87,7 +99,20 @@ async function setup(before: (store: Store, folder: string) => void = () => {}) 
       },
       { timeout: 10_000, interval: 10 },
     );
-  return { herd, store, clock, folderId, agent, answers, give, start, last, soon };
+  return {
+    herd,
+    channel,
+    store,
+    clock,
+    folderId,
+    agent,
+    answers,
+    waits: () => waits,
+    give,
+    start,
+    last,
+    soon,
+  };
 }
 
 describe("E2E-TASKS-START (#320)", () => {
@@ -170,15 +195,16 @@ describe("E2E-TASKS-START (#320)", () => {
     expect(herd.tasks().map((t) => t.id)).toEqual([last("s")?.task]);
   }, 60000);
 
-  it("an upgrade turns off a switch that only meant seeing the tasks", () => {
+  it.each([
+    [28, "DROP TABLE device_commands; DROP TABLE device_tasks;"],
+    [29, ""],
+  ])("an upgrade from %i turns off a switch that meant less", (version, older) => {
     const path = join(mkdtempSync(join(tmpdir(), "agentherd-home-")), "herd.db");
     let store = Store.open(path);
     store.sharedTasks.allowTasks("phone", true);
     store.close();
     const raw = new DatabaseSync(path);
-    raw.exec(
-      "DROP TABLE device_commands; DROP TABLE device_tasks; UPDATE schema_version SET version = 28",
-    );
+    raw.exec(`${older} UPDATE schema_version SET version = ${version}`);
     raw.close();
     store = Store.open(path);
     expect(store.sharedTasks.rights("phone").tasks).toBe(false);
@@ -257,6 +283,105 @@ describe("E2E-TASKS-LATE (#320)", () => {
     asked[1]?.();
     await soon(() => last("c2")?.why).toBe("not-allowed");
     expect(herd.tasks()).toEqual([]);
+  }, 60000);
+});
+
+// A mass delete always reaches the owner (ADR 0029).
+const asks = (expected: "allow" | "deny", command = "rm -rf ./*") => `turns:
+  - - request_permission:
+        toolCall: { id: t1, title: "Clean up", kind: execute, command: ${JSON.stringify(command)} }
+        expect: ${expected}
+    - end_turn: end_turn
+`;
+
+describe("E2E-TASKS-APPROVE (#320)", () => {
+  /** A task from the phone that waits for an approval. */
+  async function waiting(turns: string) {
+    const all = await setup(undefined, turns);
+    all.start("c1");
+    await all.soon(() => all.waits().length).toBe(1);
+    const [w] = all.waits();
+    if (w === undefined) throw new Error("nothing waits");
+    const task = all.last("c1")?.task;
+    const answer = (id: string, action: string, more: Record<string, unknown> = {}) =>
+      all.give({
+        id,
+        type: "approve",
+        task,
+        item: w.itemId,
+        shown: w.shown,
+        action,
+        ...more,
+      });
+    return { ...all, w, task, answer };
+  }
+
+  it.each(["allow", "deny", "skip"] as const)(
+    "%s from the phone reaches the agent once and closes the card",
+    async (action) => {
+      const { herd, store, waits, answer, last, soon, w, task } = await waiting(
+        asks(action === "allow" ? "allow" : "deny"),
+      );
+      answer("a", action);
+      answer("a", action);
+      answer("b", action === "allow" ? "deny" : "allow");
+      await soon(() => last("a")).toMatchObject({ state: "done", task });
+      await soon(() => last("b")?.why).toBe("closed");
+      await soon(waits).toEqual([]);
+      expect(store.auditRows("devices.approval").map((r) => r.data)).toEqual([
+        { device: "phone", itemId: w.itemId, action, result: "answered" },
+        expect.objectContaining({ result: "closed" }),
+      ]);
+      // The mock agent fails its turn when it gets another answer than its script expects.
+      await soon(() => herd.tasks()[0]?.stage).toBe("done");
+    },
+    60000,
+  );
+
+  it("does not count for another text, task or item, a wrong action or without the switch", async () => {
+    const { herd, store, answer, last, soon } = await waiting(asks("deny"));
+    answer("text", "allow", { shown: "0".repeat(64) });
+    answer("task", "allow", { task: "other" });
+    answer("item", "allow", { item: "other" });
+    answer("all", "allow-all");
+    await soon(() => last("item")?.why).toBe("closed");
+    expect(["text", "task", "all"].map((id) => last(id)?.why)).toEqual([
+      "changed",
+      "closed",
+      "bad-command",
+    ]);
+    // Turned off after the command came, before it ran.
+    herd.deviceCommands.connected();
+    answer("off", "allow");
+    store.sharedTasks.allowTasks("phone", false);
+    await soon(() => last("off")?.why).toBe("not-allowed");
+    expect(herd.tasks()[0]?.stage).toBe("needs-owner");
+  }, 60000);
+
+  it("an answer in the chat first, or no answer in time, leaves nothing to allow", async () => {
+    const first = await waiting(asks("deny"));
+    await first.channel.tap(first.w.itemId, "deny");
+    first.answer("a", "allow");
+    await first.soon(() => first.last("a")?.why).toBe("closed");
+
+    const late = await waiting(asks("deny"));
+    await late.clock.advance(HOUR);
+    late.answer("a", "allow");
+    await late.soon(() => late.last("a")?.why).toBe("closed");
+  }, 60000);
+
+  it("a text too long to send whole can be refused from the phone, not allowed", async () => {
+    const { herd, waits, answer, last, soon, w } = await waiting(
+      asks("deny", `rm -rf ./* ${"x".repeat(9_000)}`),
+    );
+    expect(w).toMatchObject({ where: "computer" });
+    expect(w.text).toHaveLength(8_000);
+    answer("a", "allow");
+    await soon(() => last("a")?.why).toBe("elsewhere");
+    expect(herd.tasks()[0]?.stage).toBe("needs-owner");
+    answer("b", "deny");
+    await soon(() => last("b")?.state).toBe("done");
+    await soon(waits).toEqual([]);
   }, 60000);
 });
 

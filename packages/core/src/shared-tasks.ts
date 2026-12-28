@@ -22,12 +22,8 @@ const TASKS_MAX = 50;
 const FOLDERS_MAX = 200;
 const REPORT_MAX = 4_000;
 const WORDS_MAX = 8_000;
-const WAIT_TEXT_MAX = 8_000;
 
-export interface SharedWait extends Omit<WaitingItem, "sessionId" | "where"> {
-  /** Where it must be allowed instead; `computer` when the text is too long to show whole. */
-  where?: "channel" | "computer";
-}
+export type SharedWait = Omit<WaitingItem, "sessionId">;
 
 /** Body of `task.state`. */
 export interface SharedTask {
@@ -291,13 +287,7 @@ export class SharedTasks {
       ...(f.ended
         ? { ended: { at: f.endedAt ?? task.updatedAt, why: clean(f.endedWhy ?? "") } }
         : {}),
-      waits: waits
-        .filter((w) => w.sessionId === task.id)
-        .map(({ sessionId: _, ...w }) =>
-          w.text.length <= WAIT_TEXT_MAX
-            ? w
-            : { ...w, text: clean(w.text, WAIT_TEXT_MAX), where: w.where ?? "computer" },
-        ),
+      waits: waits.filter((w) => w.sessionId === task.id).map(({ sessionId: _, ...w }) => w),
     };
   }
 

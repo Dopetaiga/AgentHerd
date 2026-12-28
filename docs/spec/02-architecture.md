@@ -335,8 +335,7 @@ know each other's name, system and presence, and a computer can tell the others 
   - Every text goes through the redaction helper. Conversations, diffs, terminal output and folder
     paths are not sent, except a path in the text of an approval.
 - `DeviceCommands` (`packages/core/src/device-commands.ts`) takes `task.command` from a device whose
-  switch is on: `start`, `prompt`, `stop`, `end`, `cancel` and `find`. Answers from a device to an
-  approval are not taken yet (issue #320).
+  switch is on: `start`, `prompt`, `stop`, `end`, `approve`, `cancel` and `find`.
   - A command is saved in the transaction that notes its message, then runs, one at a time. The same id
     again gets the saved `task.answer`. One that AgentHerd stopped in the middle of never runs again: it is `done`
     when its task exists, else `unsure`.
@@ -349,5 +348,11 @@ know each other's name, system and presence, and a computer can tell the others 
   - A command names a folder by an id this computer gave out, never by a path. The agent and model are
     chosen as `session_start` does. The task starts with no step allowed, and agents that need the
     owner's own message are refused (`only-here`).
+  - `approve` answers one approval: allow, deny or skip. It names the approval and the hash of the text
+    the owner saw. Nothing is decided when it was answered, ran out of time (`closed`) or reads
+    differently now (`changed`). An approval with a `where` can be refused from a device but not
+    allowed (`elsewhere`): one that needs the chat channel, or whose text was over 8,000 characters
+    and so was cut. The first answer counts, and the card closes everywhere. The audit log names the
+    device.
 - An owner can copy the home to another computer, but not run both: the second one with the same keys
   puts the first off the server, and the app says so.

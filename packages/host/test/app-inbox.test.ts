@@ -4,6 +4,61 @@ import type { Item, ItemView, Locale } from "@agentherd/protocol";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { PetFeed } from "../src/pet.ts";
 
+it("another device can refuse what only the chat may allow (E2E-TASKS-APPROVE)", async () => {
+  const store = Store.open(":memory:");
+  const clock = new FakeClock();
+  const inbox = new Inbox({
+    store,
+    clock,
+    binding: { channelId: "fake", ownerId: "owner", data: {} },
+    channel: new FakeChannel("owner"),
+  });
+  onTestFinished(() => store.close());
+  const item = (id: string): Item => ({
+    id,
+    sessionId: "t",
+    profileId: "mock",
+    cwd: "/work",
+    kind: "permission",
+    state: "open",
+    createdAt: clock.now().toISOString(),
+    title: id,
+    body: id,
+    risk: "medium",
+  });
+  const answers: string[] = [];
+  const target = {
+    answer: (action: string) => {
+      answers.push(action);
+      return true;
+    },
+  };
+
+  store.insertItem(item("app"));
+  await inbox.add(item("app"), target, "no rule matched", undefined, true);
+  const [app] = inbox.waiting();
+  if (app === undefined) throw new Error("nothing waits");
+  expect(app.where).toBe("channel");
+  expect(await inbox.answerWaiting(app, "allow")).toBe("elsewhere");
+  expect(answers).toEqual([]);
+  expect(await inbox.answerWaiting(app, "deny")).toBe("answered");
+  expect(answers).toEqual(["deny"]);
+
+  const result = inbox.approveExact(
+    item("exact"),
+    { text: "send it", source: ["send it"] },
+    clock.now().getTime() + 60_000,
+    new AbortController().signal,
+  );
+  await vi.waitFor(() => expect(inbox.waiting()).toHaveLength(1));
+  const [exact] = inbox.waiting();
+  if (exact === undefined) throw new Error("nothing waits");
+  expect(await inbox.answerWaiting(exact, "allow")).toBe("elsewhere");
+  expect(inbox.waiting()).toHaveLength(1);
+  expect(await inbox.answerWaiting(exact, "deny")).toBe("answered");
+  expect(await result).toBe("refused");
+});
+
 async function setup(locale: Locale = "en") {
   const secrets = { EXAMPLE_SECRET: "private-marker" };
   const store = Store.open(":memory:", { secrets });

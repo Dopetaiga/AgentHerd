@@ -973,6 +973,11 @@ export class Store {
         this.raw.exec("UPDATE device_rights SET tasks = 0");
         this.raw.prepare("UPDATE schema_version SET version = ?").run(29);
       }
+      if (version < 30) {
+        // The switch now also lets the device answer approvals: the owner decides again.
+        this.raw.exec("UPDATE device_rights SET tasks = 0");
+        this.raw.prepare("UPDATE schema_version SET version = ?").run(30);
+      }
     }
     return versionRow === undefined || Number(versionRow.version) < LATEST_SCHEMA_VERSION;
   }

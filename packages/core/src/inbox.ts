@@ -31,12 +31,14 @@ export const DEFAULT_REMIND_MINUTES = 30;
 export const DEFAULT_TIMEOUT_MINUTES = 60;
 /** Lines on a card with several approvals: the command is cut shorter there. */
 export const LINE_BODY_MAX_LINES = 6;
+/** A longer text is cut for another device, and can then be allowed only at this computer. */
+const WAITING_TEXT_MAX = 8_000;
 
 export type OwnerAnswer = "allow" | "deny";
 /** Assigned at the inbound boundary, not taken from the message. */
-export type OwnerInputSource = "channel" | "local";
+export type OwnerInputSource = "channel" | "local" | "device";
 /** What the owner can do with an item: answer it, or leave it ("先不管": not done). */
-type OwnerAction = OwnerAnswer | "skip";
+export type OwnerAction = OwnerAnswer | "skip";
 
 /** Footer actions of a card with several approvals. */
 export const ALLOW_ALL = "allow-all";
@@ -58,8 +60,8 @@ export interface WaitingItem {
   reason?: string;
   /** When it closes as not done, in ms. */
   until: number;
-  /** It can be allowed only in the owner's chat channel. */
-  where?: "channel";
+  /** The only place it can be allowed: the owner's chat channel, or this computer. */
+  where?: "channel" | "computer";
   /** Hash of what is shown: an answer to an older text does not count. */
   shown: string;
 }
@@ -203,7 +205,16 @@ function waitingItem(
   const shown = createHash("sha256")
     .update(JSON.stringify([title, text, item.risk, reason ?? "", where ?? ""]))
     .digest("hex");
-  return { itemId: item.id, sessionId: item.sessionId, risk: item.risk, ...view, shown };
+  return {
+    itemId: item.id,
+    sessionId: item.sessionId,
+    risk: item.risk,
+    ...view,
+    ...(text.length <= WAITING_TEXT_MAX
+      ? {}
+      : { text: `${text.slice(0, WAITING_TEXT_MAX - 1)}…`, where: where ?? "computer" }),
+    shown,
+  };
 }
 
 const RISK_ORDER = { low: 0, medium: 1, high: 2 } as const;
@@ -294,6 +305,29 @@ export class Inbox {
           waitingItem(item, { title: item.title, text, until: expiresAt, where: "channel" }),
         );
     return list;
+  }
+
+  /**
+   * The owner's answer from another device, to one item as `waiting()` gave it. What can be allowed
+   * only elsewhere can still be refused from there.
+   */
+  async answerWaiting(
+    { sessionId, itemId, shown }: Pick<WaitingItem, "sessionId" | "itemId" | "shown">,
+    action: OwnerAction,
+  ): Promise<"answered" | "closed" | "changed" | "elsewhere"> {
+    const now = this.waiting().find((w) => w.itemId === itemId && w.sessionId === sessionId);
+    if (now === undefined) return "closed";
+    if (now.shown !== shown) return "changed";
+    if (action === "allow" && now.where !== undefined) return "elsewhere";
+    const exact = this.exact.get(itemId);
+    if (exact !== undefined) {
+      const late = exact.expiresAt <= this.opts.clock.now().getTime();
+      exact.close(late ? "closed" : "refused");
+      return late ? "closed" : "answered";
+    }
+    const entry = this.shown(itemId);
+    if (entry === undefined) return "closed";
+    return (await this.decideMany([entry], action, "device")) === 1 ? "answered" : "closed";
   }
 
   /** Adds an item. `taskLabel` names the task on the card. */
@@ -647,11 +681,13 @@ export class Inbox {
     );
   }
 
+  /** Returns how many of them an agent still waited for. */
   private async decideMany(
     entries: Entry[],
     action: OwnerAction,
     source: OwnerInputSource,
-  ): Promise<void> {
+  ): Promise<number> {
+    let answered = 0;
     const { binding, store } = this.opts;
     const final =
       action === "allow"
@@ -668,22 +704,27 @@ export class Inbox {
         });
         continue;
       }
-      await this.close(entry, action === "allow" ? "allow" : "deny", final, {
+      const reached = await this.close(entry, action === "allow" ? "allow" : "deny", final, {
         source: "human",
         ownerId: binding.ownerId,
         ...(action === "skip" ? { skipped: true } : {}),
       });
+      if (reached) answered += 1;
     }
+    return answered;
   }
 
-  /** Answers the agent, records the decision, updates the card and shows the session's next item. */
+  /**
+   * Answers the agent, records the decision, updates the card and shows the session's next item.
+   * Returns false when the agent no longer waited.
+   */
   private async close(
     entry: Entry,
     answer: OwnerAnswer,
     final: string,
     by: { source: "human" | "timeout"; ownerId?: string; skipped?: boolean },
-  ): Promise<void> {
-    if (entry.closing) return;
+  ): Promise<boolean> {
+    if (entry.closing) return false;
     entry.closing = true;
     const { store, clock } = this.opts;
     const result = entry.target.answer(answer);
@@ -691,7 +732,7 @@ export class Inbox {
     if (!(typeof outcome === "boolean" ? outcome : outcome.answered)) {
       await this.finish(entry, "expired", this.texts.expired(this.texts.agentStoppedWaiting));
       await this.next(entry.item.sessionId);
-      return;
+      return false;
     }
     const decision: Decision = {
       itemId: entry.item.id,
@@ -719,6 +760,7 @@ export class Inbox {
       typeof outcome === "boolean" ? final : (outcome.final ?? final),
     );
     await this.next(entry.item.sessionId);
+    return true;
   }
 
   private async finish(entry: Entry, state: "decided" | "expired", final: string): Promise<void> {

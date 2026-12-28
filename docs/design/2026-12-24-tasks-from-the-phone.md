@@ -216,12 +216,10 @@ Rules of a task that came from a device:
   「全部同意」 and no answer by text from a device.
 - `shown` is a hash of what the phone displayed. When the item changed since, nothing is decided and
   the phone shows the new text.
-- An item with `channelApproval`, or an exact approval, has `where`: the phone says where to approve
-  it. The phone may deny or skip the first kind. #321 changes this later.
-- A mailbox script's approval also has `where`, and stays on the computer: spec 06 says its local card
-  cannot be approved remotely. `Inbox` cannot tell these cards from others today, so they get a mark
-  when they are made. Step 4 also says in spec 06 that other cards may be answered by an allowed
-  device.
+- An item with `channelApproval`, an exact approval or a text that had to be cut has `where`: the phone
+  says where to allow it. It may still be refused from the phone. #321 changes this later.
+- A mailbox script's approval stays on the computer. It does not go through `Inbox` and belongs to no
+  task, so no device hears of it.
 - The first valid answer counts. The others close, because `waits` no longer has the item.
 - The time limit is the computer's. No answer is still a no.
 - The decision keeps `source: "human"`. The audit log names the device.

@@ -40,6 +40,7 @@ States: `TODO`, `IN PROGRESS`, `DONE`, `BLOCKED: <reason>`, `REJECTED: <reason>`
 | [025](025-projects-have-ids.md) | Projects have ids, and each device keeps their folders | M3 | S | — | DONE |
 | [026](026-a-computer-tells-allowed-devices-about-its-tasks.md) | A computer tells the devices the owner allows about its tasks | M3 | M | 024, 025 | DONE |
 | [027](027-a-computer-takes-work-from-allowed-devices.md) | A computer takes work from the devices the owner allows | M3 | M | 026 | DONE |
+| [028](028-an-allowed-device-answers-approvals.md) | An allowed device answers the approvals of a computer's tasks | M3 | S | 027 | DONE |
 
 M3 is "a Herder on every device": the master document is
 [docs/design/2026-12-18-one-herder-many-devices-design.md](../docs/design/2026-12-18-one-herder-many-devices-design.md).

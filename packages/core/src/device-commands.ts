@@ -1,12 +1,14 @@
-// Work the owner gives this computer from another of their devices (design "Tasks from the phone" §2-§4,
-// ADR 0137). A command is saved in the transaction that notes its message and only then acted on. It
-// runs at most once, is checked again right before it runs, and always gets an answer.
+// Work the owner gives this computer from another of their devices, and their answers to approvals
+// (design "Tasks from the phone" §2-§4 and §6, ADR 0137). A command is saved in the transaction that
+// notes its message and only then acted on. It runs at most once, is checked again right before it
+// runs, and always gets an answer.
 
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import type { Timer } from "./clock.ts";
 import type { StoredCommand } from "./device-command-store.ts";
 import type { HerdContext } from "./herd-context.ts";
+import type { OwnerAction } from "./inbox.ts";
 import { requiresOwnerRequest } from "./owner-request.ts";
 import { composeTaskPrompt } from "./result-check.ts";
 import type { SendToDevice } from "./shared-tasks.ts";
@@ -48,6 +50,8 @@ export type DeviceCommand = Base &
       }
     | { type: "prompt"; task: string; words: string; replaces?: string }
     | { type: "stop" | "end"; task: string; turn: number }
+    /** `item` and `shown` as in the task's `waits`. */
+    | { type: "approve"; task: string; item: string; shown: string; action: OwnerAction }
     | { type: "cancel"; command: string }
     | { type: "find"; name: string }
   );
@@ -68,6 +72,12 @@ export type RefusedWhy =
   | "went-on"
   /** The agent runs on the owner's own account and starts only at this computer. */
   | "only-here"
+  /** The approval no longer waits: it was answered, ran out of time or its agent stopped. */
+  | "closed"
+  /** The approval is not what the owner saw. */
+  | "changed"
+  /** The approval can be allowed only where its `where` says. */
+  | "elsewhere"
   | "failed";
 
 /** Body of `task.answer`. */
@@ -349,6 +359,17 @@ export class DeviceCommands {
         else if (!f.ended) await runner.cancelTurn(command.task);
         break;
       }
+      case "approve": {
+        const { task, item, shown, action } = command;
+        deviceCommands.set(c, "running", { task });
+        const result = await ctx.inbox.answerWaiting(
+          { sessionId: task, itemId: item, shown },
+          action,
+        );
+        ctx.store.audit("devices.approval", { device: c.device, itemId: item, action, result });
+        if (result !== "answered") throw new Refused(result, task);
+        break;
+      }
       case "find": {
         const found: string[] = [];
         for (const path of help.find(command.name).slice(0, FOUND_MAX))
@@ -442,6 +463,14 @@ const SHAPES: Record<
   },
   stop: { must: ONE_TASK },
   end: { must: ONE_TASK },
+  approve: {
+    must: {
+      task: text(ID_MAX),
+      item: text(ID_MAX),
+      shown: text(ID_MAX),
+      action: (value) => value === "allow" || value === "deny" || value === "skip",
+    },
+  },
   cancel: { must: { command: text(ID_MAX) } },
   find: { must: { name: text(NAME_MAX) } },
 };

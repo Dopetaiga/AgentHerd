@@ -48,4 +48,4 @@ and where a task came from, in its state and in the app.
 ## Maintenance notes
 
 - Pull request #309 also adds a schema. The one merged later takes the next number.
-- `approve` is refused as `bad-command` until step 4.
+- `approve` came with [plan 028](028-an-allowed-device-answers-approvals.md).
