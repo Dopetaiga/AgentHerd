@@ -42,7 +42,10 @@ An ACP permission answer names an option and nothing more, so AgentHerd could no
 4. **An agent that reads no notes hears it after its turn**, as its next prompt, before the owner
    gets a report. It counts as one of the two times a result may go back (ADR 0136). When that is
    used up, or the task runs on the owner's own account and goes on only from their message
-   (ADR 0112), the card comes as before.
+   (ADR 0112), the card comes as before. This holds for the result of an approved push too
+   (clarified 2026-12-28): Codex reads no notes and cancels its turn on any refusal, so a task
+   whose push had gone out was shown as failed. Such a turn counts as finished, unless the owner
+   stopped it.
 5. **The Herder reads AgentHerd's records, not only the agent's words.** A result or notice carries
    the pushes AgentHerd made since the owner's last words to the task, and whether the task tried a
    push that is the owner's to make; without the second, the Herder had most of those tried again.

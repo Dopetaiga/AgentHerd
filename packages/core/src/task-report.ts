@@ -206,12 +206,12 @@ async function writeReport(
   toOwner: boolean,
 ): Promise<SendBack | undefined> {
   restage(ctx, f);
-  // A push that could not run, and an agent that was not told why during its turn (ADR 0139).
+  // An agent that was not told during its turn what became of its push (ADR 0139).
   const pushNote = f.pushNote;
   delete f.pushNote;
   if (pushNote !== undefined && f.finished && canSendBack(f)) {
     f.untold = [...(f.untold ?? []), reply];
-    return sendBack(ctx, f, { missing: ctx.texts.pushAgain, prompt: pushNote });
+    return sendBack(ctx, f, pushNote);
   }
   // The agent's own report of a turn that ended normally speaks first (ADR 0049).
   const own = ask !== null && f.report !== undefined && f.report.state !== "progress";

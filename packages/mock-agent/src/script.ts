@@ -44,7 +44,8 @@ export type Step =
       toolCall: ScriptToolCall;
       options: ScriptOption[];
       expect?: Expectation;
-      onReject: "end_turn" | "continue";
+      /** `cancel` ends the turn as cancelled, as Codex does. */
+      onReject: "end_turn" | "continue" | "cancel";
     }
   | { type: "sleep"; ms: number }
   /**
@@ -228,7 +229,7 @@ function step(v: unknown, where: string): Step {
         onReject:
           body.on_reject === undefined
             ? "end_turn"
-            : oneOf(body.on_reject, ["end_turn", "continue"], `${w}.on_reject`),
+            : oneOf(body.on_reject, ["end_turn", "continue", "cancel"], `${w}.on_reject`),
       };
       if (body.expect !== undefined) {
         s.expect = oneOf<Expectation>(body.expect, ["allow", "deny", "cancelled"], `${w}.expect`);

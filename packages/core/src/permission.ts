@@ -186,7 +186,7 @@ export async function onPermission(
     if (never !== undefined && following !== undefined && (reads || canSendBack(following))) {
       const note = ctx.texts.pushNotRun(never);
       if (request.respond({ kind: "deny", note })) {
-        if (!reads) following.pushNote = note;
+        if (!reads) following.pushNote = { prompt: note, missing: ctx.texts.pushAgain };
         store.audit("publish.held", { taskId: following.task.id, reason: never, asked: false });
       }
       store.updateItem(item.id, { state: "expired", decidedAt: now() });
@@ -254,7 +254,21 @@ export async function onPermission(
             return { answered: false };
           }
           // The task's own command never runs (ADR 0111); it learns what AgentHerd did instead.
-          const answered = respond("deny", pushNote(ctx.texts, published));
+          const note = pushNote(ctx.texts, published);
+          const answered = respond("deny", note);
+          // Kept for a push that went out even when the task cannot be told: Codex cancels its
+          // turn on any refusal, and that turn did not fail.
+          if (
+            answered &&
+            note !== undefined &&
+            following.connection?.takesNotes !== true &&
+            (published.kind === "pushed" || canSendBack(following))
+          ) {
+            following.pushNote = {
+              prompt: `${note}\n${ctx.texts.pushGoOn}`,
+              missing: ctx.texts.pushResult,
+            };
+          }
           if (published.kind === "pushed") {
             saveTask(ctx, following);
             store.audit("publish.pushed", {

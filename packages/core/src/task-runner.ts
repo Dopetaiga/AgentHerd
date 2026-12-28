@@ -884,6 +884,7 @@ export class TaskRunner {
     const f = this.ctx.following.get(taskId);
     if (f === undefined) throw new Error(`unknown task ${taskId}`);
     const next = this.ops.promptTask(taskId, text, images, from);
+    delete f.pushNote;
     if (f.busy && f.connection !== undefined && f.agentSessionId !== undefined) {
       await f.connection.cancel(f.agentSessionId);
     }
@@ -895,6 +896,8 @@ export class TaskRunner {
     const f = this.ctx.following.get(taskId);
     if (f === undefined || f.ended) throw new Error(`task ${taskId} is not open`);
     f.ownerAttempt?.abort();
+    // A stopped task must not go on by itself to hear about its push.
+    delete f.pushNote;
     if (f.busy && f.connection !== undefined && f.agentSessionId !== undefined) {
       await f.connection.cancel(f.agentSessionId);
     }
@@ -1508,6 +1511,7 @@ export class TaskRunner {
     delete f.report;
     delete f.reportAt;
     delete f.notified;
+    if (!wake) delete f.pushNote;
     f.acked = false;
     f.waking = wake;
     f.turnFrom = from;
@@ -1560,7 +1564,10 @@ export class TaskRunner {
         if (f.ownerAttempt === ownerAttempt) delete f.ownerAttempt;
       }
       ctx.watchdog.turnEnded(sessionId);
-      f.finished = stopReason === "end_turn";
+      // Codex cancels its turn when a command is refused. After AgentHerd's own refusal of a push
+      // that is no failure; the owner's stop has cleared the note (ADR 0139).
+      f.finished =
+        stopReason === "end_turn" || (stopReason === "cancelled" && f.pushNote !== undefined);
       f.turnsEnded = (f.turnsEnded ?? 0) + 1;
       flushReply(ctx, f);
       ctx.store.audit("turn.ended", { sessionId, stopReason });

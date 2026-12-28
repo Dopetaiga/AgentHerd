@@ -263,6 +263,10 @@ export interface CoreTexts {
   pushFailed(reason: "identity" | "git"): string;
   /** Board line while a task is asked to push the right way. */
   pushAgain: string;
+  /** Board line while a task is told what became of a push the owner allowed. */
+  pushResult: string;
+  /** Ends that message when it comes as a prompt: the refusal may have cut the turn off. */
+  pushGoOn: string;
   /** A card with several approvals. */
   manyWaiting(n: number): string;
   requestCount(n: number): string;
@@ -521,6 +525,8 @@ const zh: CoreTexts = {
   pushFailed: (reason) =>
     `（AgentHerd）负责人同意了，但推送失败：${reason === "identity" ? "仓库没有配置 Git 的 user.name 和 user.email" : "Git 出错，可能是配置或远端连接的问题"}。在回复里说明。`,
   pushAgain: "把推送单独写成一条命令",
+  pushResult: "按推送的结果收尾",
+  pushGoOn: "还有没做完的就接着做，然后汇报结果。",
   manyWaiting: (n) => `${n} 个请求等你批`,
   requestCount: (n) => `${n} 个请求`,
   localConfirmation: "这项操作需要额外确认，无法在这里批准。你可以拒绝或选择「先不管」。",
@@ -779,6 +785,8 @@ const en: CoreTexts = {
   pushFailed: (reason) =>
     `(AgentHerd) The owner allowed it, but the push failed: ${reason === "identity" ? "Git user.name and user.email are not set in the repository" : "a Git error, perhaps its configuration or the connection to the remote"}. Say so in your reply.`,
   pushAgain: "push with a command of its own",
+  pushResult: "finish up after the push",
+  pushGoOn: "If anything is left to do, go on with it; then report the result.",
   manyWaiting: (n) => `${n} requests waiting for you`,
   requestCount: (n) => `${n} requests`,
   localConfirmation:
