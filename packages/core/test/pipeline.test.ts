@@ -524,6 +524,18 @@ describe("app calls (docs/spec/09-agent-tools.md §3)", () => {
     });
   const none: AppHints = { readOnly: false, create: false, update: false, destructive: false };
 
+  it("asks about an extra guard on an app slug even if the owner allows the action", () => {
+    expect(
+      decide(app({ ...none, readOnly: true }, "GMAIL_FETCH_EMAILS"), {
+        mode: "auto",
+        rules: [],
+        home: HOME,
+        extraGuards: [{ id: "ask", reason: "Confirm the read", command: "GMAIL_FETCH_*" }],
+        actionChoices: () => ({ "app:GMAIL_FETCH_EMAILS": "allow" }),
+      }),
+    ).toMatchObject({ apply: false, decision: { action: "escalate", risk: "high" } });
+  });
+
   it.each(["observe", "assist", "auto"] as const)("a read-only tool runs in %s", (mode) => {
     const r = decide(app({ ...none, readOnly: true }, "GMAIL_FETCH_EMAILS"), {
       mode,

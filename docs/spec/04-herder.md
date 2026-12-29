@@ -790,6 +790,10 @@ actions of a call: an app tool is `app:<TOOL_SLUG>`, each lark-cli command is
 - A choice record that cannot be read asks; so does an unreadable command naming lark-cli when any
   飞书 action is set to 问我.
 
+If a `command` pattern in `extraGuards` matches an app tool name, Core asks the owner
+before running the tool, even when the owner chose 不问. An enforced deny still blocks
+the call (ADR 0041).
+
 Permission follows the work ([ADR 0064](../adr/0064-permission-follows-the-work-and-intake-starts-on-trial.md)):
 
 - **Checked against the owner's words.** `session_start` keeps a step in `allowed` only when the
