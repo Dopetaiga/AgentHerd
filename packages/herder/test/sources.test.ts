@@ -27,7 +27,11 @@ describe("the prompt asks for 出处 (ADR 0116)", () => {
     for (const locale of ["zh-CN", "en"] as const) {
       const prompt = systemPrompt(locale);
       expect(flat(prompt)).toContain("your first step is web_search");
-      expect(flat(prompt)).toContain("one page on one line, 「出处：<title> <link>」");
+      expect(flat(prompt)).toContain(
+        "one page on one line, in plain text, 「出处：page title link」",
+      );
+      // A placeholder in angle brackets came out as <title>...</title> HTML in real replies.
+      expect(prompt).not.toContain("<title>");
       expect(flat(prompt)).toContain("「出处：没查，凭我知道的」");
       expect(flat(prompt)).toContain("a result marked 汇总页 only when nothing else has it");
     }
@@ -189,6 +193,33 @@ describe("checking the 出处 of a reply (ADR 0116)", () => {
     ]) {
       expect(checkSources(text, seen())).toEqual({ text, dropped: [], unread: [] });
     }
+  });
+
+  it("writes source titles as plain text when the Herder copied an HTML tag", () => {
+    const tagged = [
+      "RSI 是递归自我改进",
+      "",
+      "出处：",
+      "- <title>When AI builds itself \\ Anthropic</title> https://www.anthropic.com/institute/recursive-self-improvement",
+      "- <TITLE>Blog</title> https://made.up/news",
+    ].join("\n");
+    expect(
+      checkSources(tagged, seen("https://www.anthropic.com/institute/recursive-self-improvement")),
+    ).toEqual({
+      text: [
+        "RSI 是递归自我改进",
+        "",
+        "出处：When AI builds itself \\ Anthropic https://www.anthropic.com/institute/recursive-self-improvement",
+      ].join("\n"),
+      dropped: ["https://made.up/news"],
+      unread: [],
+    });
+    expect(
+      checkSources(
+        "答\n\n出处：<title>字节跳动 - 维基百科</title> https://a.com/x",
+        seen("https://a.com/x"),
+      ).text,
+    ).toBe("答\n\n出处：字节跳动 - 维基百科 https://a.com/x");
   });
 
   it("checks a link on the 出处 line itself, and skips code", () => {
