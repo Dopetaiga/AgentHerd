@@ -119,6 +119,7 @@ function decideOne(ctx: HerdContext, base: Item, call: AppCall): PipelineResult 
     mode: ctx.mode(),
     rules: ctx.store.listRules(),
     home: ctx.opts.userHome,
+    ...(ctx.opts.extraGuards && { extraGuards: ctx.opts.extraGuards }),
     ...turnPermits(ctx, base.sessionId),
     actionChoices: () => readActionChoices(ctx.store),
   };
