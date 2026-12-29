@@ -166,6 +166,15 @@ On Windows, when OpenAI's Codex (ChatGPT) desktop app is installed (package fold
 `HKCU\...\AppModel\Repository\Packages\OpenAI.Codex_*`, `app\resources\codex.exe`, newest first),
 Codex runs with `CODEX_PATH` naming that CLI. An owner's own `CODEX_PATH` wins.
 
+The [one-run Actions read](09-agent-tools.md#3l-one-github-actions-run-on-githubcom) is
+available only for the [measured Windows x64 pair](https://github.com/zszz3/AgentHerd/issues/315#issuecomment-8140506417).
+For each launch, including a reopened task or fallback, the Host checks the actual Node
+entry script and native executable against the recorded SHA-256 digests for codex-acp
+2.5.0 and Codex 0.165.0. It pins the absolute executable in the launch environment and
+requires the initialized ACP name and version to match. A wrapper, unknown version,
+different binary or missing proof leaves this action unavailable. There is no version
+lookup on PATH. Existing agent launches can continue without this capability.
+
 A task runs with a model from the owner's list: the Herder picks it and the agent gets it through
 env (Pi, Codex; see [ADR 0025](../adr/0025-herder-picks-model-per-task.md)). When Codex does not
 start or its first turn breaks before acting, the task moves to Pi with the same model.

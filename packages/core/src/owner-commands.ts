@@ -81,6 +81,7 @@ export class OwnerCommands {
         return;
       }
       if (inbound.kind === "action") {
+        if (ctx.githubRuns.answer(inbound, source)) return;
         if (
           source === "channel" &&
           (this.asks.get(inbound.target)?.ref.channelId === "app" ||
