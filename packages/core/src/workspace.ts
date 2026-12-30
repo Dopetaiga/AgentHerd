@@ -12,6 +12,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   realpathSync,
   rmdirSync,
   rmSync,
@@ -176,6 +177,50 @@ function sameEntry(a: TreeEntry | undefined, b: TreeEntry | undefined): boolean 
   return a?.mode === b?.mode && a?.object === b?.object;
 }
 
+function ancestors(path: string): string[] {
+  const parts = path.split("/");
+  parts.pop();
+  return parts.map((_, i) => parts.slice(0, i + 1).join("/"));
+}
+
+export class WorkspacePathError extends Error {
+  constructor() {
+    super("Could not verify the files and folders in the conflict notice");
+  }
+}
+
+/** A choice for one file must not remove a new folder, even through Git checkout. */
+function canTakeTaskFiles(top: string, paths: string[], present: ReadonlySet<string>): boolean {
+  const removed = new Set(paths.filter((path) => !present.has(path)));
+  const folders = new Set([...removed].flatMap(ancestors));
+
+  // A folder can give way to a file only if the choice deletes all its contents, including
+  // files Git ignores. A folder with no listed children is never covered, even if empty.
+  function canReplaceFolder(dir: string): boolean {
+    if (!folders.has(dir)) return false;
+    return readdirSync(join(top, dir), { withFileTypes: true }).every((entry) => {
+      const child = `${dir}/${entry.name}`;
+      return entry.isDirectory() ? canReplaceFolder(child) : entry.isFile() && removed.has(child);
+    });
+  }
+
+  for (const path of paths) {
+    // Check from the top down. Never follow a directory link into another folder.
+    for (const part of [...ancestors(path), path]) {
+      const stat = lstatSync(join(top, part), { throwIfNoEntry: false });
+      if (!stat) break;
+      if (stat.isFile()) {
+        // To create a folder in place of a file, the same choice must delete that file.
+        if (part !== path && !removed.has(part)) return false;
+        break;
+      }
+      if (!stat.isDirectory()) return false;
+      if (part === path && (!present.has(path) || !canReplaceFolder(path))) return false;
+    }
+  }
+  return true;
+}
+
 /** Check for committed files that would occupy the same path as a task file or directory. */
 function pathConflict(
   committed: ReadonlyMap<string, TreeEntry>,
@@ -183,11 +228,6 @@ function pathConflict(
 ): string[] | undefined {
   const removed = new Set(changes.filter(({ deleted }) => deleted).map(({ path }) => path));
   const writes = new Set(changes.filter(({ deleted }) => !deleted).map(({ path }) => path));
-  const ancestors = (path: string) => {
-    const parts = path.split("/");
-    parts.pop();
-    return parts.map((_, i) => parts.slice(0, i + 1).join("/"));
-  };
   for (const path of writes) {
     const blocked = ancestors(path).find((parent) => committed.has(parent) && !removed.has(parent));
     if (blocked !== undefined) return [path, blocked];
@@ -830,13 +870,19 @@ export class Workspaces {
     return list;
   }
 
-  /** The ones of `paths` that exist in `commit`. */
+  /** Check the whole choice under the project lock before write removes the first file. */
   private async present(cwd: string, commit: string, paths: string[]): Promise<string[]> {
-    const out = await this.git(["ls-tree", "-r", "-z", "--name-only", commit, "--", ...paths], {
-      cwd,
-      env: { GIT_LITERAL_PATHSPECS: "1" },
-    });
-    return out.split("\0").filter((p) => p !== "");
+    try {
+      const out = await this.git(["ls-tree", "-r", "-z", "--name-only", commit, "--", ...paths], {
+        cwd,
+        env: { GIT_LITERAL_PATHSPECS: "1" },
+      });
+      const present = out.split("\0").filter(Boolean);
+      if (canTakeTaskFiles(cwd, paths, new Set(present))) return present;
+    } catch {
+      // Git and filesystem errors can include private paths. Report only the failed check.
+    }
+    throw new WorkspacePathError();
   }
 
   private async same(cwd: string, a: string, b: string, path: string): Promise<boolean> {

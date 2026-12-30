@@ -353,6 +353,11 @@ The `cwd` a task's agent gets ([ADR 0043](../adr/0043-tasks-work-on-hidden-copie
 - `agentherd run` runs in the given folder.
 - For a git project opened through a directory link or path alias, the copy uses the
   corresponding folder within the worktree, resolved from the project's physical path.
+- When the owner picks 「用任务的版本」, AgentHerd checks all listed paths before it writes
+  anything. A choice for one file cannot delete or replace a folder that now has that name.
+  To replace a folder with a file, the choice must list every file it removes. To replace a
+  file with a folder, it must list the file to remove. If AgentHerd cannot verify this, it
+  keeps the owner's files and the task's draft and tells the owner that nothing changed.
 - The copy keeps the owner's uncommitted work. AgentHerd applies the Git push policy to the
   task-copy session even if the command changes directories. The owner can approve AgentHerd
   publishing changes from inside the copy using a clean baseline. AgentHerd denies the original
