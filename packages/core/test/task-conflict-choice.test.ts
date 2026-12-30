@@ -73,6 +73,21 @@ describe("task conflict choices (#348)", () => {
     expect(refs()).toBe("");
   }, 60_000);
 
+  it("retires a child draft when the task writes a file in place of its folder", async () => {
+    for (const dir of [project, ws.cwd]) mkdirSync(join(dir, "docs"));
+    disagree("docs/guide.md", "one");
+    await spaces.afterTurn(ws, taskId);
+    expect(ws.conflicts).toEqual(["docs/guide.md"]);
+    rmSync(join(project, "docs"), { recursive: true });
+    await spaces.beforeTurn(ws, taskId);
+    rmSync(join(ws.cwd, "docs"), { recursive: true, force: true });
+    writeFileSync(join(ws.cwd, "docs"), "retry\n");
+    await spaces.afterTurn(ws, taskId);
+    expect(ws.conflicts).toBeUndefined();
+    expect(refs()).toBe("");
+    expect(read("docs")).toBe("retry\n");
+  }, 60_000);
+
   it("keeps a pre-upgrade draft across a reopen without giving its button new files", async () => {
     const from = git("rev-parse", "HEAD");
     writeFileSync(join(project, "a"), "owner\n");

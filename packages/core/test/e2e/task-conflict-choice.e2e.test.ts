@@ -169,6 +169,22 @@ describe("E2E-TASK-CONFLICT-CHOICE (#348)", () => {
     expect(read("README.md")).toBe("task two\n");
   }, 60_000);
 
+  it("retires a file choice after a retry inside its replacement folder", async () => {
+    const { taskId, turn } = await herd.startTask("mock", project, "Edit docs");
+    const first = await finishTurn(taskId, turn, "one", ["README.md", "README.md.bak"]);
+    const docs = join(project, "README.md");
+    rmSync(docs);
+    mkdirSync(docs);
+    writeFileSync(join(docs, "usage.md"), "owner\n");
+    const next = herd.promptTask(taskId, "Edit the new document");
+    await finishTurn(taskId, next, "two", ["guide.md"], ["README.md/usage.md"]);
+    expect(first.notice.view.text).toBe(T.workspaceConflict(["README.md.bak"]));
+    await take(first.target);
+    expect(read("README.md/usage.md")).toBe("retry\n");
+    expect(read("README.md.bak")).toBe("task one\n");
+    expect(taken()).toEqual([{ taskId, files: ["README.md.bak"] }]);
+  }, 60_000);
+
   it("shrinks a partial choice and consumes it once even if the message update fails", async () => {
     const { taskId, turn } = await herd.startTask("mock", project, "Edit docs");
     const first = await finishTurn(taskId, turn, "one", ["README.md", "guide.md", "notes.md"]);

@@ -76,6 +76,25 @@ export function insideTaskCopy(dir: string, ws: TaskWorkspace): boolean {
   }
 }
 
+/** A retry at docs/guide replaces a draft for docs or docs/guide, but leaves docs.txt alone. */
+function stillPendingAfter(changes: readonly Change[]) {
+  const files = new Set(changes.map((change) => change.path));
+  const folders = new Set<string>();
+  function* parents(path: string) {
+    for (let i = path.indexOf("/"); i !== -1; i = path.indexOf("/", i + 1)) {
+      yield path.slice(0, i);
+    }
+  }
+  for (const file of files) {
+    for (const parent of parents(file)) folders.add(parent);
+  }
+  return (path: string) => {
+    if (files.has(path) || folders.has(path)) return false;
+    for (const parent of parents(path)) if (files.has(parent)) return false;
+    return true;
+  };
+}
+
 function noteMoved(ws: TaskWorkspace, changes: readonly Change[]): void {
   if (changes.length === 0) return;
   ws.moved = [...new Set([...(ws.moved ?? []), ...changes.map((c) => c.path)])].sort();
@@ -384,10 +403,10 @@ export class Workspaces {
           await this.git(["update-ref", conflictRef(choiceId), copy], { cwd: top });
         }
         // A retry supersedes the older draft for just those files, even if it conflicts again.
-        const retried = new Set(ours.map((change) => change.path));
+        const stillPending = stillPendingAfter(ours);
         const choices: ConflictChoice[] = [];
         for (const choice of ws.conflictChoices ?? []) {
-          const files = choice.files.filter((path) => !retried.has(path));
+          const files = choice.files.filter(stillPending);
           if (files.length === choice.files.length) choices.push(choice);
           else if (files.length) choices.push({ ...choice, files });
         }
