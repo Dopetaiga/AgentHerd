@@ -25,6 +25,7 @@ import { WORKSPACE_TARGET } from "./task-runner.ts";
 import type { Task } from "./tasks.ts";
 import { taskTitle } from "./tasks.ts";
 import { WAIT_TARGET } from "./waiting.ts";
+import { WorkspacePathError } from "./workspace.ts";
 
 /** Longest owner message that goes in whole; the rest is saved as a file (ADR 0083). */
 export const OWNER_TEXT_MAX = 8000;
@@ -149,6 +150,14 @@ export class OwnerCommands {
       );
     } catch (error) {
       ctx.store.audit("inbound.error", { message: (error as Error).message });
+      if (error instanceof WorkspacePathError) {
+        await say(
+          ctx,
+          ctx.texts.workspaceSyncFailed(ctx.texts.workspacePathsChanged),
+          undefined,
+          "error",
+        );
+      }
     }
   }
 
