@@ -694,9 +694,13 @@ export class Workspaces {
     }
     const selected = choiceId ?? null;
     return this.locked(top, async () => {
-      await this.pinLegacyDraft(top, ws);
       const choices = ws.conflictChoices ?? [];
-      const choice = choices.find((c) => (selected === null ? c.legacy : c.id === selected));
+      // Reading an old draft does not move the task ref. Leave it untouched until the
+      // write succeeds, including when Git can no longer read the original snapshot.
+      const choice =
+        selected === null && !ws.conflictChoices && ws.conflictFrom && ws.conflicts
+          ? { from: ws.conflictFrom, files: ws.conflicts }
+          : choices.find((c) => (selected === null ? c.legacy : c.id === selected));
       if (!choice?.files.length) return [];
       const { files, from } = choice;
       const present = new Set(await this.present(top, from, files));

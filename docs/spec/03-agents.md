@@ -349,6 +349,7 @@ The `cwd` a task's agent gets ([ADR 0043](../adr/0043-tasks-work-on-hidden-copie
   gets a new button. Other files stay available across turns and restarts. A message
   loses its button when its list is empty. A stale tap writes nothing and reports no success.
   An older button with only a task id can take only that task's single pre-upgrade draft.
+  If the draft cannot be read, the choice stays pending and the project stays unchanged.
 - A task that goes on is told once which files in its copy others changed or deleted since its
   last turn, while it ran or while it was ended, and to read them again before it changes them.
   Without it an agent wrote a file from memory and undid the newer change
