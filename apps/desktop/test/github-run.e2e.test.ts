@@ -111,7 +111,7 @@ it("shows which request finished when Build A and Build B read the same run", as
   }
 });
 
-it("a real private window rejects scripted confirmation and clears the field at expiry", async () => {
+it("shows compatibility, rejects scripted consent and closes a retired review", async () => {
   const home = mkdtempSync(join(tmpdir(), "ah-run-window-"));
   let safeToRemove = true;
   try {
@@ -144,6 +144,9 @@ it("a real private window rejects scripted confirmation and clears the field at 
       ),
     ).toEqual({
       reference: true,
+      guidance: true,
+      direct: true,
+      retired: true,
       masked: true,
       exact: true,
       isolated: true,

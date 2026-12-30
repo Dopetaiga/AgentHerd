@@ -547,7 +547,8 @@ There is no automatic retry or raw upstream command interface. See [ADR 0124](..
 ## 3l. One GitHub Actions run on GitHub.com
 
 In the pet, open **卡片 → GitHub Actions · 本机项目设置**. Choose a local project and enter
-`owner/repository`. Clear the field to remove the mapping. A project first appears after a
+`owner/repository`. The window also checks the [selected Codex files](03-agents.md).
+Clear the field to remove the mapping. A project first appears after a
 task uses its folder. Folders with the same project id share this mapping on this computer.
 A scratch task, unresolved folder or ambiguous mapping cannot authorize a read.
 
@@ -565,6 +566,10 @@ explicitly confirms. See [approval sources](05-channels.md#approval-sources). On
 can send only one GET to
 `https://api.github.com/repos/{owner}/{repository}/actions/runs/{run_id}`.
 There are no redirects, retries, polling, log reads or follow-up requests.
+
+The Host needs direct HTTPS access to `api.github.com`. This read does not use the
+system proxy. Both local windows warn that a proxy-only network can leave the result
+unknown. An `UNSURE` notice reminds the owner to check GitHub and explains this limit.
 
 Only a recognized `status` and `conclusion` (possibly null) return, for example
 `{"status":"in_progress","conclusion":null}`. Failures return fixed codes

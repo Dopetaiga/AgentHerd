@@ -194,7 +194,9 @@ export class GitHubRuns {
           ? "Review cancelled. Nothing was sent to GitHub."
           : "审核已取消，未向 GitHub 发送请求。";
       case "unsure":
-        return en ? "The result is unknown. Check GitHub." : "请求结果不确定，请查看 GitHub。";
+        return en
+          ? "The result is unknown. Check GitHub. This read requires direct access and does not use the system proxy."
+          : "请求结果不确定，请查看 GitHub。此次读取需要直连，不使用系统代理。";
       case "rejected":
         return en ? "GitHub rejected the read." : "GitHub 拒绝了本次读取。";
       case "confirmed":

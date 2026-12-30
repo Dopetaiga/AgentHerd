@@ -1448,7 +1448,9 @@ export class Host implements HostApi {
         return;
       }
       this.herd = herd;
-      this.opts.runDesktop?.use(herd.store);
+      this.opts.runDesktop?.use(herd.store, () =>
+        this.herdProfiles().find((p) => p.id === "codex"),
+      );
       this.petChannel = channel;
       this.writeWaitingProfile();
       this.startMemoryWorker(herd);

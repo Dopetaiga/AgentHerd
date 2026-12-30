@@ -175,7 +175,8 @@ To run a subset locally, pass a directory or file to `pnpm test`, such as
 | E2E-ACTIONS-OWNER | Start the Host with default, guarded and denied app reads. A configured guard asks despite an allow choice. Explicit deny wins. Race a refusal with confirmation in both orders. Hold an unrelated echo while the pet or bound chat answers. An ordinary allow invalidates combined consent. Require the exact bound card where configured. | M4 | `packages/host/test/github-runs.e2e.test.ts`, `packages/host/test/config.test.ts` |
 | E2E-ACTIONS-CARDS | Hold the read open. On confirmation Feishu replaces the local review prompt before the result arrives. Rebind during send, edit or read. No old prompt or result reaches the new bot. A failed edit leaves no local controls. The next Herder reply retains the owner's echo. | M4 | `packages/host/test/github-runs.e2e.test.ts` |
 | E2E-ACTIONS-REFERENCE | Finish two reads in reverse order. Repeat with two tasks reading the same run at the same time. Match each visible reference across the approval, private window, pet and Feishu results. | M4 | `apps/desktop/test/github-run.e2e.test.ts`, `packages/host/test/github-runs.e2e.test.ts` |
-| E2E-ACTIONS-CANCEL | Cancel by typed id on the original socket, disconnect, end a turn, change policy or binding, close the window or lose the port. Expire while queued or silently waiting. A late submission sends nothing. A rejected or lost reply after dispatch stays rejected or unsure without replay, including across restart. | M4 | `packages/host/test/mcp-socket.test.ts`, `packages/host/test/github-runs.e2e.test.ts` |
+| E2E-ACTIONS-SETTINGS | Explain a CLI mismatch, the tested pair and the process-local selection path. Warn about direct access in settings and before consent. A matching ACP identity alone cannot enable a read. | M4 | `apps/desktop/test/github-run.e2e.test.ts`, `packages/host/test/github-run-reader.test.ts`, `packages/host/test/github-runs.e2e.test.ts` |
+| E2E-ACTIONS-CANCEL | Cancel by typed id on the original socket. Retire the pending card and open window before any late submission. Disconnect, end a turn, change policy or binding, close the window or lose the port. Expire while queued or silently waiting. A late submission sends nothing. A rejected or lost reply after dispatch stays rejected or unsure without replay, including across restart. | M4 | `apps/desktop/test/github-run.e2e.test.ts`, `packages/host/test/mcp-socket.test.ts`, `packages/host/test/github-runs.e2e.test.ts` |
 | E2E-ACTIONS-OUTPUT | Refuse redirects, split echoes, oversized bodies and unknown fields. No private material in channel history, task transcript, database, change log or paired device queue. A phone with the public item id cannot answer. | M4 | `packages/host/test/github-run-reader.test.ts`, `packages/host/test/github-runs.e2e.test.ts` |
 
 The [private window test](../../apps/desktop/test/github-run.e2e.test.ts) runs Electron with a
@@ -186,6 +187,9 @@ scripted click, clearing at expiry and cancellation on close.
 
 Use the [measured pair](https://github.com/zszz3/AgentHerd/issues/315#issuecomment-8140506417)
 with a private temporary home, loopback model stub, real relay and a counting HTTPS double.
+First let Windows discovery select a different CLI fixture. Inspect the mismatch in
+settings without starting that binary. Restart with [`CODEX_PATH`](03-agents.md) set
+for this process and check the match in settings and the actual launch.
 Set a synthetic project in the pet and check the literal URL, masked input and countdown.
 Generate a harmless marker in memory before the call. Check that the detector sees it
 across a chunk boundary. Fill the field. Entering it alone must send nothing. Confirm

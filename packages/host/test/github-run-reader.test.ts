@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
-import { validRepository } from "@agentherd/core";
-import { afterEach, expect, it, vi } from "vitest";
-import { prepareCodex } from "../src/github-run-client.ts";
+import { Store, validRepository } from "@agentherd/core";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { checkCodex } from "../src/github-run-client.ts";
+import { GitHubRunDesktop } from "../src/github-run-desktop.ts";
 import { readGitHubRun } from "../src/github-run-reader.ts";
+import { PrivatePort } from "./github-run-fixture.ts";
 
 const url = "https://api.github.com/repos/example/paint/actions/runs/1";
 let calls = 0;
@@ -151,7 +153,40 @@ it("does not trust a profile name, shell wrapper, path search or an arbitrary sc
     [process.execPath, import.meta.filename, "--extra"],
   ]) {
     expect(
-      await prepareCodex({ id: "codex", name: "codex", command, env: {}, exporter: null }),
-    ).toBeUndefined();
+      (await checkCodex({ id: "codex", name: "codex", command, env: {}, exporter: null })).status,
+    ).not.toBe("matched");
   }
+});
+
+it("refuses a matching ACP identity without a verified launch", async () => {
+  const store = Store.open(":memory:");
+  onTestFinished(() => store.close());
+  const desktop = new GitHubRunDesktop();
+  const port = new PrivatePort();
+  desktop.attach(port);
+  const profile = {
+    id: "codex",
+    name: "Codex",
+    command: [process.execPath, import.meta.filename],
+    env: {},
+    exporter: null,
+  };
+  desktop.use(store, () => profile);
+  expect(desktop.available()).toBe(true);
+  const launch = await desktop.prepare(profile);
+  expect(launch).toBe(profile);
+  expect(desktop.verified(launch, "@agentclientprotocol/codex-acp", "2.5.0")).toBe(false);
+});
+
+it("drops a settings check when the Host changes stores", async () => {
+  const store = Store.open(":memory:");
+  onTestFinished(() => store.close());
+  const desktop = new GitHubRunDesktop();
+  const port = new PrivatePort();
+  desktop.attach(port);
+  desktop.use(store);
+  port.send({ kind: "settings" });
+  desktop.use(undefined);
+  await Promise.resolve();
+  expect(port.document).toBeUndefined();
 });

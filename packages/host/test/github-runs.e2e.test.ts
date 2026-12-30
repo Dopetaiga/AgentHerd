@@ -242,6 +242,7 @@ it("local run outcomes replace instructions and stay with their run when replies
   const cards = feed.localRunCards().map((c) => JSON.stringify(c.view));
   expect(cards).toHaveLength(2);
   expect(cards.find((c) => c.includes("#33"))).toContain("unknown");
+  expect(cards.find((c) => c.includes("#33"))).toContain("does not use the system proxy");
   expect(cards.find((c) => c.includes("#44"))).toContain("rejected");
   expect(cards.join("")).not.toContain("Continue");
 });
@@ -301,6 +302,13 @@ it.each(["default", "guard", "deny"])(
       await server.close();
     });
     await host.reconnect();
+    port.send({ kind: "settings" });
+    await expect
+      .poll(() => port.document)
+      .toMatchObject({
+        support: process.platform === "win32" && process.arch === "x64" ? "command" : "platform",
+      });
+    port.send({ ...port.document, kind: "cancel" });
     const { herd } = host as unknown as { herd: Herd };
     const folder = await herd.store.projects.use(dir, new Date().toISOString());
     herd.store.setState(RUN_MAPPING + folder.projectId, {
@@ -535,6 +543,26 @@ it("only the original bound card approves a channel-only read, never its credent
   port.submit(ticket);
   await result;
   expect(urls).toHaveLength(1);
+});
+
+it("retires the pending card and open review immediately on matching MCP cancellation", async () => {
+  const { request, feed, port, card, urls, rpc } = await setup({ guard: true, pet: "bound" });
+  const result = request(17);
+  const id = await card();
+  const ticket = port.open();
+  const pending = () => feed.pending().some((p) => p.target === id);
+  expect(pending()).toBe(true);
+  void rpc({ method: "notifications/cancelled", params: { requestId: "17" } });
+  expect(port.pending).toBe(ticket.id);
+  expect(port.document).toBe(ticket);
+  void rpc({ method: "notifications/cancelled", params: { requestId: 17 } });
+  // Check before a late submit, a timer or the end of the turn can clean up the review.
+  expect(port.pending).toBeUndefined();
+  expect(port.document).toBeUndefined();
+  expect(pending()).toBe(false);
+  port.submit(ticket);
+  expect(JSON.stringify(await result)).toContain("NOT_SENT");
+  expect(urls).toHaveLength(0);
 });
 
 it.each([

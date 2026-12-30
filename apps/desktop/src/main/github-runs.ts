@@ -98,7 +98,7 @@ export class DesktopRuns {
     const reviewing = "preview" in doc;
     const win = new BrowserWindow({
       width: 560,
-      height: 590,
+      height: reviewing ? 590 : 640,
       minWidth: 500,
       minHeight: 500,
       show: false,
@@ -183,7 +183,7 @@ export class DesktopRuns {
       win.show();
       frame.send(
         "github-run:display",
-        reviewing ? { preview: doc.preview } : { projects: doc.projects },
+        reviewing ? { preview: doc.preview } : { projects: doc.projects, support: doc.support },
       );
     });
     void win.loadURL(page).catch(invalidate);

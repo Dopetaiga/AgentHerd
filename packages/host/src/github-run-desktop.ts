@@ -10,12 +10,14 @@ import {
 } from "@agentherd/core";
 import type { AgentProfile } from "@agentherd/protocol";
 import { redact } from "@agentherd/rules";
-import { prepareCodex } from "./github-run-client.ts";
+import { checkCodex } from "./github-run-client.ts";
 import { readGitHubRun } from "./github-run-reader.ts";
 
 export type Ticket = { id: string; generation: number; nonce: string };
 export type ProjectChoice = { id: string; name: string; repository: string; channelOnly: boolean };
-export type ReviewDocument = Ticket & ({ preview: RunPreview } | { projects: ProjectChoice[] });
+export type CodexSupport = Awaited<ReturnType<typeof checkCodex>>["status"];
+export type ReviewDocument = Ticket &
+  ({ preview: RunPreview } | { projects: ProjectChoice[]; support: CodexSupport });
 export interface RunPort {
   postMessage(message: unknown): void;
   on(type: "message", listener: (e: { data: unknown }) => void): void;
@@ -31,8 +33,9 @@ export class GitHubRunDesktop implements RunDesktop {
   private readonly read: typeof readGitHubRun;
   private port?: RunPort;
   private store?: Store;
+  private codex: (() => AgentProfile | undefined) | undefined;
   private current?: { ticket: Ticket; review: RunReview };
-  private settings?: Ticket;
+  private settings?: Ticket & { support?: CodexSupport };
   private generation = 0;
 
   constructor(read: typeof readGitHubRun = readGitHubRun) {
@@ -40,10 +43,10 @@ export class GitHubRunDesktop implements RunDesktop {
   }
 
   async prepare(profile: AgentProfile): Promise<AgentProfile> {
-    const pinned = await prepareCodex(profile);
-    if (!pinned) return profile;
-    this.launches.add(pinned);
-    return pinned;
+    const check = await checkCodex(profile);
+    if (check.status !== "matched") return profile;
+    this.launches.add(check.profile);
+    return check.profile;
   }
 
   verified(profile: AgentProfile, name: string, version: string | undefined): boolean {
@@ -59,11 +62,12 @@ export class GitHubRunDesktop implements RunDesktop {
     return !!this.port && !!this.store;
   }
 
-  use(store: Store | undefined): void {
+  use(store: Store | undefined, codex?: () => AgentProfile | undefined): void {
     if (this.store && this.store !== store) this.onDisconnect?.();
     this.current?.review.cancel();
     if (this.settings) this.send({ kind: "retire", id: this.settings.id });
     delete this.settings;
+    this.codex = codex;
     if (store) this.store = store;
     else delete this.store;
   }
@@ -128,6 +132,26 @@ export class GitHubRunDesktop implements RunDesktop {
     this.send({ kind: "available", id: ticket.id });
   }
 
+  private async openSettings(store: Store): Promise<void> {
+    // Coalesce clicks during the file check. A second click then focuses the open window.
+    if (this.settings && !this.settings.support) return;
+    this.settings ??= this.ticket();
+    const ticket = this.settings;
+    const support = ticket.support ?? (await checkCodex(this.codex?.())).status;
+    if (this.settings !== ticket) return;
+    this.settings.support = support;
+    const projects = store.projects.projects().map(({ id, name }) => {
+      const saved = store.getState<RunMapping>(RUN_MAPPING + id);
+      return {
+        id,
+        name: redact(name),
+        repository: validRepository(saved?.repository) ? saved.repository : "",
+        channelOnly: saved?.channelOnly === true,
+      };
+    });
+    this.send({ kind: "document", document: { ...ticket, projects, support } });
+  }
+
   private receive(input: unknown): void {
     if (!input || typeof input !== "object" || !this.store) return;
     const data = input as Record<string, unknown>;
@@ -135,18 +159,10 @@ export class GitHubRunDesktop implements RunDesktop {
       ticket.id === data.id && ticket.generation === data.generation && ticket.nonce === data.nonce;
     const store = this.store;
     if (data.kind === "settings") {
-      const ticket = this.settings ?? this.ticket();
-      this.settings = ticket;
-      const projects = store.projects.projects().map(({ id, name }) => {
-        const saved = store.getState<RunMapping>(RUN_MAPPING + id);
-        return {
-          id,
-          name: redact(name),
-          repository: validRepository(saved?.repository) ? saved.repository : "",
-          channelOnly: saved?.channelOnly === true,
-        };
+      const port = this.port;
+      void this.openSettings(store).catch(() => {
+        if (port && this.store === store) this.disconnect(port);
       });
-      this.send({ kind: "document", document: { ...ticket, projects } });
       return;
     }
     if (this.settings && matches(this.settings)) {

@@ -1,6 +1,23 @@
 // The page has no bridge or remote content. No value leaves on Enter, close or navigation.
 import { ipcRenderer } from "electron";
-import type { ReviewDocument } from "../../../../packages/host/src/github-run-desktop.ts";
+import type {
+  CodexSupport,
+  ReviewDocument,
+} from "../../../../packages/host/src/github-run-desktop.ts";
+
+const network = "请求不使用系统代理。无法直连 GitHub 时，结果可能不确定。";
+const compatibility: Record<CodexSupport, string> = {
+  matched: "文件指纹匹配。任务启动时还会核验 Codex 和 ACP 身份。",
+  platform: "此平台暂不支持读取。",
+  unavailable: "读取不可用。请先在「Agent」页检查 Codex 是否可用。",
+  command: "读取不可用。请使用 codex-acp 的原始 Node 入口文件。",
+  environment: "读取不可用。请检查 CODEX_PATH 的大小写、NODE_OPTIONS 和 Codex 工具配置。",
+  bridgeUnreadable: "读取不可用。无法读取 codex-acp 入口文件。",
+  bridgeMismatch: "当前 codex-acp 版本不受支持，文件指纹不匹配。",
+  cliPath: "读取不可用。CODEX_PATH 必须是绝对路径。",
+  cliUnreadable: "读取不可用。无法读取当前选择的 Codex CLI。",
+  cliMismatch: "当前 Codex CLI 版本不受支持，文件指纹不匹配。",
+};
 
 ipcRenderer.once("github-run:display", (_event, doc: ReviewDocument) => {
   const main = document.querySelector("main");
@@ -28,6 +45,7 @@ ipcRenderer.once("github-run:display", (_event, doc: ReviewDocument) => {
     add("p", `Codex · ${project}`);
     add("code", `GET ${url}`);
     add("small", "仅向上方地址发送一次请求。Codex 只会收到运行状态和结论。");
+    add("small", network);
     const label = add("label", "GitHub 细粒度访问令牌");
     const field = add("input", "");
     label.htmlFor = field.id = "credential";
@@ -66,7 +84,14 @@ ipcRenderer.once("github-run:display", (_event, doc: ReviewDocument) => {
     field.focus();
   } else {
     add("h1", "本机项目设置");
-    add("small", "只允许读取 GitHub.com 的工作流状态。清空仓库名可移除映射。");
+    add("p", compatibility[doc.support]);
+    add("small", "仅支持 Windows x64 上的 Codex CLI 0.165.0 和 codex-acp 2.5.0。");
+    if (doc.support.startsWith("cli"))
+      add(
+        "small",
+        "默认优先使用桌面版自带的 CLI。请完全退出 AgentHerd，在新终端将 CODEX_PATH 设为 0.165.0 的 codex.exe 绝对路径，再从该终端启动 AgentHerd 并新建任务。",
+      );
+    add("small", network);
     const label = add("label", "本机项目");
     const select = add("select", "");
     label.htmlFor = select.id = "project";
@@ -78,6 +103,7 @@ ipcRenderer.once("github-run:display", (_event, doc: ReviewDocument) => {
     repoLabel.htmlFor = repo.id = "repository";
     repo.placeholder = "owner/repository";
     repo.autocomplete = "off";
+    add("small", "仅读取工作流运行状态。清空仓库名可移除映射。");
     const only = add("input", "");
     only.type = "checkbox";
     const onlyLabel = add("label", "必须先在绑定的飞书卡片上批准读取");

@@ -15,34 +15,58 @@ async function digest(file: string) {
   return hash.digest("hex");
 }
 
-/** Pin the verified native binary in the exact profile passed to startAgent. */
-export async function prepareCodex(profile: AgentProfile): Promise<AgentProfile | undefined> {
-  if (process.platform !== "win32" || process.arch !== "x64" || profile.id !== "codex") return;
+type CodexCheck =
+  | { status: "matched"; profile: AgentProfile }
+  | {
+      status:
+        | "platform"
+        | "unavailable"
+        | "command"
+        | "environment"
+        | "bridgeUnreadable"
+        | "bridgeMismatch"
+        | "cliPath"
+        | "cliUnreadable"
+        | "cliMismatch";
+    };
+
+/** Settings may show the status. Only a fresh check at launch can pin a profile. */
+export async function checkCodex(profile: AgentProfile | undefined): Promise<CodexCheck> {
+  if (process.platform !== "win32" || process.arch !== "x64") return { status: "platform" };
+  if (profile?.id !== "codex") return { status: "unavailable" };
   const [node, entry] = profile.command;
   if (node !== process.execPath || !entry || !isAbsolute(entry) || profile.command.length !== 2)
-    return;
+    return { status: "command" };
   const env = { ...process.env, ...profile.env };
-  if (Object.keys(env).some((k) => k.toUpperCase() === "CODEX_PATH" && k !== "CODEX_PATH")) return;
   if (
+    Object.keys(env).some((k) => k.toUpperCase() === "CODEX_PATH" && k !== "CODEX_PATH") ||
     env.NODE_OPTIONS ||
     env.CODEX_CONFIG?.includes("tool_timeout") ||
     env.CODEX_CONFIG?.includes("mcp_servers")
   )
-    return;
+    return { status: "environment" };
+  let bridge: string;
   try {
-    const bridge = await realpath(entry);
-    if ((await digest(bridge)) !== BRIDGE) return;
-    const cli =
-      env.CODEX_PATH ??
-      resolve(
-        bridge,
-        "../../../../@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe",
-      );
-    if (!isAbsolute(cli)) return;
-    const native = await realpath(cli);
-    if ((await digest(native)) !== CODEX) return;
-    return { ...profile, command: [node, bridge], env: { ...profile.env, CODEX_PATH: native } };
+    bridge = await realpath(entry);
+    if ((await digest(bridge)) !== BRIDGE) return { status: "bridgeMismatch" };
   } catch {
-    return;
+    return { status: "bridgeUnreadable" };
+  }
+  const cli =
+    env.CODEX_PATH ??
+    resolve(
+      bridge,
+      "../../../../@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe",
+    );
+  if (!isAbsolute(cli)) return { status: "cliPath" };
+  try {
+    const native = await realpath(cli);
+    if ((await digest(native)) !== CODEX) return { status: "cliMismatch" };
+    return {
+      status: "matched",
+      profile: { ...profile, command: [node, bridge], env: { ...profile.env, CODEX_PATH: native } },
+    };
+  } catch {
+    return { status: "cliUnreadable" };
   }
 }

@@ -37,7 +37,7 @@ export class PrivatePort extends EventEmitter {
   }
   postMessage(data: { kind: string; id?: string; document?: ReviewDocument }) {
     if (data.kind === "available") this.pending = data.id;
-    if (data.kind === "retire") {
+    if (data.kind === "retire" && data.id === this.pending) {
       this.pending = undefined;
       this.document = undefined;
     }
@@ -143,6 +143,7 @@ export async function setup(
   });
   await herd.start();
   port.send({ kind: "settings" });
+  await expect.poll(() => port.document).toBeDefined();
   const key = RUN_MAPPING + project.projectId;
   port.send({
     ...port.document,
