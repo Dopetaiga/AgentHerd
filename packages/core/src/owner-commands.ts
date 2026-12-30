@@ -101,7 +101,12 @@ export class OwnerCommands {
           return await ctx.waits().answer(inbound.target, inbound.action, source);
         }
         if (inbound.target.startsWith(WORKSPACE_TARGET)) {
-          return await this.tasks.takeTaskVersion(inbound.target.slice(WORKSPACE_TARGET.length));
+          if (inbound.action !== "take-task") return;
+          const [taskId, choiceId, extra] = inbound.target
+            .slice(WORKSPACE_TARGET.length)
+            .split(":");
+          if (!taskId || choiceId === "" || extra !== undefined) return;
+          return await this.tasks.takeTaskVersion(taskId, choiceId ?? null);
         }
         if (inbound.action === "relay") return await this.relay.start(inbound.target);
         if (inbound.action === "end-relay") return await this.relay.end("ended by you");
