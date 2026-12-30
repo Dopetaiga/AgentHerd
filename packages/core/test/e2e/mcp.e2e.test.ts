@@ -8,7 +8,9 @@ import { fileURLToPath } from "node:url";
 import type { StdioMcpServer } from "@agentherd/acp-client";
 import { FakeChannel, type SentMessage } from "@agentherd/channel-fake";
 import type { AgentProfile, ItemView, Mode } from "@agentherd/protocol";
+import type { ExtraGuard } from "@agentherd/rules";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { writeActionChoice } from "../../src/action-choices.ts";
 import { Herd } from "../../src/herd.ts";
 import { type AppToolInfo, type AppTools, UnknownTokenError } from "../../src/mcp-gateway.ts";
 import { Store } from "../../src/store.ts";
@@ -47,6 +49,7 @@ async function setup(
   apps?: AppTools,
   mode: Mode = "assist",
   onRegister?: (herd: Herd, token: string) => void,
+  extraGuards?: ExtraGuard[],
 ) {
   const tokens: string[] = [];
   const channel = new FakeChannel("owner");
@@ -56,6 +59,7 @@ async function setup(
     channel,
     binding: { channelId: "fake", ownerId: "owner", data: {} },
     mode,
+    ...(extraGuards && { extraGuards }),
     ...(apps === undefined ? {} : { apps: () => apps }),
     locale: "en",
     profiles: [p],
@@ -271,6 +275,34 @@ describe("E2E-MCP-APPS", () => {
     expect(herd.tasks().find((t) => t.id === taskId)?.automaticDecisions).toContain(
       "Ran on its own: Gmail: Fetch emails, Gmail: Create draft",
     );
+  });
+
+  it("checks the guard and enforces a deny on an app read (E2E-APP-EXTRA-GUARD)", async () => {
+    const ran: string[] = [];
+    const slug = "GMAIL_FETCH_EMAILS";
+    const { herd, tokens, channel } = await setup(profile(SLOW), fakeApps(ran), "auto", undefined, [
+      { id: "mail", command: "GMAIL_FETCH_*", reason: "Confirm the read" },
+    ]);
+    writeActionChoice(herd.store, `app:${slug}`, "allow");
+    const token = await startPluginTask(herd, tokens);
+
+    const pending = herd.mcp(token, run(slug));
+    const item = await pendingAppItem(channel, pending);
+    expect(item.reason).toBe("guard list: Confirm the read");
+    expect(ran).toEqual([]);
+    await channel.tap(item.itemId, "allow");
+    expect((await pending)?.result).toMatchObject({ content: [{ text: "ok" }] });
+    expect(ran).toEqual([slug]);
+
+    addAppRule(herd, "deny", slug);
+    const denied = await herd.mcp(token, { ...run(slug), id: 8 });
+    expect(denied?.result).toMatchObject({ isError: true });
+    expect(channel.ofKind("item")).toHaveLength(1);
+    expect(ran).toEqual([slug]);
+    expect(herd.store.auditRows("app.call")).toMatchObject([
+      { data: { action: "owner" } },
+      { data: { action: "deny" } },
+    ]);
   });
 
   it("sending mail leaves the Mac: it waits for the owner (ADR 0056)", async () => {

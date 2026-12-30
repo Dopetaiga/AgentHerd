@@ -199,23 +199,30 @@ function decideUnsafe(
   if (item.kind !== "permission") {
     return { decision: escalate(item, "medium", "not a permission request"), apply: false };
   }
-  if (item.toolCall !== undefined && item.toolCall.kind !== "app") {
+  let appGuard: string | undefined;
+  if (item.toolCall !== undefined) {
     const where = { cwd: item.cwd, home: ctx.home };
     // A mass delete always goes to the owner, in every mode, whatever the rules say.
-    const mass = massDeleteCheck(item.toolCall, where);
-    if (mass.hit) {
+    const mass = item.toolCall.kind === "app" ? undefined : massDeleteCheck(item.toolCall, where);
+    if (mass?.hit) {
       return { decision: escalate(item, "high", `mass delete: ${mass.reason}`), apply: false };
     }
     // Entries the owner added to the guard list in config.json also always ask.
     if ((ctx.extraGuards?.length ?? 0) > 0) {
       const extra = guardCheck(item.toolCall, where, ctx.extraGuards);
       if (extra.hit && ctx.extraGuards?.some((g) => g.id === extra.id)) {
-        return { decision: escalate(item, "high", `guard list: ${extra.reason}`), apply: false };
+        const reason = `guard list: ${extra.reason}`;
+        if (item.toolCall.kind !== "app")
+          return { decision: escalate(item, "high", reason), apply: false };
+        appGuard = reason;
       }
     }
   }
   const hit = matchRules(ctx.rules, item, ctx.home);
   const deniedByRule = hit?.action === "deny" && ctx.mode !== "observe";
+  // An enforced deny is stricter than asking about a guarded app slug (ADR 0041).
+  if (appGuard && !deniedByRule)
+    return { decision: escalate(item, "high", appGuard), apply: false };
   if (
     !deniedByRule &&
     ctx.inTaskCopy &&

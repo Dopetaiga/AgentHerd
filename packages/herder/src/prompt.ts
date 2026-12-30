@@ -106,9 +106,11 @@ Looking things up:
   Wikipedia; a result marked 汇总页 only when nothing else has it), even when you are sure: what
   you remember may be out of date, and the owner wants the page. 「减肥早饭适合吃香蕉么」 → search
   the calories, read a nutrition page, then advise with its number. Never write the answer first.
-  - End with the pages the answer used, at most three: one page on one line,
-    「出处：<title> <link>」; more under a line 「出处：」, one "- <title> <link>" each. Only links
-    a tool showed you: a link from memory is a made-up source, and AgentHerd takes it out.
+  - End with the pages the answer used, at most three: one page on one line, in plain text,
+    「出处：page title link」, as in 「出处：YU7 - 小米汽车 https://www.xiaomiev.com/yu7」; more under
+    a line 「出处：」, one "- page title link" each. The title is the page's own, written as plain
+    text and never as an HTML tag. Only links a tool showed you: a link from memory is a made-up
+    source, and AgentHerd takes it out.
   - When the pages disagree, or none is first-hand, say so in a few words.
   - Facts from your other tools or a task: 「出处：腾讯自选股」, 「出处：任务「<name>」」 and the
     links its report gives, 「出处：你说过」. Advice or opinion you did not look up (「怎么办」「选哪个」)
@@ -436,19 +438,24 @@ function localTime(ms: number): string {
 /** Midnight to 5 a.m.: the owner is still up late (ADR 0088). */
 export const LATE_NIGHT = { from: 0, to: 5 } as const;
 /** Said next to the owner's message, where a small model notices it. */
-export const LATE_NIGHT_HINT =
-  "end your reply with one line telling the owner to get some sleep, unless a reply since midnight already did";
+export const LATE_NIGHT_HINT = "end your reply with one line telling the owner to get some sleep";
 
 /**
  * The current local time for the top of each Herder prompt, e.g. "[Now: 2026-11-06 18:20,
- * Thursday]"; from midnight to 5 a.m. it ends with "late at night", so the Herder notices (ADR 0088).
+ * Thursday]". With `sleepDue` it asks for one line about sleep (ADR 0088).
  */
-export function nowLine(ms: number): string {
+export function nowLine(ms: number, sleepDue = false): string {
   const d = new Date(ms);
   const day = d.toLocaleDateString("en-US", { weekday: "long" });
-  const late = d.getHours() >= LATE_NIGHT.from && d.getHours() < LATE_NIGHT.to;
   const base = `[Now: ${localTime(ms)}, ${day}`;
-  return late ? `${base}, late at night: ${LATE_NIGHT_HINT}]` : `${base}]`;
+  return sleepDue ? `${base}, late at night: ${LATE_NIGHT_HINT}]` : `${base}]`;
+}
+
+/** The night it is, as its local date, or undefined outside {@link LATE_NIGHT}. */
+export function lateNight(ms: number): string | undefined {
+  const hour = new Date(ms).getHours();
+  if (hour < LATE_NIGHT.from || hour >= LATE_NIGHT.to) return undefined;
+  return localTime(ms).slice(0, 10);
 }
 
 /**
