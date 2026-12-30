@@ -154,6 +154,18 @@ describe("E2E-TASK-WAIT-ASK (ADR 0081)", () => {
     expect(firstAsk(s.channel).final).toBe("No answer for a day; the task stopped");
   });
 
+  it("stays stopped when its agent was still closing", async () => {
+    const s = await setup();
+    const taskId = await waitingTask(s);
+    // As the idle timer does: nobody waits until the agent is gone.
+    const ending = s.herd.endTask(taskId, "no prompt for 60 minutes");
+    await s.herd.stopTask(taskId);
+    await ending;
+    const task = s.herd.tasks().find((t) => t.id === taskId);
+    expect(task?.stage).toBe("failed");
+    expect(task?.lastReport).toBe("the owner said it is finished");
+  });
+
   it("asks at once after a restart about a task that waited before it", async () => {
     const store = Store.open(":memory:");
     const clock = new FakeClock();
