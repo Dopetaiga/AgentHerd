@@ -343,6 +343,11 @@ The `cwd` a task's agent gets ([ADR 0043](../adr/0043-tasks-work-on-hidden-copie
 - At each turn start the owner's changes since the last sync go into the copy; at each turn end
   the task's changes go into the owner's folder as uncommitted edits. A file both changed
   differently keeps the owner's version; the owner gets one message with 「用任务的版本」.
+- Each button takes only that message's saved draft, once, for the files still in conflict.
+  When the task edits a file again, it leaves the old list. A new conflict gets a new button,
+  even for the same file. Other files stay available across turns and restarts. A message
+  loses its button when its list is empty. A stale tap writes nothing and reports no success.
+  An older button with only a task id can take only that task's single pre-upgrade draft.
 - A task that goes on is told once which files in its copy others changed or deleted since its
   last turn, while it ran or while it was ended, and to read them again before it changes them.
   Without it an agent wrote a file from memory and undid the newer change
