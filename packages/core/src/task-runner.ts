@@ -1052,6 +1052,9 @@ export class TaskRunner {
     const f = ctx.following.get(taskId);
     if (f === undefined) throw new Error(`no task ${taskId}`);
     await this.endTask(taskId, why);
+    // Already ending, for example because it was idle: the end of that sets the stage once more.
+    // Whoever started it hears when it fails.
+    await Promise.allSettled([this.ending.get(f)]);
     if (f.task.stage !== "needs-owner" && f.task.stage !== "stuck") return;
     delete f.report;
     f.task.stage = "failed";
